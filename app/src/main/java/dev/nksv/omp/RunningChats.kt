@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
@@ -114,9 +115,9 @@ import kotlinx.coroutines.delay
    }
    val full=vm.runs.size==RunLimit
    Text(when{
-    full->"Все три места заняты. Дождитесь ответа или остановите одну из задач."
-    !vm.busy->"Все задачи завершены. Ответы сохранены в чатах."
-    else->"Можно запустить до трёх задач, по одной в каждом чате."
+    full->stringResource(R.string.tasks_full,RunLimit)
+    !vm.busy->stringResource(R.string.tasks_complete)
+    else->stringResource(R.string.tasks_available,RunLimit)
    },Modifier.padding(horizontal=5.dp),color=Muted,fontSize=14.sp,lineHeight=20.sp)
    if(!full)Primary("Новый чат",icon=R.drawable.ic_square_pen){vm.newChat()}
   }

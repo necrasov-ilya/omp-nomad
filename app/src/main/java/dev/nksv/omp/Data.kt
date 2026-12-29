@@ -20,6 +20,29 @@ fun json(vararg entries: Pair<String,Any?>) = JSONObject().apply { entries.forEa
 fun JSONArray?.texts()=this?.let { a -> List(a.length()){a.optString(it)} } ?: emptyList()
 fun <T> JSONArray?.objects(read:(JSONObject)->T):List<T> = this?.let { a -> (0 until a.length()).mapNotNull{ a.optJSONObject(it)?.let(read) } } ?: emptyList()
 fun uuid() = UUID.randomUUID().toString()
+internal const val CustomContextWindow=65_536
+internal const val DraftLimit=70_000
+internal const val AttachmentLimit=8
+internal const val VisionAttachmentLimit=3
+internal const val MaxFileMiB=25
+internal const val MaxFileBytes=MaxFileMiB*1024*1024
+
+data class Attachment(val name:String,val image:Boolean=false)
+private fun validAttachmentName(name:String)=name.isNotBlank()&&name!="."&&name!=".."&&name.none{it=='/'||it=='\\'||it.isISOControl()}
+internal fun List<Attachment>.asFiles()=JSONArray(map{json("name" to it.name,"image" to it.image)})
+internal fun JSONArray.readFiles()=objects{Attachment(it.optString("name"),it.optBoolean("image"))}
+ .filter{validAttachmentName(it.name)}.distinctBy{it.name}.take(AttachmentLimit)
+internal fun requestBody(text:String,files:List<Attachment>)=
+ (listOf(text)+files.map{"⌁ "+it.name}).filter{it.isNotBlank()}.joinToString("\n")
+
+// New messages keep explicit file metadata for replay. Read the marker suffix only in legacy chats.
+internal fun Line.requestParts():Pair<String,List<Attachment>>{
+ val files=attachments?:body.lines().takeLastWhile{it.startsWith("⌁ ")&&validAttachmentName(it.drop(2))}
+  .takeLast(AttachmentLimit).map{Attachment(it.drop(2))}
+ if(files.isEmpty())return body to emptyList()
+ val suffix=requestBody("",files)
+ return (if(body==suffix)"" else body.removeSuffix("\n"+suffix)) to files
+}
 
 data class Vendor(val id:String,val name:String,val env:String,val icon:Int,val tint:Color,val sub:String)
 val customVendor=Vendor("pocket-local","Свой сервер","POCKET_API_KEY",R.drawable.ic_server,Color(0xFF80E4C0),"OpenAI API")
@@ -64,9 +87,17 @@ data class Model(val source:String,val id:String,val name:String,val context:Int
 internal fun modelRows(models:List<Model>)=JSONArray(models.map{m->
  JSONArray(listOf(m.source,m.id,m.name,m.context,JSONArray(m.thinking),m.vision))
 }).toString()
-internal fun JSONArray.readModels()=List(length()){i->
- getJSONArray(i).let{Model(it.getString(0),it.getString(1),it.getString(2),it.optInt(3),it.optJSONArray(4).texts(),it.optBoolean(5))}
+private fun JSONArray.model()=Model(getString(0),getString(1),getString(2),optInt(3),optJSONArray(4).texts(),optBoolean(5))
+internal fun JSONArray.readModels()=List(length()){i->getJSONArray(i).model()}
+
+// A damaged cached row should not keep the app from opening or hide unrelated accounts.
+private fun <T> savedRows(raw:String?,read:(JSONArray,Int)->T):List<T>{
+ val rows=raw?.let{runCatching{JSONArray(it)}.getOrNull()}?:return emptyList()
+ return (0 until rows.length()).mapNotNull{index->runCatching{read(rows,index)}.getOrNull()}
 }
+internal fun savedModels(raw:String?,source:String)=savedRows(raw){rows,i->rows.getJSONArray(i).model()}
+ .filter{it.source==source&&it.id.isNotBlank()}.distinctBy{it.key}
+internal fun savedProjects(raw:String?)=savedRows(raw){rows,i->Project.read(rows.getJSONObject(i))}.distinctBy{it.id}
 fun catalog(ctx:Context):List<Model>{
  val all=JSONArray(ctx.assets.open("catalog.json").bufferedReader().use{it.readText()})
  val preferred=listOf("kimi-k3.1-pro","deepseek-v4-pro","glm-5.3","qwen4-max","deepseek-v4.1-flash","gpt-6.3-astra","gpt-6.2-sol")
@@ -129,15 +160,15 @@ data class ContextUsage(val tokens:Int,val contextWindow:Int){
   }
  }
 }
-data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thoughts:List<Thought> = emptyList(),val usage:ContextUsage?=null){
+data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thoughts:List<Thought> = emptyList(),val usage:ContextUsage?=null,val attachments:List<Attachment>?=null){
  fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id,
-  "contextUsage" to usage?.let{json("tokens" to it.tokens,"contextWindow" to it.contextWindow)},
+  "contextUsage" to usage?.let{json("tokens" to it.tokens,"contextWindow" to it.contextWindow)},"attachments" to attachments?.asFiles(),
   "thoughts" to if(thoughts.isEmpty())null else JSONArray(thoughts.map{json("text" to it.text,"after" to it.after,"narration" to it.narration.takeIf{v->v})}))
  companion object {
   fun read(j:JSONObject):Line{
    val thoughts=if(j.has("thoughts"))j.optJSONArray("thoughts").objects{Thought(it.optString("text"),it.optInt("after",-1),it.optBoolean("narration"))}
     else listOfNotNull(j.optString("thinking").takeIf{it.isNotBlank()}?.let{Thought(it,-1)})
-   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()),thoughts,j.optJSONObject("contextUsage")?.let(ContextUsage::read))
+   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id").ifBlank(::uuid),thoughts,j.optJSONObject("contextUsage")?.let(ContextUsage::read),j.optJSONArray("attachments")?.readFiles())
   }
  }
 }

@@ -23,15 +23,21 @@ fun erase(dir:File){
 }
 
 object Image {
- fun unpack(source:InputStream,dir:File,expected:String,link:(String,String)->Unit,update:(Int)->Unit){
-  val md=MessageDigest.getInstance("SHA-256")
-  val digest=DigestInputStream(BufferedInputStream(source,262144),md)
-  val input=DataInputStream(BufferedInputStream(GZIPInputStream(digest,131072),131072))
+ private fun header(input:DataInputStream):Pair<Int,Long>{
   check(input.readInt()==0x4f4d5031){"Неизвестный формат среды"}
   val count=input.readInt()
   val total=input.readLong()
   check(count in 1..100000 && total in 1..1_500_000_000L)
-  check(dir.usableSpace>total+96L*1024*1024){"Недостаточно места. Освободите 500 МБ и повторите."}
+  return count to total
+ }
+ internal fun unpackedBytes(source:InputStream)=DataInputStream(GZIPInputStream(source)).use{header(it).second}
+ fun unpack(source:InputStream,dir:File,expected:String,link:(String,String)->Unit,update:(Int)->Unit){
+  val md=MessageDigest.getInstance("SHA-256")
+  val digest=DigestInputStream(BufferedInputStream(source,262144),md)
+  val input=DataInputStream(BufferedInputStream(GZIPInputStream(digest,131072),131072))
+  val (count,total)=header(input)
+  val required=total+96L*1024*1024
+  check(dir.usableSpace>=required){"Для распаковки нужно ${(required+999999)/1000000} МБ свободного места."}
   var done=0L
   var last=-1
   val block=ByteArray(131072)
@@ -79,6 +85,7 @@ class PocketRuntime(val ctx:Context){
  private val parent=File(ctx.noBackupFilesDir,"runtime").apply{mkdirs()}
  internal val arch by lazy{GuestArch.select(BuildConfig.POCKET_ABI,android.os.Build.SUPPORTED_64_BIT_ABIS)}
  private val version by lazy {ctx.assets.open("image${arch.suffix}.sha256").bufferedReader().use{it.readText().trim()}}
+ private val imageAsset get()="alpine${arch.suffix}.opm"
  private val root get()=File(parent,"linux-"+version.take(12))
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
  private val instances=File(parent,"instances").apply{mkdirs()}
@@ -89,6 +96,15 @@ class PocketRuntime(val ctx:Context){
  val ompVersion:String get()=updates.version?:bootVersion
  fun folder(id:String)=File(workspace,id).apply{mkdirs()}
  fun installed()=File(root,".installed").isFile&&File(root,"usr/local/bin/omp").length()>0
+ internal fun imageDetails():Pair<String?,Long?>{
+  val alpine=runCatching{
+   val release=File(root,"etc/alpine-release")
+   if(installed()&&safeProjectEntry(root,release)&&release.length() in 1..48L)
+    release.readText().trim().takeIf{it.matches(Regex("""\d+\.\d+\.\d+"""))} else null
+  }.getOrNull()
+  val size=runCatching{ctx.assets.open(imageAsset).use(Image::unpackedBytes)}.getOrNull()
+  return alpine to size
+ }
  @Synchronized fun prepare(force:Boolean,show:(Setup)->Unit){
   // Preparation only runs with no active turns; remove scratch left by Android process death.
   instances.listFiles()?.forEach(::erase)
@@ -106,7 +122,7 @@ class PocketRuntime(val ctx:Context){
   erase(stage)
   check(stage.mkdirs()){"Не удалось подготовить каталог Linux"}
   try {
-   ctx.assets.open("alpine${arch.suffix}.opm").use{stream->
+   ctx.assets.open(imageAsset).use{stream->
     Image.unpack(stream,stage,version,{to,name->Os.symlink(to,name)}){show(Setup("Подготовка среды",it))}
    }
    show(Setup("Проверка OMP и Git",97))
@@ -224,7 +240,7 @@ class PocketRuntime(val ctx:Context){
    config.parentFile!!.mkdirs()
    // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
    val provider=json("api" to "openai-completions","baseUrl" to c.base,
-    "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to 65536,"maxTokens" to 8192)}))
+    "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to CustomContextWindow,"maxTokens" to 8192)}))
    if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
   }
@@ -248,6 +264,33 @@ class PocketRuntime(val ctx:Context){
 }
 
 class Connection(val vendor:Vendor,val model:Model,val level:String,val keys:Map<String,String>,val access:Access,val base:String,val ids:List<String>,val options:AgentOptions)
+
+// readLine() checks the limit too late for a very large tool result without a newline.
+internal class RpcLines(private val input:Reader,private val limit:Int=1_100_000){
+ private val buffer=CharArray(DEFAULT_BUFFER_SIZE)
+ private var start=0
+ private var end=0
+ fun next():String?{
+  if(end<0)return null
+  var pending:StringBuilder?=null
+  while(true){
+   if(start==end){
+    end=input.read(buffer);start=0
+    if(end<0)return pending?.toString()
+   }
+   val from=start
+   while(start<end&&buffer[start]!='\n')start++
+   val size=start-from
+   check(size<=limit-(pending?.length?:0)){"Слишком большой ответ OMP"}
+   if(start<end){
+    start++
+    return pending?.append(buffer,from,size)?.toString()?:String(buffer,from,size)
+   }
+   if(pending==null)pending=StringBuilder()
+   pending.append(buffer,from,size)
+  }
+ }
+}
 
 class Pipe {
  @Volatile private var output:BufferedWriter?=null
@@ -276,17 +319,26 @@ class Pipe {
   var hasOutput=false
   var error=""
   val logs=StringBuffer()
-  val errReader=thread(isDaemon=true){runCatching{p.errorStream.bufferedReader().useLines{ lines-> lines.forEach{ if(logs.length<3072)logs.append(it.take(450)).append('\n') }}}}
+  val errReader=thread(isDaemon=true){runCatching{
+   p.errorStream.reader().use{stream->
+    val block=CharArray(DEFAULT_BUFFER_SIZE)
+    while(true){
+     val n=stream.read(block)
+     if(n<0)break
+     if(logs.length<3072)logs.append(block,0,minOf(n,3072-logs.length))
+    }
+   }
+  }}
   val started=AtomicBoolean(false)
   val timer=thread(isDaemon=true){try{Thread.sleep(150000); if(!started.get())p.destroyForcibly()}catch(_:InterruptedException){}}
   try {
    val writer=p.outputStream.bufferedWriter()
    output=writer
    if(stopped.get()){p.destroyForcibly();return}
-   p.inputStream.bufferedReader().use{r->
+   p.inputStream.reader().use{input->
+    val r=RpcLines(input)
     while(true){
-     val line=r.readLine()?:break
-     if(line.length>1_100_000)error("Слишком большой ответ OMP")
+     val line=r.next()?:break
      val a=runCatching{JSONObject(line)}.getOrNull()?:continue
      val t=a.optString("type")
      // The last stats response may arrive after session_settled, while stdout drains.

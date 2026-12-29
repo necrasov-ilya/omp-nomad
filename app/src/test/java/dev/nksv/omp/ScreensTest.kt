@@ -273,7 +273,7 @@ class ScreensTest {
   val draft=vm.active
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithContentDescription("Отправить").performClick()
-  ui.onNodeWithText("Все три места заняты.",substring=true).assertIsDisplayed()
+  ui.onNodeWithText("Лимит активных задач",substring=true).assertIsDisplayed()
   save("Tasks",true)
   ui.onNode(hasText("Проект 2") and hasText("Нужен ответ")).performClick()
   ui.onNodeWithText("Ответить позже").performClick()

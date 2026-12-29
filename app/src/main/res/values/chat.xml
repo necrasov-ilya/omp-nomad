@@ -1,0 +1,23 @@
+<resources>
+    <string name="import_chat_changed">Чат изменился. Выберите файлы в нужном чате.</string>
+    <string name="import_wait">Дождитесь добавления файлов</string>
+    <string name="import_busy">Дождитесь окончания работы с папкой</string>
+    <string name="import_full">В сообщении уже %1$d вложений. Уберите одно, чтобы добавить другое.</string>
+    <string name="import_unavailable">На телефоне нет приложения для выбора файлов</string>
+    <string name="add_title">Добавить к сообщению</string>
+    <string name="add_photo">Фото</string>
+    <string name="add_files">Файлы</string>
+    <string name="add_workspace">Из проекта</string>
+    <string name="add_limit">Вложений %1$d из %2$d · до %3$d МБ на файл</string>
+    <string name="add_action">Добавить</string>
+    <string name="add_full_access">Добавить · полный доступ</string>
+    <string name="choose_model">Выбрать модель</string>
+    <string name="edit_effort">Изменить уровень рассуждения</string>
+    <string name="message_hint">Задача для OMP</string>
+    <string name="message_files">Что сделать с файлами?</string>
+    <string name="message_next">Следующее сообщение</string>
+    <string name="send_message">Отправить</string>
+    <string name="stop_task">Остановить</string>
+    <string name="importing">Добавляю файлы</string>
+    <string name="share_error">Не удалось поделиться сообщением. Проверьте свободное место и доступные приложения.</string>
+</resources>

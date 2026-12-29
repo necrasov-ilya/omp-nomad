@@ -7,6 +7,55 @@ import java.nio.file.Paths
 import java.io.ByteArrayInputStream
 
 class RuntimeTest{
+ @Test fun rpcFramesCrossBuffersAndStopBeforeReadingAnOversizedPayload(){
+  val body="я".repeat(DEFAULT_BUFFER_SIZE*2)
+  val lines=RpcLines(("ok\n"+body+"\nпоследний").reader(),body.length)
+  check(lines.next()=="ok"&&lines.next()==body&&lines.next()=="последний"&&lines.next()==null)
+  val oversized=("x".repeat(DEFAULT_BUFFER_SIZE*4)).reader()
+  check(runCatching{RpcLines(oversized,DEFAULT_BUFFER_SIZE).next()}.exceptionOrNull() is IllegalStateException)
+  check(oversized.read()=='x'.code)
+ }
+ @Test fun requestReplayUnderstandsLegacyFilesWithoutMistakingNewProseForAttachments(){
+  val files=listOf(Attachment("фото.jpg",true),Attachment("заметки.txt"))
+  val text="Пример\n⌁ это часть сообщения"
+  val user=Line("user",requestBody(text,files),attachments=files)
+  val restored=Line.read(JSONObject(user.asJson().toString()))
+  check(restored.requestParts()==(text to files))
+  val prose=Line("user",text,attachments=emptyList())
+  check(Line.read(prose.asJson()).requestParts()==(text to emptyList<Attachment>()))
+  check(Line("user","⌁ data.csv").requestParts()==("" to listOf(Attachment("data.csv"))))
+  check(Line("user","Привет\n⌁ path/relative").requestParts().second.isEmpty())
+  check(Line("user","⌁ ..").requestParts().second.isEmpty())
+  check(org.json.JSONArray("""[{"name":"../file"},{"name":"ok"},{"name":"ok"}]""").readFiles()==listOf(Attachment("ok")))
+ }
+ @Test fun cachedRowsSurviveMalformedNeighbours(){
+  val m=Model("oauth-openai-codex","m","A")
+  val rows=org.json.JSONArray(modelRows(listOf(m,m.copy(source="anthropic"),m)))
+  rows.put(org.json.JSONArray().put("partial")).put("not a model")
+  check(savedModels(rows.toString(),m.source)==listOf(m))
+  check(savedModels("[",m.source).isEmpty())
+  val p=Project("Проект")
+  val projects=org.json.JSONArray().put(p.asJson()).put(json("id" to "../bad")).put(p.asJson())
+  check(savedProjects(projects.toString())==listOf(p))
+  check(savedProjects("invalid").isEmpty())
+ }
+ @Test fun largeNarrationNeverEatsTheAnswer(){
+  val c=Collector(Line("agent"))
+  c.take(json("type" to "message_update","assistantMessageEvent" to json("type" to "text_delta","delta" to "а".repeat(450000))))
+  c.take(json("type" to "tool_execution_start","toolCallId" to "first","toolName" to "read"))
+  c.take(json("type" to "message_start","message" to json("role" to "assistant")))
+  c.take(json("type" to "message_update","assistantMessageEvent" to json("type" to "text_delta","delta" to "Готово")))
+  check(c.line.body=="Готово")
+  c.take(json("type" to "message_end","message" to json("role" to "assistant",
+   "content" to org.json.JSONArray().put(json("type" to "text","text" to "Готово.")))))
+  check(c.line.body=="Готово.")
+ }
+ @Test fun longFileNamesPreserveTheirExtensionAndAllowADuplicatePrefix(){
+  val name=safeFile("印".repeat(120)+".jpg")
+  check(name.endsWith(".jpg")&&("1-"+name).toByteArray().size<=255)
+  check(safeFile("  . ... . ")=="document.txt")
+  check(safeFile("отчёт.2026.docx")=="отчёт.2026.docx")
+ }
  @Test fun unpack(){
   val tree=Files.createTempDirectory("pocket-test").toFile()
   val assets=File("src/main/assets")
@@ -17,6 +66,8 @@ class RuntimeTest{
     check(it>=progress);progress=it
    }
    check(progress>90)
+   val total=tree.walkTopDown().filter{it.isFile}.sumOf{it.length()}+links.values.sumOf{it.toByteArray().size.toLong()}
+   check(File(assets,"alpine.opm").inputStream().use(Image::unpackedBytes)==total)
    check(File(tree,"usr/local/bin/omp").length()>300000000)
    check(File(tree,"usr/bin/git").canExecute())
    check(File(tree,"bin/bash").canExecute())

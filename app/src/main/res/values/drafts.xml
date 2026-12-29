@@ -1,0 +1,21 @@
+<resources>
+    <string name="draft_limit_insert">Для вставки запроса сократите черновик.</string>
+    <string name="draft_limit_files">Можно прикрепить до %1$d файлов. Уберите лишние вложения.</string>
+    <string name="draft_limit_share">Текст не помещается в черновик. Отправьте его по частям.</string>
+    <string name="draft_voice_missing">Исходный чат недоступен. Диктовка не добавлена.</string>
+    <string name="draft_voice_full">Диктовка не помещается в черновик. Сократите сообщение.</string>
+    <string name="draft_voice_restored">Диктовка добавлена в исходный чат</string>
+    <string name="draft_oauth_busy">Сначала завершите вход в аккаунт</string>
+    <string name="draft_file_missing">Файл «%1$s» недоступен. Уберите его из вложений или добавьте заново.</string>
+    <string name="draft_file_denied">Проверьте доступ к файлу.</string>
+    <string name="draft_folder_missing">Папка проекта недоступна</string>
+    <string name="draft_file_open_error">Не удалось открыть файл</string>
+    <string name="draft_file_too_big">Файл больше %1$d МБ</string>
+    <string name="draft_file_added">Добавлен файл %1$s</string>
+    <string name="draft_files_added">Добавлено файлов: %1$d.</string>
+    <string name="draft_files_failed">Ошибок: %1$d. %2$s</string>
+    <string name="draft_files_skipped">Пропущено: %1$d. Лимит вложений — %2$d.</string>
+    <string name="tasks_full">Лимит активных задач — %1$d. Дождитесь ответа или остановите одну из задач.</string>
+    <string name="tasks_available">Одновременно можно запустить до %1$d задач, по одной в каждом чате.</string>
+    <string name="tasks_complete">Все задачи завершены. Ответы сохранены в чатах.</string>
+</resources>

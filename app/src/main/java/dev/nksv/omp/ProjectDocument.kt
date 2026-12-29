@@ -30,7 +30,7 @@ internal fun readDocument(dir:File,file:File):ProjectDocument{
  if(ext=="pdf")return ProjectDocument.Pdf
  val size=file.length()
  check(size>0){"Файл пуст"}
- check(size<=25L*1024*1024){"Файл больше 25 МБ. Сохраните копию для просмотра."}
+ check(size<=MaxFileBytes){"Файл больше $MaxFileMiB МБ. Сохраните копию для просмотра."}
  fun stream()=Files.newInputStream(file.toPath(),NOFOLLOW_LINKS)
  if(ext in images){
   val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}

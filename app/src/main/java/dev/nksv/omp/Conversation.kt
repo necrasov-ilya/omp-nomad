@@ -50,16 +50,11 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  }
 }
 
-@Composable private fun UserBubble(vm:Pocket,body:String){
- // Older chats store attachments as a tail of ⌁ lines. Never treat arbitrary prose as a path.
- val (message,files)=remember(body){
-  val tail=body.lines().takeLastWhile{line->
-   line.startsWith("⌁ ")&&line.length>2&&line.drop(2).let{it!="."&&it!=".."&&'/' !in it&&'\\' !in it}
-  }
-  body.dropLast(tail.sumOf{it.length+1}.coerceAtMost(body.length)) to tail.map{it.drop(2)}
- }
+@Composable private fun UserBubble(vm:Pocket,user:Line){
+ val (message,files)=remember(user){user.requestParts()}
  Column(Modifier.fillMaxWidth(.87f),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)){
-  files.forEach{name->
+  files.forEach{file->
+   val name=file.name
    Row(Modifier.pane(Panel,18).clickable(role=Role.Button,onClickLabel="Открыть файл"){vm.openFile(name)}
     .heightIn(min=48.dp).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
     Glyph(fileIcon(name.substringAfterLast('.',"")),Sky,18)
@@ -72,7 +67,10 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
 }
 
 @Composable private fun BoxScope.MessageThread(vm:Pocket,bottom:Dp,follow:Boolean,setFollow:(Boolean)->Unit){
- val rows=if(vm.filter.isBlank())vm.active.lines else vm.active.lines.filter{it.body.contains(vm.filter,true)}
+ val term=vm.filter.trim()
+ val rows=remember(vm.active.lines,term){
+  if(term.isEmpty())vm.active.lines else vm.active.lines.filter{it.body.contains(term,true)}
+ }
  val list=rememberLazyListState()
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
@@ -122,14 +120,14 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
    Column(Modifier.fillMaxWidth()){
     if(index>0)Spacer(Modifier.height(19.dp+RowGap))
     if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-     UserBubble(vm,r.body)
+     UserBubble(vm,r)
     }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy)
    }
   }
   if(rows.isEmpty())item{Message("Нет совпадений","Попробуйте другое слово")}
   item("end"){Spacer(Modifier.height(1.dp))}
  }
- if(!follow&&list.canScrollForward)Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
+ if(!follow&&list.canScrollForward&&term.isEmpty())Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
   Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
    scope.launch{
     if(motion==Motion.OFF)list.scrollToItem(rows.size) else list.animateScrollToItem(rows.size)

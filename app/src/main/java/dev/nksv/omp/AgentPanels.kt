@@ -201,7 +201,7 @@ import androidx.compose.ui.unit.*
 @Composable fun AgentShortcuts(vm:Pocket){
  var tab by rememberSaveable{mutableIntStateOf(0)}
  fun insert(text:String){
-  if(text.length>70000){vm.toast("Сократите черновик, чтобы вставить текст");return}
+  if(text.length>DraftLimit){vm.toast("Сократите черновик, чтобы вставить текст");return}
   vm.updateDraft(text);vm.sheet=""
  }
  Sheet(vm,"Быстрые действия"){
