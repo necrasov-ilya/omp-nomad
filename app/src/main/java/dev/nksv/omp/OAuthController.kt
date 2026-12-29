@@ -33,24 +33,26 @@ internal fun oauthBrowserUrl(value:String,hosts:Set<String>):String?{
 
 class OAuthController(private val vm:Pocket){
  var route by mutableStateOf<LoginRoute?>(null);private set
- var busy by mutableStateOf(false);private set
+ private var job by mutableStateOf<Job?>(null)
+ val busy get()=job!=null
  var status by mutableStateOf("");private set
  var error by mutableStateOf("");private set
  var instructions by mutableStateOf("");private set
  var inputPrompt by mutableStateOf<String?>(null);private set
  private var url by mutableStateOf<String?>(null)
  val canOpen get()=url!=null
- private var job:Job?=null
  private class Input(val id:String){val answer=CompletableDeferred<String>()}
  private var input:Input?=null
 
  fun login(route:LoginRoute)=start(route,false)
  fun logout(route:LoginRoute)=start(route,true)
  fun cancel(){
-  if(!busy)return
+  val old=job?:return
+  // The dialog owns the request, not the lifetime of the two blocking pipe readers.
+  job=null
   clearDialog()
-  status="Отменяю…"
-  job?.cancel()
+  status="";error=""
+  old.cancel()
  }
  fun openBrowser(){
   val link=url?:return
@@ -72,7 +74,7 @@ class OAuthController(private val vm:Pocket){
   input=null;inputPrompt=null;url=null;instructions=""
  }
  private fun start(r:LoginRoute,disconnect:Boolean){
-  if(busy)return
+  if(busy||vm.sheet!="connection"||vm.picked.id!=r.id)return
   route=r;status=""
   error=when{
    vm.busy->"Дождитесь завершения запроса к модели."
@@ -81,26 +83,34 @@ class OAuthController(private val vm:Pocket){
    else->""
   }
   if(error.isNotEmpty())return
-  busy=true;status="Запускаю OMP…"
-  job=vm.scope.launch{
-   try{
-    val result=exchange(r,disconnect)
+  status="Запускаю OMP…"
+  val next=vm.scope.launch(start=CoroutineStart.LAZY){
+   var issue=""
+   val result=try{
+    exchange(r,disconnect)
+   }catch(_:TimeoutCancellationException){issue="Время ожидания OMP истекло. Повторите запрос.";null}
+    catch(e:LoginProblem){issue=e.reason;null}
+    catch(_:IOException){issue="Связь с OMP прервалась. Повторите запрос.";null}
+    catch(_:SecurityException){issue="Android запретил запуск OMP.";null}
+    catch(e:CancellationException){throw e}
+    catch(_:IllegalStateException){issue="OMP не готов или вернул неверный ответ. Повторите запрос.";null}
+    catch(_:IllegalArgumentException){issue="Не удалось прочитать ответ OMP. Повторите запрос.";null}
+    finally{
+     // A new connection can already own the sheet when an old process finishes.
+     if(job===coroutineContext.job){clearDialog();job=null;status="";error=issue}
+    }
+   ensureActive()
+   if(result!=null){
     vm.oauthChanged(r,result.models)
     status=if(disconnect)"Подключение удалено" else "Модели доступны"
-    error=if(result.signOutFailed)"Вход удалён на устройстве, но OMP не смог отозвать доступ у провайдера. Проверьте настройки аккаунта." else ""
-    if(result.signOutFailed)vm.toast(error)
-   }catch(_:TimeoutCancellationException){error="Время ожидания OMP истекло. Повторите запрос."}
-    catch(e:CancellationException){status="Отменено";error="";throw e}
-    catch(e:LoginProblem){error=e.reason}
-    catch(_:IOException){error="Связь с OMP прервалась. Повторите запрос."}
-    catch(_:SecurityException){error="Android запретил запуск OMP."}
-    catch(_:IllegalStateException){error="OMP не готов или вернул неверный ответ. Повторите запрос."}
-    catch(_:IllegalArgumentException){error="Не удалось прочитать ответ OMP. Повторите запрос."}
-    finally{
-     clearDialog();busy=false;job=null
-     if(error.isNotEmpty())status=""
+    if(result.signOutFailed){
+     error="Вход удалён на устройстве, но OMP не смог отозвать доступ у провайдера. Проверьте настройки аккаунта."
+     vm.toast(error)
     }
+   }
   }
+  job=next
+  next.start()
  }
 
  private class Result(val models:List<Model>,val signOutFailed:Boolean=false)
@@ -135,8 +145,13 @@ class OAuthController(private val vm:Pocket){
   }finally{
    coroutineContext.cancelChildren()
    frames.cancel()
-   if(process.isAlive)process.destroyForcibly()
-   process.outputStream.close()
+   try{process.outputStream.close()}finally{
+    // Let PRoot handle --kill-on-exit before resorting to killing its supervisor.
+    if(process.isAlive){
+     process.destroy()
+     if(!process.waitFor(750,java.util.concurrent.TimeUnit.MILLISECONDS))process.destroyForcibly()
+    }
+   }
   }
  }
 

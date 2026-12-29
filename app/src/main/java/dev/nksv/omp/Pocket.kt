@@ -89,7 +89,15 @@ class Pocket(val ctx:Context){
   appearanceParent=panel
   panel="appearance"
  }
- var sheet by mutableStateOf("")
+ private var currentSheet by mutableStateOf("")
+ var sheet:String
+  get()=currentSheet
+  set(value){
+   // A system Back, swipe or notification can replace the sheet without its close callback.
+   // Starting the provider's browser leaves the sheet in place.
+   if(currentSheet=="connection"&&value!="connection")oauth.cancel()
+   currentSheet=value
+  }
  var picked by mutableStateOf(vendors.first())
  var pickedLine by mutableStateOf<Line?>(null)
  var file by mutableStateOf<File?>(null)
@@ -240,7 +248,10 @@ class Pocket(val ctx:Context){
   if(active.lines.isNotEmpty()||chats.any{it.id==active.id})replace(active.copy(model=chosen,level=effort))
   sheet="";panel="";tab=0
  }
- fun prefsFor(v:Vendor){picked=v;sheet="connection"}
+ fun prefsFor(v:Vendor){
+  if(v.id!=picked.id)oauth.cancel()
+  picked=v;sheet="connection"
+ }
  fun pickModels(source:String=""){
   if(accounts.isEmpty()){panel="";sheet="";tab=1;return}
   pickerSource=source;sheet="models"
@@ -377,7 +388,7 @@ class Pocket(val ctx:Context){
  }
  fun send(){
   if(activeBusy||importing)return
-  if(oauth.busy){toast("Сначала завершите вход у провайдера");return}
+  if(oauth.busy)return
   if(engine.updates.busy){toast("Дождитесь обновления OMP");return}
   val text=draft.trim()
   if(text.isEmpty()&&attachments.isEmpty())return
