@@ -16,7 +16,8 @@ internal enum class Backdrop(val title:String){
  NONE("Без фона"),AURORA("Сияние"),TOPO("Рельеф"),SILK("Шёлк"),STARS("Созвездия"),MESH("Переливы"),
  AURORA_IMAGE("Север"),DOT_RIPPLE("Рябь"),FLOW_THREADS("Нити"),GLOW_SPILL("Зарево"),
  LIGHT_RAYS("Лучи"),LIQUID_BLOBS("Капли"),MATRIX_RAIN("Матрица"),OSCILLOSCOPE("Сигнал"),
- RADAR("Радар"),CAUSTICS("Блики"),BOKEH("Боке"),ECLIPSE("Затмение"),TIDES("Прибой")
+ RADAR("Радар"),CAUSTICS("Блики"),BOKEH("Боке"),ECLIPSE("Затмение"),TIDES("Прибой"),
+ CURRENT("Течение"),DUSK("Сумерки")
 }
 
 @Composable internal fun BackdropArt(look:Backdrop,accent:Color,partner:Color,dark:Boolean,
@@ -85,6 +86,8 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
    Backdrop.BOKEH->bokeh()
    Backdrop.ECLIPSE->eclipse()
    Backdrop.TIDES->tides()
+   Backdrop.CURRENT->current()
+   Backdrop.DUSK->dusk()
   }
  }
 
@@ -367,6 +370,59 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
     drawPath(wave,tint);drawPath(wave,ink(c,.18f),style=pen)
    }}
   }
+ }
+
+ private fun current(){
+  val cobalt=lerp(a,Color(0xFF4347F5),.69f)
+  val sea=lerp(b,Color(0xFF17CFDD),.63f)
+  wash(.12f,.14f,.93f,.34f,cobalt,.49f)
+  wash(.92f,.86f,.86f,.36f,sea,.33f,-1f)
+  fun ribbon(y:Float,drift:Float,left:Color,right:Color){
+   val crest=path(-.22f,y+.06f).apply{
+    bend(.28f,y+.17f,.29f,y-.08f,.73f,y-.04f)
+    bend(.91f,y-.02f,1.08f,y-.07f,1.22f,y-.15f)
+   }
+   val veil=Path().apply{
+    addPath(crest)
+    bend(.74f,y+.23f,.35f,y-.06f,-.22f,y+.26f)
+    close()
+   }
+   val body=Brush.linearGradient(0f to ink(left,.08f),.34f to ink(left,.47f),.64f to ink(right,.27f),
+    1f to ink(right,0f),start=at(.07f,y-.095f),end=at(.81f,y+.19f))
+   val light=Brush.horizontalGradient(0f to ink(left,0f),.2f to ink(left,.55f),.39f to ink(a,.14f),
+    .73f to ink(right,.68f),1f to ink(right,0f))
+   layer{translate(dx*drift,dy*drift*.75f){
+    drawPath(veil,body)
+    drawPath(crest,light,style=pen)
+   }}
+  }
+  ribbon(.105f,1.3f,sea,cobalt)
+  ribbon(.235f,-1.6f,cobalt,sea)
+  ribbon(.76f,-1.4f,sea,cobalt)
+  ribbon(.87f,1.85f,cobalt,sea)
+ }
+
+ private fun dusk(){
+  val sun=at(.72f,.215f)
+  val amber=lerp(a,Color(0xFFFFB069),.68f)
+  val dusk=lerp(b,Color(0xFFE6686D),.66f)
+  wash(.68f,.24f,.88f,.32f,dusk,.25f,.6f)
+  wash(.74f,.22f,.43f,.25f,amber,.32f,-.45f)
+  val disc=Brush.verticalGradient(listOf(ink(amber,.91f),ink(dusk,.48f)),sun.y-d*.095f,sun.y+d*.095f)
+  layer{drawCircle(disc,d*.095f,sun)}
+  fun ridge(y:Float,drift:Float,c:Color,opacity:Float,points:FloatArray){
+   val ridge=path(-.14f,y).apply{
+    for(i in points.indices step 6)bend(points[i],points[i+1],points[i+2],points[i+3],points[i+4],points[i+5])
+    lineTo(w*1.14f,h*1.14f);lineTo(-.14f*w,h*1.14f);close()
+   }
+   val air=Brush.verticalGradient(listOf(ink(c,opacity),ink(c,0f)),h*(y-.1f),h*(y+.17f))
+   layer{translate(dx*drift,0f){drawPath(ridge,air)}}
+  }
+  ridge(.35f, .4f,dusk,.48f,floatArrayOf(.21f,.1f,.5f,.39f,.76f,.246f,.94f,.18f,1.02f,.23f,1.14f,.13f))
+  ridge(.25f,-.7f,Color(0xFF733750),.7f,floatArrayOf(.18f,.18f,.28f,.47f,.67f,.33f,.92f,.26f,1f,.36f,1.14f,.34f))
+  ridge(.46f, .8f,b,.18f,floatArrayOf(.16f,.48f,.36f,.25f,.59f,.38f,.76f,.46f,1.03f,.25f,1.14f,.21f))
+  ridge(.72f,-1f,dusk,.22f,floatArrayOf(.12f,.54f,.34f,.85f,.67f,.74f,.93f,.65f,.95f,.71f,1.14f,.6f))
+  ridge(.84f,1.1f,amber,.19f,floatArrayOf(.34f,.9f,.61f,.54f,.74f,.73f,.86f,.85f,.97f,.71f,1.14f,.8f))
  }
 
  private fun bokeh(){

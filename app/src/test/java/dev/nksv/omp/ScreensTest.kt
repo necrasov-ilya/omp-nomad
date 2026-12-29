@@ -125,6 +125,30 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Ещё").assertIsSelected()
   ui.runOnIdle{check(vm.panel.isEmpty()&&Appearance(vm.prefs).look==saved)}
  }
+ @Test fun themesChangeTheSceneButKeepReadingAndMotionPreferences(){
+  val vm=Pocket(ui.activity)
+  vm.openAppearance()
+  vm.appearance.update{copy(scale=110,motion=Motion.OFF,font=Lettering.SERIF)}
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Стиль").performClick()
+  for((name,finish,backdrop) in listOf(
+   Triple("Лагуна",Finish.GLASS,Backdrop.CURRENT),
+   Triple("Опал",Finish.NACRE,Backdrop.MESH),
+   Triple("Киото",Finish.PAPER,Backdrop.DUSK)
+  )){
+   ui.onNodeWithText(name).performScrollTo().performClick().assertIsSelected()
+   ui.runOnIdle{
+    val saved=Appearance(vm.prefs).look
+    check(saved.finish==finish&&saved.backdrop==backdrop)
+    check(saved.scale==110&&saved.font==Lettering.SERIF&&saved.motion==Motion.OFF)
+   }
+  }
+  ui.onNodeWithText("Лагуна").performScrollTo().performClick()
+  ui.onNodeWithText("Прозрачное").performScrollTo().performClick()
+  ui.onNodeWithText("Лагуна").performScrollTo().assertIsNotSelected()
+  ui.onNodeWithText("Линза").performScrollTo().performClick()
+  ui.onNodeWithText("Лагуна").performScrollTo().assertIsSelected()
+ }
  @Test fun legacyAppearanceAndReset(){
   val prefs=ui.activity.getSharedPreferences("previousAppearance",0)
   prefs.edit().putString("appearance.accent","ORANGE").putString("appearance.finish","TONAL")

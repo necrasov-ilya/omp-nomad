@@ -90,38 +90,25 @@ private val linen by lazy{tile(256){image,side->
  image.setPixels(pixels,0,side,0,0,side,side)
 }}
 
-private val terrazzo by lazy{tile(512){image,side->
- val rng=Random(177)
- val canvas=Canvas(image)
- val paint=Paint(Paint.ANTI_ALIAS_FLAG)
- val mineral=intArrayOf(0x43FFFAEA,0x4319262C,0x54C98368,0x59D6A063,0x5584B5AF,0x403B3449)
- val chip=Stamp()
- repeat(1120){i->
-  val x=rng.nextFloat()*side
-  val y=rng.nextFloat()*side
-  val r=if(i%5==0)5f+rng.nextFloat()*6f else 1.2f+rng.nextFloat()*3.8f
-  val sides=rng.nextInt(3,7)
-  val start=rng.nextFloat()*6.2831855f
-  chip.rewind()
-  for(j in 0 until sides){
-   val angle=start+(j+rng.nextFloat()*.4f)*6.2831855f/sides
-   val len=r*(.62f+rng.nextFloat()*.38f)
-   val px=x+cos(angle)*len
-   val py=y+sin(angle)*len
-   if(j==0)chip.moveTo(px,py) else chip.lineTo(px,py)
-  }
-  chip.close()
-  paint.color=mineral[rng.nextInt(mineral.size)]
-  canvas.stamp(chip,paint,x,y,r+1f)
- }
-}}
+private fun Modifier.nacre(dark:Boolean,strength:Float)=drawWithCache{
+ val tilt=Offset(size.width*.72f,-size.height*.58f)
+ val tint=if(dark).155f else .24f
+ val lilac=Color(0xFFB39BF6).copy(alpha=tint)
+ val blue=Color(0xFF78D7F3).copy(alpha=tint*.83f)
+ val rose=Color(0xFFFFBFAE).copy(alpha=tint)
+ val milk=Color.White.copy(alpha=if(dark).04f else .46f)
+ val light=Brush.sweepGradient(0f to rose,.128f to lilac,.188f to blue,.24f to milk,.32f to rose,
+  .365f to lilac,.42f to blue,.5f to milk,1f to rose,center=tilt)
+ val reflection=Brush.radialGradient(listOf(milk,Color.Transparent),Offset(size.width*.1f,size.height*.12f),size.width*.56f)
+ onDrawBehind{drawRect(light,alpha=strength);drawRect(reflection,alpha=strength)}
+}
 
 @Composable internal fun Modifier.materialCoat(style:Finish=LocalLook.current.finish,strength:Float=1f):Modifier{
  val opacity=if(LocalLook.current.highContrast)strength*.36f else strength
  val texture=when(style){
   Finish.PAPER->paper
   Finish.LINEN->linen
-  Finish.TERRAZZO->terrazzo
+  Finish.NACRE->return nacre(Ground.luminance()<.5f,opacity)
   Finish.PRISM->return facets(Blue,Violet,Ground.luminance()<.5f,opacity)
   else->return this
  }

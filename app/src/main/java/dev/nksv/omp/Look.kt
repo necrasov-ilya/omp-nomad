@@ -31,10 +31,10 @@ internal enum class Finish(val title:String,val corners:Corners,val spacing:Spac
  PAPER("Бумага",Corners.MEDIUM,Spacing.LOOSE),
  SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT),
  LINEN("Лён",Corners.MEDIUM,Spacing.NORMAL),
- TERRAZZO("Терраццо",Corners.ROUND,Spacing.LOOSE),
+ NACRE("Перламутр",Corners.ROUND,Spacing.NORMAL),
  PRISM("Призма",Corners.SMALL,Spacing.NORMAL)
 }
-internal enum class Glass(val title:String){GLOSSY("Глянец"),CLEAR("Прозрачное"),FROSTED("Матовое")}
+internal enum class Glass(val title:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
 internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
 internal enum class Motion(val title:String){FULL("Полное"),CALM("Спокойное"),OFF("Без анимации")}
 internal enum class Lettering(val title:String,val family:FontFamily){
@@ -63,6 +63,15 @@ internal data class Look(
  }
 }
 internal val DefaultLook=Look()
+
+internal enum class Scene(val title:String,val mode:ThemeMode,val pack:ThemePack,val finish:Finish,val art:Backdrop){
+ LAGOON("Лагуна",ThemeMode.DARK,ThemePack.TOKYO_NIGHT,Finish.GLASS,Backdrop.CURRENT),
+ OPAL("Опал",ThemeMode.LIGHT,ThemePack.LAVENDER,Finish.NACRE,Backdrop.MESH),
+ KYOTO("Киото",ThemeMode.DARK,ThemePack.SUNSET,Finish.PAPER,Backdrop.DUSK);
+
+ fun applyTo(look:Look)=look.styled(finish).copy(theme=mode,pack=pack,accent=Accent.AUTO,backdrop=art,
+  strength=Strength.NORMAL,glass=if(finish==Finish.GLASS)Glass.GLOSSY else look.glass)
+}
 
 private inline fun <reified T:Enum<T>> SharedPreferences.option(key:String,fallback:T):T{
  val name=getString("appearance.$key",null)?:return fallback

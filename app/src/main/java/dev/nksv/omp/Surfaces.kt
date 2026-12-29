@@ -9,11 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -27,10 +24,10 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
  val look=LocalLook.current
  val ground=Ground
  val frost=if(Build.VERSION.SDK_INT>=31&&!look.highContrast&&look.backdrop!=Backdrop.NONE&&
-  look.finish==Finish.GLASS&&look.glass!=Glass.CLEAR&&LocalView.current.isHardwareAccelerated){
-  val radius=with(LocalDensity.current){(if(look.glass==Glass.FROSTED)19.dp else 6.dp).toPx()}
+  look.finish==Finish.GLASS&&LocalView.current.isHardwareAccelerated){
+  val radius=with(LocalDensity.current){when(look.glass){Glass.CLEAR->0.dp;Glass.GLOSSY->2.dp;Glass.FROSTED->16.dp}.toPx()}
   val image=rememberGraphicsLayer()
-  val effect=remember(radius){BlurEffect(radius,radius,TileMode.Clamp)}
+  val effect=remember(radius){if(radius>0f)BlurEffect(radius,radius,TileMode.Clamp) else null}
   SideEffect{image.renderEffect=effect}
   image
  }else null
@@ -73,7 +70,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
    val shade=if(Ground.luminance()<.5f&&!solidInk)Blue else Ink
    depth(curve,shade,3.dp,3.dp).clip(shape).background(color)
   }
-  Finish.PAPER,Finish.LINEN,Finish.TERRAZZO,Finish.PRISM->
+  Finish.PAPER,Finish.LINEN,Finish.NACRE,Finish.PRISM->
    clip(shape).background(color).materialCoat(style,if(solidInk).42f else 1f)
   Finish.SIGNAL->{
    val mark=if(solidInk)OnBlue else Blue
@@ -89,7 +86,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
     }
    }
   }
-  Finish.GLASS->clip(shape).glass(color,look,solidInk,sample!=null)
+  Finish.GLASS->clip(shape).glass(color,curve,look,solidInk,sample!=null)
  }
 }
 
@@ -104,33 +101,3 @@ private fun Modifier.depth(curve:Dp,shade:Color,end:Dp,bottom:Dp)=drawBehind{
   drawRoundRect(shade,at,face,CornerRadius(minOf(curve.toPx(),face.minDimension*.5f)))
  }
 }.padding(end=end,bottom=bottom)
-
-@Composable private fun Modifier.glass(color:Color,look:Look,solidInk:Boolean,sample:Boolean):Modifier{
- val dark=Ground.luminance()<.5f
- val image=if(sample||solidInk)null else LocalFrost.current
- val pane=if(image==null)this else {
-  var origin by remember{mutableStateOf(Offset.Zero)}
-  onGloballyPositioned{origin=it.positionInRoot()}.drawBehind{
-   if(drawContext.canvas.nativeCanvas.isHardwareAccelerated)translate(-origin.x,-origin.y){drawLayer(image)}
-  }
- }
- // The frost tint also differentiates matt glass on software canvases, API 29–30 and plain walls.
- val tint=when{
-  solidInk->color
-  look.glass==Glass.FROSTED->Color.White.copy(if(dark).05f else .29f).compositeOver(color).copy(alpha=if(look.highContrast)1f else .9f)
-  look.highContrast->color
-  look.glass==Glass.CLEAR->color.copy(alpha=.54f)
-  else->color.copy(alpha=.72f)
- }
- val base=pane.background(tint)
- if(look.glass!=Glass.GLOSSY)return base
- return base.drawWithCache{
-  val height=minOf(size.height,92.dp.toPx())
-  val glint=Path().apply{
-   moveTo(0f,0f);lineTo(size.width*.88f,0f)
-   quadraticBezierTo(size.width*.6f,height*.36f,0f,height*.54f);close()
-  }
-  val alpha=if(dark||solidInk).05f else .21f
-  onDrawBehind{drawPath(glint,Color.White,alpha)}
- }
-}
