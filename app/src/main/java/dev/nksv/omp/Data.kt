@@ -1,0 +1,117 @@
+package dev.nksv.omp
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import android.util.Base64
+import androidx.compose.ui.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.KeyStore
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+fun json(vararg entries: Pair<String,Any?>) = JSONObject().apply { entries.forEach { put(it.first,it.second) } }
+fun JSONArray?.texts()=this?.let { a -> List(a.length()){a.optString(it)} } ?: emptyList()
+fun <T> JSONArray?.objects(read:(JSONObject)->T):List<T> = this?.let { a -> (0 until a.length()).mapNotNull{ a.optJSONObject(it)?.let(read) } } ?: emptyList()
+fun uuid() = UUID.randomUUID().toString()
+
+data class Vendor(val id:String,val name:String,val env:String,val icon:Int,val tint:Color,val sub:String)
+val customVendor=Vendor("pocket-local","Свой сервер","POCKET_API_KEY",R.drawable.ic_server,Color(0xFF80E4C0),"OpenAI API")
+val vendors=listOf(
+ Vendor("opencode-go","OpenCode Go","OPENCODE_API_KEY",R.drawable.logo_opencode,Color(0xFF9AB8FF),"Go"),
+ Vendor("openai","OpenAI","OPENAI_API_KEY",R.drawable.logo_openai,Color(0xFFB3E5D9),"GPT"),
+ Vendor("anthropic","Anthropic","ANTHROPIC_API_KEY",R.drawable.logo_claude,Color(0xFFFF9876),"Claude"),
+ Vendor("google","Google","GEMINI_API_KEY",R.drawable.logo_gemini,Color(0xFF89AEFF),"Gemini"),
+ Vendor("deepseek","DeepSeek","DEEPSEEK_API_KEY",R.drawable.logo_deepseek,Color(0xFF6195FF),"DeepSeek"),
+ Vendor("openrouter","OpenRouter","OPENROUTER_API_KEY",R.drawable.logo_openrouter,Color(0xFFCAB6FF),"Router"),
+ Vendor("moonshot","Moonshot","MOONSHOT_API_KEY",R.drawable.logo_kimi,Color(0xFF93C9FF),"Kimi"),
+ Vendor("zai","Z.ai","ZAI_API_KEY",R.drawable.logo_zai,Color(0xFFE2E3FF),"GLM"),
+ Vendor("mistral","Mistral","MISTRAL_API_KEY",R.drawable.logo_mistral,Color(0xFFFFB258),"Mistral"),
+ Vendor("xai","xAI","XAI_API_KEY",R.drawable.logo_xai,Color(0xFFE6E2F8),"Grok"),
+ Vendor("opencode-zen","OpenCode Zen","OPENCODE_API_KEY",R.drawable.logo_opencode,Color(0xFFBFA6FF),"Zen"),
+ customVendor)
+fun vendor(id:String)=vendors.firstOrNull{it.id==id}?:customVendor
+val levels=linkedMapOf("inherit" to "Авто","off" to "Выкл.","minimal" to "Минимум","low" to "Низкий","medium" to "Средний","high" to "Высокий","xhigh" to "Очень высокий","max" to "Максимум","persistent" to "Постоянный")
+data class Model(val source:String,val id:String,val name:String,val context:Int=0,val thinking:List<String> = emptyList(),val vision:Boolean=false){
+ val key get()="$source/$id"
+ val efforts get()=if(thinking.isEmpty()) listOf("inherit") else (listOf("inherit","off")+thinking.filter{it in levels}).distinct()
+ val detail get()=listOfNotNull(if(context>0) (context/1000).toString()+"k" else null,if(vision)"Изображения" else null,if(thinking.isNotEmpty()) "Рассуждение" else null).joinToString("  ·  ")
+}
+fun catalog(ctx:Context):List<Model>{
+ val all=JSONArray(ctx.assets.open("catalog.json").bufferedReader().use{it.readText()})
+ val preferred=listOf("kimi-k3.1-pro","deepseek-v4-pro","glm-5.3","qwen4-max","deepseek-v4.1-flash","gpt-6.3-astra","gpt-6.2-sol")
+ return List(all.length()){i-> all.getJSONArray(i).let{Model(it.getString(0),it.getString(1),it.getString(2),it.optInt(3),it.optJSONArray(4).texts(),it.optBoolean(5))}}
+  .distinctBy{it.key}.sortedWith(compareBy<Model>{m->vendors.indexOfFirst{it.id==m.source}}.thenBy{preferred.indexOf(it.id).let{n->if(n<0)100 else n}}.thenByDescending{it.name})
+}
+
+class Vault(ctx:Context){
+ private val sp=ctx.getSharedPreferences("access",Context.MODE_PRIVATE)
+ private fun key():SecretKey{
+  val alias="omp.pocket.api.v1"
+  val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+  (ks.getKey(alias,null) as? SecretKey)?.let{return it}
+  return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
+    init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+      .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+  }.generateKey()
+ }
+ @Synchronized fun write(id:String,secret:String){
+  if(secret.isBlank()){check(sp.edit().remove(id).commit());return}
+  val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+  cipher.init(Cipher.ENCRYPT_MODE,key())
+  cipher.updateAAD(id.toByteArray())
+  val payload=cipher.iv+cipher.doFinal(secret.toByteArray())
+  check(sp.edit().putString(id,Base64.encodeToString(payload,Base64.NO_WRAP)).commit())
+ }
+ @Synchronized fun read(id:String):String{
+  val blob=sp.getString(id,null)?:return ""
+  val raw=Base64.decode(blob,Base64.NO_WRAP)
+  val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+  cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,raw,0,12))
+  cipher.updateAAD(id.toByteArray())
+  return String(cipher.doFinal(raw,12,raw.size-12),Charsets.UTF_8)
+ }
+ fun has(id:String)=sp.contains(id)
+}
+
+data class Step(val id:String,val name:String,val args:String,val output:String="",val phase:String="run"){
+ fun asJson()=json("id" to id,"n" to name,"a" to args,"o" to output,"p" to phase)
+ companion object {fun read(j:JSONObject)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run")"interrupted" else it})}
+}
+data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid()){
+ fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id)
+ companion object {fun read(j:JSONObject)=Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()))}
+}
+data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Line> = emptyList(),val pinned:Boolean=false,val time:Long=System.currentTimeMillis(),val demo:Boolean=false,val running:Boolean=false,val model:String="",val level:String="inherit"){
+ fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"demo" to demo,"running" to running,"model" to model,"level" to level)
+ val pretty get()=title.ifBlank{"Новый чат"}
+ companion object {
+  fun read(j:JSONObject):ThreadData {
+   val id=UUID.fromString(j.getString("id")).toString()
+   val rows=j.optJSONArray("lines").objects(Line::read).toMutableList()
+   if(j.optBoolean("running")&&rows.lastOrNull()?.who=="agent") rows[rows.lastIndex]=rows.last().copy(note="Сессия прервалась. Проверьте файлы перед повтором.")
+   return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),j.optBoolean("demo"),false,j.optString("model"),j.optString("level","inherit"))
+  }
+ }
+}
+class Archive(private val dir:File){
+ @Synchronized fun read():List<ThreadData>{
+  dir.mkdirs()
+  return dir.listFiles().orEmpty().filter{it.extension=="json"}.mapNotNull{ f ->
+   runCatching { ThreadData.read(JSONObject(String(AtomicFile(f).readFully()))) }.getOrNull()
+  }.sortedByDescending{it.time}
+ }
+ @Synchronized fun put(thread:ThreadData){
+  val file=AtomicFile(File(dir,thread.id+".json"))
+  val s=file.startWrite()
+  try { s.write(thread.asJson().toString().toByteArray()); file.finishWrite(s) }
+  catch(e:Exception){ file.failWrite(s); throw e }
+ }
+ @Synchronized fun delete(id:String){AtomicFile(File(dir,"$id.json")).delete()}
+}

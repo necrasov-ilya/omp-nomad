@@ -1,0 +1,377 @@
+package dev.nksv.omp
+
+import android.app.*
+import android.content.*
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.IBinder
+import android.os.PowerManager
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.widget.Toast
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import org.json.*
+import java.io.*
+import java.net.URI
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+
+class PocketApp:Application(){
+ val vm by lazy { Pocket(this) }
+}
+data class Attachment(val name:String,val image:Boolean=false)
+fun safeFile(name:String)=name.replace(Regex("""[^\p{L}\p{N}_. -]"""),"_").take(110).trim().trim('.').ifBlank{"document.txt"}
+fun validBase(text:String):Boolean=runCatching{
+ val u=URI(text)
+ val h=u.host?.lowercase()?:return@runCatching false
+ val priv=h=="localhost" || h=="[::1]" || h.endsWith(".local") || h.matches(Regex("""(127|10|192\.168|172\.(1[6-9]|2\d|3[01]))\.[\d.]+"""))
+ (u.scheme=="https" || (u.scheme=="http"&&priv))&&u.userInfo==null&&u.query==null&&u.fragment==null
+}.getOrDefault(false)
+fun String.sanitize(secret:String):String=if(secret.length>=3)replace(secret,"••••") else this
+
+class Pocket(val ctx:Context){
+ val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+ private val disk=Dispatchers.IO.limitedParallelism(1)
+ val prefs=ctx.getSharedPreferences("prefs",Context.MODE_PRIVATE)
+ val vault=Vault(ctx)
+ val engine=PocketRuntime(ctx)
+ private val archive=Archive(File(ctx.filesDir,"messages"))
+ var setup by mutableStateOf(Setup());private set
+ var readyUi by mutableStateOf(false)
+ var models by mutableStateOf<List<Model>>(emptyList())
+ var accounts by mutableStateOf(vendors.filter{vault.has(it.id)}.map{it.id}.toSet())
+ var favourites by mutableStateOf(prefs.getStringSet("fav",emptySet()).orEmpty().toSet())
+ var recent by mutableStateOf(prefs.getString("recent","").orEmpty().split('\n').filter{it.isNotBlank()})
+ var chosen by mutableStateOf(prefs.getString("chosen","").orEmpty())
+ var effort by mutableStateOf(prefs.getString("effort","inherit").orEmpty())
+ var editing by mutableStateOf(prefs.getBoolean("editing",true))
+ var tactile by mutableStateOf(prefs.getBoolean("touch",true))
+ var showSteps by mutableStateOf(prefs.getBoolean("steps",false))
+ var showStats by mutableStateOf(prefs.getBoolean("stats",true))
+ var tab by mutableIntStateOf(0)
+ var panel by mutableStateOf("")
+ var sheet by mutableStateOf("")
+ var picked by mutableStateOf(vendors.first())
+ var pickedLine by mutableStateOf<Line?>(null)
+ var file by mutableStateOf<File?>(null)
+ var filesKey by mutableIntStateOf(0)
+ var filtering by mutableStateOf(false)
+ var filter by mutableStateOf("")
+ var chats by mutableStateOf<List<ThreadData>>(emptyList())
+ var active by mutableStateOf(ThreadData())
+ var draft by mutableStateOf("")
+ var attachments by mutableStateOf<List<Attachment>>(emptyList())
+ var pending by mutableStateOf<JSONObject?>(null)
+ var busy by mutableStateOf(false)
+ var busyLabel by mutableStateOf("")
+ var importing by mutableStateOf(false)
+ var runningId by mutableStateOf("")
+ var pipe:Pipe?=null
+ var replyId by mutableStateOf(0)
+ var goBottom by mutableIntStateOf(0)
+ var pendingDelete by mutableStateOf<ThreadData?>(null)
+ var pickerSource by mutableStateOf("")
+ private var setupJob:Job?=null
+ val current get()=models.find{it.key==chosen}
+ val home get()=engine.folder(active.id)
+ val server get()=prefs.getString("server","").orEmpty()
+ val customIds get()=prefs.getString("ids","").orEmpty().lines().filter{it.isNotBlank()}
+ fun toast(s:String){Toast.makeText(ctx,s.take(260),Toast.LENGTH_LONG).show()}
+ fun boot(){
+  if(readyUi)return
+  readyUi=true
+  scope.launch{
+   val (m,c)=withContext(disk){catalog(ctx) to archive.read()}
+   models=m
+   reloadCustom()
+   chats=c
+   val last=prefs.getString("last",null)
+   if(active.lines.isEmpty()&&draft.isBlank()){
+    active=c.firstOrNull{it.id==last}?:runCatching{ThreadData(id=java.util.UUID.fromString(last).toString())}.getOrDefault(active)
+   }
+   if(draft.isBlank())draft=prefs.getString("draft."+active.id,"").orEmpty()
+   val had=c.firstOrNull{it.id==last}
+   if(had!=null&&had.model.isNotBlank()&&had.model!=chosen&&models.any{it.key==had.model}){chosen=had.model;effort=had.level}
+   if(server.isNotBlank())accounts=accounts+customVendor.id
+  }
+  prepare()
+ }
+ fun prepare(force:Boolean=false){
+  if(setupJob?.isActive==true||busy)return
+  setup=Setup("Подготовка среды")
+  setupJob=scope.launch{
+   try{withContext(Dispatchers.IO){ engine.prepare(force){s->scope.launch{setup=s}} }}
+   catch(e:Exception){setup=Setup("Среда не запустилась",0,e.message?:"Ошибка установки")}
+  }
+ }
+ fun reloadCustom(){
+  models=models.filter{it.source!=customVendor.id}+customIds.map{Model(customVendor.id,it,it,65536)}
+ }
+ fun toggle(pref:String,on:Boolean){
+  when(pref){
+   "editing"->editing=on
+   "touch"->tactile=on
+   "stats"->showStats=on
+   "steps"->showSteps=on
+  }
+  prefs.edit().putBoolean(pref,on).apply()
+ }
+ fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,after:(String?)->Unit){
+  scope.launch{
+   try{
+    if(v==customVendor&&!forget) {
+     require(validBase(base)){"Для HTTP укажите адрес в локальной сети. Для внешнего сервера нужен HTTPS."}
+     require(ids.isNotEmpty()&&ids.all{it.length<180 && it.none{c->c.isWhitespace()||c.isISOControl()}}){"Укажите ID модели, по одному в строке"}
+    }
+    val replacing=v==customVendor&&server!=base
+    if(!forget&&v!=customVendor&&secret.isBlank()&&!vault.has(v.id))error("Введите ключ API")
+    require(secret.none{it.isISOControl()}){"Проверьте ключ"}
+    withContext(disk){
+     if(forget||secret.isNotBlank()||replacing)vault.write(v.id,if(forget)"" else secret)
+     if(v==customVendor)check(prefs.edit().putString("server",if(forget)"" else base)
+      .putString("ids",if(forget)"" else ids.joinToString("\n")).commit())
+    }
+    if(v==customVendor)reloadCustom()
+    accounts=if(forget)accounts-v.id else accounts+v.id
+    if(current==null||current?.source !in accounts){
+     chosen="";effort="inherit";prefs.edit().remove("chosen").remove("effort").apply()
+    }
+    after(null)
+    if(forget)sheet="" else pickModels(v.id)
+   }catch(e:Exception){after(e.message?:"Не удалось сохранить подключение")}
+  }
+ }
+ fun favorite(m:Model){
+  favourites=if(m.key in favourites)favourites-m.key else favourites+m.key
+  prefs.edit().putStringSet("fav",favourites).apply()
+ }
+ fun select(m:Model,lvl:String){
+  if(busy){toast("Дождитесь окончания задачи");return}
+  chosen=m.key;effort=lvl
+  recent=(listOf(m.key)+recent).distinct().take(12)
+  prefs.edit().putString("chosen",chosen).putString("effort",lvl).putString("recent",recent.joinToString("\n")).apply()
+  if(active.lines.isNotEmpty())replace(active.copy(model=chosen,level=effort))
+  if(active.demo)newChat()
+  sheet="";panel="";tab=0
+ }
+ fun prefsFor(v:Vendor){picked=v;sheet="connection"}
+ fun pickModels(source:String=""){
+  if(accounts.isEmpty()){panel="";sheet="";tab=1;return}
+  pickerSource=source;sheet="models"
+ }
+ fun updateDraft(text:String){
+  draft=text.take(70000)
+  prefs.edit().putString("last",active.id).putString("draft."+active.id,draft).apply()
+ }
+ fun updateChat(c:ThreadData,persist:Boolean=true){
+  if(c.id==active.id)active=c
+  if(persist){
+   chats=(listOf(c)+chats.filter{it.id!=c.id}).sortedByDescending{it.time}
+   scope.launch(disk){runCatching{ archive.put(c) }.onFailure{scope.launch{toast("Не удалось сохранить историю")}}}
+  }
+ }
+ fun replace(c:ThreadData)=updateChat(c)
+ fun open(t:ThreadData){
+  if(busy&&active.id!=t.id){toast("Дождитесь завершения текущего задания");return}
+  if(active.id!=t.id){
+   if(active.lines.isEmpty()&&!active.demo&&(draft.isNotBlank()||attachments.isNotEmpty()||home.list().orEmpty().isNotEmpty()))
+    replace(active.copy(title=active.title.ifEmpty{"Черновик"}))
+   active=t;attachments=emptyList()
+   draft=prefs.getString("draft."+t.id,"").orEmpty()
+   if(t.model.isNotEmpty() && models.any{it.key==t.model && it.source in accounts}){
+    chosen=t.model;effort=t.level
+   }
+  }
+  filtering=false;filter="";sheet="";tab=0;panel="";goBottom++
+  prefs.edit().putString("last",t.id).apply()
+ }
+ fun newChat()=open(ThreadData())
+ fun remove(t:ThreadData){
+  if(busy&&t.id==runningId)return
+  if(active.id==t.id){draft="";attachments=emptyList();active=ThreadData();open(active)}
+  chats=chats.filter{it.id!=t.id}
+  prefs.edit().remove("draft."+t.id).apply()
+  scope.launch(disk){
+   archive.delete(t.id)
+   erase(File(engine.workspace,t.id))
+   erase(File(engine.user,"chats/"+t.id))
+  }
+ }
+ fun sample(){
+  if(busy)return
+  chats.firstOrNull{it.demo}?.let{open(it);return}
+  val sample=ThreadData(title="Длинные числа в DropCalc",demo=true,lines=listOf(
+   Line("user","Длинные числа обрезаются слева. Впиши результат целиком."),
+   Line("agent","Теперь все 18 цифр помещаются в строку. Кнопки остались того же размера.",listOf(
+    Step("1","glob","**/*Result*.kt","ui/Result.kt","done"),
+    Step("2","read","ui/Result.kt","Text(text = result, fontSize = 48.sp)","done"),
+    Step("3","edit","ui/Result.kt","− fontSize = 48.sp\n+ maxLines = 1,\n+ autoSize = TextAutoSize.StepBased(\n+     minFontSize = 18.sp,\n+     maxFontSize = 48.sp)","done"),
+    Step("4","bash","Проверка отображения","121 932 631 112 635 269 · 18 цифр","done")
+   ),took=12400,model="Пример интерфейса")))
+  open(sample);replace(sample)
+ }
+ fun stop(){busyLabel="Остановка…";pending=null;pipe?.cancel()}
+ fun answer(value:JSONObject){
+  val a=pending?:return
+  pending=null;busyLabel="В работе";RunService.update(ctx,false)
+  val p=pipe?:return
+  scope.launch(Dispatchers.IO){runCatching{p.write(value.put("id",a.getString("id")).put("type","extension_ui_response"))}.onFailure{p.cancel()}}
+ }
+ fun attach(uri:Uri){
+  if(importing || busy)return
+  importing=true
+  val t=active
+  scope.launch{
+   try {
+    val a=withContext(Dispatchers.IO){
+     val resolver=ctx.contentResolver
+     val name=safeFile(resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}?:"file.txt")
+     val dir=engine.folder(t.id)
+     var f=File(dir,name)
+     var i=0
+     while(f.exists()||Files.isSymbolicLink(f.toPath())){i++;f=File(dir,"$i-$name")}
+     try{
+      requireNotNull(resolver.openInputStream(uri)).use{src->f.outputStream().use{out->
+       val b=ByteArray(65536);var size=0
+       while(true){val n=src.read(b);if(n<0)break;size+=n;require(size<=25*1024*1024){"Файл больше 25 МБ"};out.write(b,0,n)}
+      }}
+     }catch(e:Exception){f.delete();throw e}
+     Attachment(f.name,resolver.getType(uri)?.startsWith("image/")==true)
+    }
+    if(t.id==active.id){
+     attachments=(attachments+a).takeLast(8);filesKey++
+     if(active.lines.isEmpty())replace(active.copy(title=active.title.ifBlank{"Файлы проекта"}))
+     toast("Добавлен файл "+a.name)
+    }
+   }catch(e:Exception){toast(e.message?:"Ошибка добавления")}
+   finally{importing=false}
+  }
+ }
+ fun send(){
+  if(busy||importing)return
+  val text=draft.trim()
+  if(text.isEmpty()&&attachments.isEmpty())return
+  if(active.demo){val message=draft;newChat();updateDraft(message);return}
+  val model=current
+  if(model==null || model.source !in accounts){
+   if(accounts.isEmpty()){tab=1;panel="";toast("Подключите провайдера. Черновик сохранён.")}else pickModels()
+   return
+  }
+  if(!setup.ready){if(setup.error.isNotBlank())sheet="runtime" else toast("Подождите, пока среда запустится");return}
+  val a=attachments;val original=draft
+  val shown=(listOf(text)+a.map{"⌁ "+it.name}).filter{it.isNotBlank()}.joinToString("\n")
+  val row=Line("agent",model=model.name)
+  val chat=active.copy(title=if(active.lines.isEmpty()&&active.title in listOf("","Файлы проекта","Черновик"))shown.lines().first().take(58) else active.pretty,
+   lines=active.lines+Line("user",shown)+row,time=System.currentTimeMillis(),running=true,model=model.key,level=effort)
+  replace(chat);updateDraft("");attachments=emptyList();goBottom++
+  prefs.edit().putString("last",chat.id).apply()
+  val pipe=Pipe()
+  this.pipe=pipe;busy=true;runningId=chat.id;busyLabel="Запускаю OMP"
+  runCatching {ctx.startForegroundService(Intent(ctx,RunService::class.java))}
+  val lvl=effort;val allow=editing
+  val start=System.currentTimeMillis()
+  scope.launch{
+   val state=Collector(row)
+   var secret=""
+   var err=""
+   try{
+    withContext(Dispatchers.IO){
+     val v=vendor(model.source)
+     secret=vault.read(v.id)
+     if(v!=customVendor && secret.isEmpty())error("Укажите ключ провайдера")
+     val config=Connection(v,model,lvl,secret,allow,server,customIds)
+     val prompt=makePrompt(text,a,model,engine.folder(chat.id))
+     var last=0L
+     pipe.run({engine.session(config,chat.id)},prompt){frame->
+      val type=frame.optString("type")
+      if(type=="extension_ui_request"){
+       when(frame.optString("method")){
+        "select","confirm","editor","input","form"->scope.launch{
+         if(!pipe.stopped.get()){pending=frame;busyLabel="Нужен ответ";RunService.update(ctx,true)}
+        }
+        "cancel"->scope.launch{pending=null;busyLabel="В работе";RunService.update(ctx,false)}
+        "setStatus","setTitle","notify","setWidget","set_editor_text"->Unit
+        else->pipe.write(json("type" to "extension_ui_response","id" to frame.optString("id"),"cancelled" to true))
+       }
+      }
+      state.take(frame)
+      val now=System.currentTimeMillis()
+      if(now-last>70 || type in listOf("tool_execution_start","tool_execution_end","message_end","agent_start")){
+       last=now
+       val r=state.line.clean(secret)
+       scope.launch{
+        if(busy && runningId==chat.id && this@Pocket.pipe===pipe){
+         updateChat(active.copy(lines=chat.lines.dropLast(1)+r),false)
+         if(pending==null&&!pipe.stopped.get())busyLabel=if(r.steps.lastOrNull()?.phase=="run")"Выполняю действие" else "В работе"
+         replyId++
+        }
+       }
+      }
+     }
+    }
+   }catch(e:Exception){err=e.message?.take(900)?:"Нет ответа от OMP"}
+   finally{
+    val info=when{pipe.stopped.get()->"Остановлено";err.isNotBlank()->err;else->state.line.note}
+    val result=state.line.copy(note=info,took=System.currentTimeMillis()-start,
+     steps=state.line.steps.map{if(it.phase=="run")it.copy(phase="interrupted")else it}).clean(secret)
+    replace(active.copy(lines=chat.lines.dropLast(1)+result,running=false))
+    if(info.isNotBlank()&&result.body.isEmpty()&&draft.isBlank()&&!pipe.stopped.get()){updateDraft(original);attachments=a}
+    busy=false;runningId="";pending=null;this@Pocket.pipe=null;filesKey++;replyId++
+    ctx.stopService(Intent(ctx,RunService::class.java))
+   }
+  }
+ }
+}
+
+private fun makePrompt(text:String,files:List<Attachment>,model:Model,folder:File):JSONObject{
+ val body=if(files.isEmpty())text else text+"\n\nФайлы проекта в рабочей папке\n"+files.joinToString("\n"){"• "+it.name}
+ val obj=json("id" to "turn","type" to "prompt","message" to body)
+ val images=JSONArray()
+ var size=body.toByteArray().size
+ if(model.vision)for(a in files.filter{it.image}.take(3)){
+  val f=File(folder,a.name)
+  if(Files.isSymbolicLink(f.toPath()))continue
+  val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+  BitmapFactory.decodeFile(f.path,opt);opt.inJustDecodeBounds=false
+  while(maxOf(opt.outWidth,opt.outHeight)/opt.inSampleSize.coerceAtLeast(1)>1200)opt.inSampleSize=opt.inSampleSize.coerceAtLeast(1)*2
+  val b=BitmapFactory.decodeFile(f.path,opt)?:continue
+  val stream=ByteArrayOutputStream()
+  b.compress(Bitmap.CompressFormat.JPEG,82,stream);b.recycle()
+  val data=Base64.encodeToString(stream.toByteArray(),Base64.NO_WRAP)
+  if(data.length+size<940000){images.put(json("type" to "image","mimeType" to "image/jpeg","data" to data));size+=data.length}
+ }
+ if(images.length()>0)obj.put("images",images)
+ return obj
+}
+
+private fun Line.clean(secret:String)=if(secret.isEmpty())this else copy(body=body.sanitize(secret),note=note.sanitize(secret),
+ steps=steps.map{it.copy(args=it.args.sanitize(secret),output=it.output.sanitize(secret))})
+
+class Collector(var line:Line){
+ private var past=""
+ fun take(j:JSONObject){
+  val msg=j.optJSONObject("message")
+  when(j.optString("type")){
+   "message_start"->if(msg?.optString("role")=="assistant")past=if(line.body.isBlank())"" else line.body.trimEnd()+"\n\n"
+   "message_update"->{
+    val d=j.optJSONObject("assistantMessageEvent")
+    if(d?.optString("type")=="text_delta")line=line.copy(body=(line.body+d.optString("delta")).take(400000))
+   }
+   "message_end"->if(msg?.optString("role")=="assistant"){
+    val content=msg.optJSONArray("content").objects{if(it.optString("type")=="text")it.optString("text") else ""}.filter{it.isNotEmpty()}.joinToString("\n")
+    line=line.copy(body=if(content.isNotBlank())(past+content).take(400000) else line.body,
+     tokens=line.tokens+(msg.optJSONObject("usage")?.optInt("totalTokens")?:0),
+     note=if(msg.optString("stopReason")=="error")msg.optString("errorMessage","Ошибка провайдера") else line.note)
+   }
+   "tool_execution_start"->line=line.copy(steps=line.steps+Step(j.optString("toolCallId"),j.optString("toolName"),j.optJSONObject("args")?.toString(2)?.take(10000)?:""))
+   "tool_execution_end"->{
+    val result=j.optJSONObject("result")
+    val text=result?.optJSONArray("content").objects{it.optString("text")}.joinToString("\n").take(20000)
+    line=line.copy(steps=line.steps.map{if(it.id==j.optString("toolCallId"))it.copy(output=text,phase=if(j.optBoolean("isError"))"error" else "done") else it})
+   }
+   "response"->if(line.body.isBlank())line=line.copy(body=j.optJSONObject("data")?.optString("message")?.takeIf{it.isNotBlank()}?:"Команда выполнена")
+  }
+ }
+}

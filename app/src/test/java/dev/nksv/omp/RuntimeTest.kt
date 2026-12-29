@@ -1,0 +1,56 @@
+package dev.nksv.omp
+import org.junit.Test
+import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.io.ByteArrayInputStream
+
+class RuntimeTest{
+ @Test fun unpack(){
+  val tree=Files.createTempDirectory("pocket-test").toFile()
+  val assets=File("src/main/assets")
+  var progress=-1
+  val links=mutableMapOf<String,String>()
+  try{
+   Image.unpack(File(assets,"alpine.opm").inputStream(),tree,File(assets,"image.sha256").readText().trim(),{to,name->links[name]=to}){
+    check(it>=progress);progress=it
+   }
+   check(progress>90)
+   check(File(tree,"usr/local/bin/omp").length()>300000000)
+   check(File(tree,"usr/bin/git").canExecute())
+   check(File(tree,"bin/bash").canExecute())
+   check(links.isNotEmpty())
+   check(runCatching{Image.unpack(ByteArrayInputStream(ByteArray(16)),tree,"0",{_,_->},{})}.isFailure)
+  }finally{erase(tree)}
+ }
+ @Test fun files(){
+  val tree=Files.createTempDirectory("pocket-test").toFile()
+  try{
+   val f=File(tree,"main.kt").apply{writeText("42")}
+   val p=File(tree,"foo")
+   Files.createSymbolicLink(p.toPath(),f.toPath())
+   check(!safeProjectEntry(tree,p))
+   check(!safeProjectEntry(tree,File(tree,"../etc")))
+   check(safeProjectEntry(tree,f))
+   check(projectEntries(tree)==listOf(f))
+   check(safeFile("../outside.txt").contains('/').not())
+  }finally{erase(tree)}
+ }
+ @Test fun events(){
+  val c=Collector(Line("agent"))
+  c.take(json("type" to "message_update","assistantMessageEvent" to json("type" to "text_delta","delta" to "Проверка")))
+  c.take(json("type" to "tool_execution_start","toolCallId" to "15","args" to json("path" to "a"),"toolName" to "read"))
+  check(c.line.body=="Проверка"&&c.line.steps.single().phase=="run")
+  c.take(json("type" to "tool_execution_end","toolCallId" to "15","isError" to false))
+  check(c.line.steps.single().phase=="done")
+  val history=ThreadData(lines=listOf(c.line))
+  check(ThreadData.read(JSONObject(history.asJson().toString())).lines==history.lines)
+  check(validBase("http://192.168.1.25:8000/v1"))
+  check(!validBase("http://example.org/v1"))
+ }
+ @Test fun form(){
+  val f=formFields("""<form><fieldset><legend>Тема</legend><label><input type="radio" name="theme" value="black">Чёрная</label><label><input type="radio" name="theme" value="light">Светлая</label></fieldset><textarea name="note"></textarea></form>""")
+  check(f[0].choices[0].second=="Чёрная"&&f[0].title=="Тема"&&f.size==2)
+ }
+}

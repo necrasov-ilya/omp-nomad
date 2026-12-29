@@ -1,0 +1,234 @@
+package dev.nksv.omp
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.system.Os
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.*
+import java.nio.file.Files
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.GZIPInputStream
+import kotlin.concurrent.thread
+
+data class Setup(val label:String="Подготовка OMP",val percent:Int=0,val error:String="",val ready:Boolean=false)
+
+fun erase(dir:File){
+ if(!Files.isSymbolicLink(dir.toPath()) && dir.isDirectory)dir.listFiles()?.forEach(::erase)
+ dir.delete()
+}
+
+object Image {
+ fun unpack(source:InputStream,dir:File,expected:String,link:(String,String)->Unit,update:(Int)->Unit){
+  val md=MessageDigest.getInstance("SHA-256")
+  val digest=DigestInputStream(BufferedInputStream(source,262144),md)
+  val input=DataInputStream(BufferedInputStream(GZIPInputStream(digest,131072),131072))
+  check(input.readInt()==0x4f4d5031){"Неизвестный формат среды"}
+  val count=input.readInt()
+  val total=input.readLong()
+  check(count in 1..100000 && total in 1..1_500_000_000L)
+  check(dir.usableSpace>total+96L*1024*1024){"Недостаточно места. Освободите 500 МБ и повторите."}
+  var done=0L
+  var last=-1
+  val block=ByteArray(131072)
+  val symlinks=ArrayList<Pair<String,String>>()
+  repeat(count){
+   val kind=input.readUnsignedByte().toChar()
+   val length=input.readUnsignedShort()
+   var rest=input.readInt()
+   check(length in 1..4096 && rest>=0 && rest+done<=total)
+   val name=String(ByteArray(length).also{input.readFully(it)},Charsets.UTF_8)
+   check(name.split('/').none{it==""||it=="."||it==".."} && '\u0000' !in name)
+   val f=File(dir,name)
+   f.parentFile!!.mkdirs()
+   when(kind){
+    'D'->{check(rest==0);f.mkdirs()}
+    'L'->{
+     check(rest<=4096)
+     symlinks.add(String(ByteArray(rest).also{input.readFully(it)},Charsets.UTF_8) to f.path)
+     done+=rest
+    }
+    'X','F'->{
+     f.outputStream().use{out->
+      while(rest>0){
+       val n=minOf(block.size,rest)
+       input.readFully(block,0,n)
+       out.write(block,0,n)
+       rest-=n; done+=n
+       val pct=(done*96/total).toInt()
+       if(pct!=last){last=pct; update(pct)}
+      }
+     }
+     if(kind=='X')f.setExecutable(true,true)
+    }
+    else-> error("Ошибка записи образа")
+   }
+  }
+  check(done==total && input.read()==-1)
+  check(md.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==expected){"Образ повреждён"}
+  symlinks.forEach{(target,name)->link(target,name)}
+  input.close()
+ }
+}
+
+class PocketRuntime(val ctx:Context){
+ private val parent=File(ctx.noBackupFilesDir,"runtime").apply{mkdirs()}
+ private val version by lazy {ctx.assets.open("image.sha256").bufferedReader().use{it.readText().trim()}}
+ private val root get()=File(parent,"linux-"+version.take(12))
+ private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
+ val workspace=File(ctx.filesDir,"projects").apply{mkdirs()}
+ val user=File(ctx.noBackupFilesDir,"home").apply{mkdirs()}
+ fun folder(id:String)=File(workspace,id).apply{mkdirs()}
+ fun installed()=File(root,".installed").isFile&&File(root,"usr/local/bin/omp").length()>0
+ @Synchronized fun prepare(force:Boolean,show:(Setup)->Unit){
+  if(installed()&&!force){show(Setup("Готово",100,ready=true));return}
+  val stage=File(parent,"next")
+  val old=File(parent,"previous")
+  if(!root.exists() && File(old,".installed").exists())old.renameTo(root)
+  erase(stage)
+  check(stage.mkdirs()){"Не удалось подготовить каталог Linux"}
+  try {
+   ctx.assets.open("alpine.opm").use{stream->
+    Image.unpack(stream,stage,version,{to,name->Os.symlink(to,name)}){show(Setup("Подготовка среды",it))}
+   }
+   show(Setup("Проверка OMP и Git",97))
+   writeDNS(stage)
+   val proc=launch(stage,user,listOf("/bin/sh","-ec","printf 'ok' > /tmp/health && test -r /tmp/health && git --version && omp --version"),emptyMap(),true)
+   val log=StringBuffer()
+   val read=thread(isDaemon=true){runCatching{ proc.inputStream.bufferedReader().useLines{lines->lines.forEach { log.append(it.take(500)).append('\n') }} }}
+   if(!proc.waitFor(150,TimeUnit.SECONDS)){proc.destroyForcibly();error("Время запуска OMP истекло")}
+   read.join(2000)
+   check(proc.exitValue()==0 && log.contains("19.8.9") && log.contains("git version")){log.toString().takeLast(460).ifBlank{"Сбой запуска OMP. Код "+proc.exitValue()}}
+   File(stage,".installed").writeText(version)
+   erase(old)
+   if(root.exists())check(root.renameTo(old))
+   if(!stage.renameTo(root)){old.renameTo(root); error("Не удалось активировать среду")}
+   erase(old)
+   parent.listFiles()?.filter{it.name.startsWith("linux-")&&it.name!=root.name}?.forEach(::erase)
+   show(Setup("Готово",100,ready=true))
+  } catch(e:Exception){erase(stage);throw e}
+ }
+ private fun writeDNS(where:File){
+  val cm=ctx.getSystemService(ConnectivityManager::class.java)
+  val addresses=runCatching { cm.activeNetwork?.let{cm.getLinkProperties(it)?.dnsServers} }.getOrNull().orEmpty()
+  val file=File(where,"etc/resolv.conf")
+  file.delete()
+  file.writeText(addresses.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"})
+ }
+ private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false):Process{
+  val lib=ctx.applicationInfo.nativeLibraryDir
+  val cmd=listOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
+    "-b","/dev","-b","/proc","-b","/sys","-b",user.path+":/home/pocket","-b",work.path+":/work","-w","/work")+args
+  val pb=ProcessBuilder(cmd).directory(ctx.filesDir).redirectErrorStream(merge)
+  pb.environment().apply{
+   clear()
+   put("LD_LIBRARY_PATH",lib);put("PROOT_LOADER","$lib/libproot-loader.so");put("PROOT_TMP_DIR",temp.path)
+   put("HOME","/home/pocket");put("USER","pocket");put("LANG","C.UTF-8");put("SHELL","/bin/bash")
+   put("PATH","/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");put("TMPDIR","/tmp")
+   put("TERM","dumb");put("NO_COLOR","1");put("PI_NO_DESKTOP_NOTIFY","1"); put("PI_DISABLE_WARM_PYTHON","1")
+   put("TZ",java.util.TimeZone.getDefault().id);putAll(keys)
+  }
+  return pb.start()
+ }
+ fun session(c:Connection,chatId:String):Process {
+  check(installed()){"Среда ещё не готова"}
+  writeDNS(root)
+  val agent=File(user,".omp/agent").apply{mkdirs()}
+  val config=File(agent,"models.yml")
+  config.delete()
+  if(c.vendor==customVendor){
+   // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
+   val provider=json("api" to "openai-completions","baseUrl" to c.base,
+    "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to 65536,"maxTokens" to 8192)}))
+   if(c.secret.isNotBlank()){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
+   config.writeText(json("providers" to json(customVendor.id to provider)).toString())
+  }
+  File(user,"chats/"+chatId).mkdirs()
+  val args=mutableListOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
+   "--mode","rpc-ui","--no-title","--offline","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules",
+   "--session-id",chatId,"--session-dir","/home/pocket/chats/$chatId",
+   "--model",c.model.key,"--no-tools","--tools",if(c.edit)"read,grep,glob,ask,write,edit,bash" else "read,grep,glob,ask",
+   "--approval-mode","always-ask")
+  if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
+  return launch(root,folder(chatId),args,if(c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret))
+ }
+}
+
+data class Connection(val vendor:Vendor,val model:Model,val level:String,val secret:String,val edit:Boolean,val base:String,val ids:List<String>)
+
+class Pipe {
+ @Volatile private var output:BufferedWriter?=null
+ @Volatile private var process:Process?=null
+ val stopped=AtomicBoolean(false)
+ @Synchronized fun write(obj:JSONObject){
+  val w=output?:return
+  w.write(obj.toString());w.newLine();w.flush()
+ }
+ fun cancel(){
+  stopped.set(true)
+  val p=process?:return
+  thread(isDaemon=true){runCatching{write(json("type" to "abort","id" to "cancel"))}}
+  thread(isDaemon=true){if(!p.waitFor(3,TimeUnit.SECONDS))p.destroyForcibly()}
+ }
+ fun run(start:()->Process,request:JSONObject,handler:(JSONObject)->Unit) {
+  if(stopped.get())return
+  val p=start()
+  process=p
+  var finished=false
+  var sent=false
+  var error=""
+  val logs=StringBuffer()
+  val errReader=thread(isDaemon=true){runCatching{p.errorStream.bufferedReader().useLines{ lines-> lines.forEach{ if(logs.length<3072)logs.append(it.take(450)).append('\n') }}}}
+  val started=AtomicBoolean(false)
+  val timer=thread(isDaemon=true){try{Thread.sleep(150000); if(!started.get())p.destroyForcibly()}catch(_:InterruptedException){}}
+  try {
+   val writer=p.outputStream.bufferedWriter()
+   output=writer
+   if(stopped.get()){p.destroyForcibly();return}
+   p.inputStream.bufferedReader().use{r->
+    while(true){
+     val line=r.readLine()?:break
+     if(line.length>1_100_000)error("Слишком большой ответ OMP")
+     val a=runCatching{JSONObject(line)}.getOrNull()?:continue
+     val t=a.optString("type")
+     if(finished)continue
+     when(t){
+      "ready"->{if(!sent){sent=true;write(request)}}
+      "response"->if(a.optString("id")=="turn"){
+       started.set(true)
+       if(!a.optBoolean("success")){error=a.optString("error","OMP отклонил запрос");finished=true}
+       else if(a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false) {
+        handler(a);finished=true
+       }
+      }
+      "session_settled"->if(sent)finished=true
+      "prompt_result"->{
+       if(a.optString("status")=="error")error=a.optJSONObject("error")?.optString("message")?:"Ошибка модели"
+       if(a.optBoolean("sessionSettled"))finished=true
+      }
+      else->handler(a)
+     }
+     if(finished){
+      output=null
+      runCatching {writer.close()}
+      thread(isDaemon=true){if(!p.waitFor(35,TimeUnit.SECONDS))p.destroyForcibly()}
+     }
+    }
+   }
+   errReader.join(1000)
+   if(!stopped.get()){
+    if(error.isNotBlank())error(error)
+    if(!finished || !p.waitFor(10,TimeUnit.SECONDS) || p.exitValue()!=0)
+     error(logs.toString().takeLast(600).ifBlank{"Процесс OMP прервался до сохранения сессии"})
+   }
+  } finally{
+   timer.interrupt();output=null
+   if(p.isAlive)p.destroyForcibly()
+   process=null
+  }
+ }
+}

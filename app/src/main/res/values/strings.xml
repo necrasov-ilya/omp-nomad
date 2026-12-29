@@ -1,0 +1,10 @@
+<resources>
+  <string name="app_name">OMP Pocket</string>
+  <style name="Theme.Pocket" parent="android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">#000000</item>
+    <item name="android:fontFamily">sans</item>
+    <item name="android:colorAccent">#91B5FF</item>
+    <item name="android:navigationBarColor">#000000</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+  </style>
+</resources>
