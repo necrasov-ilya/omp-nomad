@@ -100,7 +100,8 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  }
  // Keep the same text field, selection and IME connection in all three presentations.
  val visible=if(picker.open)Modifier.alpha(0f) else Modifier
- Column(Modifier.widthIn(max=720.dp).fillMaxWidth().padding(16.dp,4.dp).then(visible)){
+ val bottom=if(WindowInsets.isImeVisible)12.dp else 4.dp
+ Column(Modifier.widthIn(max=720.dp).fillMaxWidth().padding(start=16.dp,end=16.dp,top=4.dp,bottom=bottom).then(visible)){
   if(vm.attachments.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
    vm.attachments.forEach{a->Tag(a.name.take(28),false,R.drawable.ic_x){vm.attachments=vm.attachments-a}}
   }
