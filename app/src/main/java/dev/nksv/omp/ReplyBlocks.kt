@@ -4,8 +4,9 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.net.URLDecoder
 
-internal const val VisualInstructions="""OMP Pocket renders visuals in the reply itself. When useful, use a Markdown table or a fenced chart block containing only JSON, e.g. {"type":"line","title":"Температура","unit":"°C","labels":["Пн","Вт"],"values":[3,7]}. Types: bar, line, donut (non-negative shares). Use real data, equal arrays, up to 48 points (12 for donut).
-For diagrams use a fenced svg block with viewBox, readable labels and currentColor. For a designed document use fenced html with inline CSS. Both are static and offline: no JS or external resources. To open a project file, put [title](relative/path.ext) on its own line. No tool or file creation is needed for inline visuals."""
+internal const val VisualInstructions="""OMP Pocket renders visuals inline. Choose the form that best explains this specific question. Use real data; label illustrative values. No file or tool is needed.
+For a custom interactive visual, put one self-contained HTML fragment or document inside a Markdown fence labelled interactive. Use responsive CSS, touch-friendly controls and inline vanilla JavaScript. The user starts it locally; redraw in place as inputs change. No external resources, network, storage, navigation or native APIs.
+For static content use Markdown, fenced svg with viewBox and currentColor, or fenced html with inline CSS. Static previews have no scripts. Write LaTeX as \(inline\) or \[display\] outside code. To open a project file, put [title](relative/path.ext) on its own line."""
 
 internal sealed interface ReplyBlock {
  data class Prose(val text:String):ReplyBlock

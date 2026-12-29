@@ -1,0 +1,104 @@
+package dev.nksv.omp
+
+import org.jsoup.Jsoup
+
+internal const val figureSourceLimit=192*1024
+
+internal sealed interface FigurePage {
+ data class Document(val html:String):FigurePage
+ data class Invalid(val reason:String):FigurePage
+ data object DrawOnStart:FigurePage
+}
+
+// connect-src and WebView's HTTP interception alone do not control RTCPeerConnection.
+// Install before page scripts in *every* frame, including newly created about:blank documents.
+internal const val figureGuard="""
+(() => {
+ const deny = name => {
+   if (!Reflect.defineProperty(window, name, {value:undefined, writable:false, configurable:false})) {
+     window.stop();
+     throw new Error('Unsupported WebView');
+   }
+ };
+ for (const name of Object.getOwnPropertyNames(window)) {
+   if (/^(webkit|moz)?RTC/.test(name)) deny(name);
+ }
+ for (const name of ['WebTransport','WebSocket','WebSocketStream','Worker','SharedWorker','BroadcastChannel','open']) deny(name);
+ addEventListener('submit', event => event.preventDefault(), true);
+ addEventListener('click', event => {
+   if (event.composedPath().some(node => node.localName === 'a' || node.localName === 'area')) event.preventDefault();
+ }, true);
+})();
+"""
+
+private const val deniedPermissions="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; display-capture 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; web-share 'none'; autoplay 'none'; accelerometer 'none'; gyroscope 'none'; magnetometer 'none'; midi 'none'; usb 'none'"
+private val navigationAttrs=setOf("action","formaction","target","formtarget","download","ping","manifest","autofocus","attributionsrc","srcdoc","srcset","poster","background")
+
+private fun head(active:Boolean,frames:String):String{
+ val script=if(active)"'unsafe-inline'" else "'none'"
+ val csp="default-src 'none'; script-src $script; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; worker-src 'none'; frame-src $frames; object-src 'none'; base-uri 'none'; form-action 'none'"
+ return """<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="$csp"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">"""
+}
+
+// The host has no script, URL parameters or message handlers. Nothing supplied by the
+// model, including an HTML end tag or an already encoded entity, is host markup.
+private fun frame(child:String,active:Boolean)=buildString(child.length+1536){
+ val sandbox=if(active)"allow-scripts" else ""
+ append("""<!doctype html><html><head>${head(active,"about:")}<style>html,body,iframe{border:0;margin:0;width:100%;height:100%;display:block;overflow:hidden}</style></head><body><iframe title="Виджет" sandbox="$sandbox" referrerpolicy="no-referrer" allow="$deniedPermissions" srcdoc=""")
+ append('"')
+ for(c in child)when(c){
+  '&'->append("&amp;")
+  '"'->append("&quot;")
+  '<'->append("&lt;")
+  '>'->append("&gt;")
+  else->append(c)
+ }
+ append("\"></iframe></body></html>")
+}
+
+private fun rgb(color:Int)="#"+(color and 0xffffff).toString(16).padStart(6,'0')
+
+internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:Int,dark:Boolean):FigurePage{
+ if(source.length>figureSourceLimit||source.count{it=='<'}>8192)return FigurePage.Invalid("Слишком большой объём HTML для запуска.")
+ if(source.isBlank()||'\u0000' in source)return FigurePage.Invalid("Нужен HTML-код виджета.")
+ val doc=Jsoup.parse(source)
+ doc.outputSettings().prettyPrint(false)
+ if(doc.selectFirst("script[src],link[rel*=stylesheet]")!=null)return FigurePage.Invalid("Вставьте стили и скрипты прямо в HTML.")
+ doc.select("meta,link,base,iframe,frame,frameset,object,embed,applet,video,audio,source,track,input[type=file]").remove()
+ doc.select("form").unwrap()
+ val body=doc.body()
+ val scripted=doc.select("script").any{it.data().isNotBlank()}||body.hasAttr("onload")
+ if(!scripted&&body.children().isEmpty())return FigurePage.Invalid("Добавьте разметку HTML, а не только текст или код JavaScript.")
+ if(!active){
+  doc.select("script,noscript,animate,animateMotion,animateTransform,set").remove()
+  if(!body.hasText()&&body.selectFirst("input,button,select,textarea,svg,img,progress,meter")==null&&(scripted||body.selectFirst("canvas")!=null))return FigurePage.DrawOnStart
+  doc.select("input,button,select,textarea").attr("disabled","")
+ }
+ // Strip navigation and external references for a useful offline rendering. Runtime
+ // restrictions are enforced separately: scripts can always create new elements.
+ for(element in doc.allElements){
+  val attrs=element.attributes().iterator()
+  while(attrs.hasNext()){
+   val attr=attrs.next()
+   val key=attr.key.lowercase()
+   if(key in navigationAttrs||(!active&&key.startsWith("on"))||
+    ((key=="href"||key=="xlink:href")&&(!attr.value.startsWith('#')||element.normalName()=="a"||element.normalName()=="area"))||
+    (key=="src"&&(element.normalName()!="img"||!attr.value.startsWith("data:image/",true))))attrs.remove()
+  }
+ }
+ val mode=if(dark)"dark" else "light"
+ val freeze=if(active)"" else "*,*::before,*::after{animation-play-state:paused!important;transition:none!important}"
+ val style="""
+ :root{color-scheme:$mode;--bg:${rgb(panel)};--fg:${rgb(ink)};--accent:${rgb(accent)};accent-color:var(--accent);caret-color:var(--accent)}
+ :where(html){color:var(--fg);background:var(--bg);font:16px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}
+ :where(body){margin:14px}
+ :where(canvas,svg,img,button,input,textarea,select){max-width:100%;box-sizing:border-box}
+ :where(button,select,input,textarea){font:inherit}
+ :where(button,input[type=range],select){min-height:44px}
+ :where(button){color:var(--accent);background:transparent;border:1px solid currentColor;border-radius:12px;padding:6px 14px}
+ :where(:focus-visible){outline-color:var(--accent)}
+ $freeze
+ """
+ doc.head().prepend(head(active,"'none'")+"<style>$style</style>")
+ return FigurePage.Document(frame("<!doctype html>"+doc.selectFirst("html")!!.outerHtml(),active))
+}

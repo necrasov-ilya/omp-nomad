@@ -178,13 +178,17 @@ private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equa
 @Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,auto:Boolean,open:((String)->Unit)?){
  when(part){
   is ReplyBlock.Fence->{
+   val interactive=open!=null&&part.language.equals("interactive",true)
+   val math=part.language.equals("math",true)||part.language.equals("latex",true)
    val chart=part.language.equals("chart",true)
    val data=if(chart&&part.closed)remember(part.source){readChart(part.source)} else null
    when{
-    live&&!part.closed&&(chart||part.isWeb())->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+    live&&!part.closed&&(interactive||math||chart||part.isWeb())->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      Glyph(R.drawable.ic_activity,Sky,18)
-     Text(if(chart)"Строю график" else "Готовлю предпросмотр",Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
+     Text(when{math->"Набираю формулу";chart->"Строю график";else->"Готовлю предпросмотр"},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
     }
+    part.closed&&interactive&&part.source.isNotBlank()->InteractiveFigure(part.source)
+    part.closed&&math&&part.source.isNotBlank()->MathBlock(part.source)
     data!=null->ChartView(data)
     part.closed&&part.isWeb()&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),auto)
     else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
@@ -194,7 +198,7 @@ private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equa
   is ReplyBlock.FileLink->if(open!=null)Group{
    Item(fileIcon(part.path.substringAfterLast('.',"")),part.title,part.path.takeUnless{it==part.title}.orEmpty()){open(part.path)}
   }else Text("${part.title} (${part.path})",color=Ink)
-  is ReplyBlock.Prose->SelectionContainer{StreamText(linkedText(part.text,true),live,Ink,16.sp,24.sp)}
+  is ReplyBlock.Prose->MathProse(part.text,live)
  }
 }
 
