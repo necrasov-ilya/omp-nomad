@@ -271,7 +271,7 @@ import kotlin.math.*
    if(!s.ready && s.error.isBlank())LinearProgressIndicator(progress={s.percent/100f},modifier=Modifier.fillMaxWidth())
    if(s.error.isNotBlank())SelectionContainer{Text(s.error,color=Alarm,fontSize=13.sp,lineHeight=18.sp)}
    Section("Компоненты")
-   Text("OMP ${vm.engine.ompVersion}   /   Alpine 3.24.2   /   ARM64\nBash, Git и curl",fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
+   Text("OMP ${vm.engine.ompVersion}   /   Alpine 3.24.2   /   ${vm.engine.arch.label}\nBash, Git и curl",fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
    Spacer(Modifier.height(14.dp))
    Text("Образ занимает около 386 МБ после распаковки. После задачи OMP завершает работу. История и файлы остаются на устройстве.",color=Muted,fontSize=14.sp,lineHeight=20.sp)
    Spacer(Modifier.height(20.dp))

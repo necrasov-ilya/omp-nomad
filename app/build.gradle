@@ -2,6 +2,13 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
+def pocketAbi = providers.gradleProperty('pocketAbi').getOrElse('arm64-v8a')
+def supported = ['arm64-v8a', 'x86_64']
+if (pocketAbi != 'universal' && !supported.contains(pocketAbi)) {
+    throw new GradleException('pocketAbi must be arm64-v8a, x86_64 or universal')
+}
+def targets = pocketAbi == 'universal' ? supported : [pocketAbi]
+
 def configurePacker = { Exec task ->
     def python = System.getProperty('os.name').startsWith('Windows') ? ['py', '-3'] : ['python3']
     task.workingDir(rootProject.projectDir)
@@ -11,13 +18,21 @@ def configurePacker = { Exec task ->
     task.environment('OMP_POCKET_OFFLINE', gradle.startParameter.offline.toString())
 }
 
-def prepareRuntime = tasks.register('prepareRuntime', Exec) { task ->
+def images = targets.collect { abi ->
+    def suffix = abi == 'x86_64' ? '-x86_64' : ''
+    tasks.register(abi == 'x86_64' ? 'prepareX64Runtime' : 'prepareArm64Runtime', Exec) { task ->
+        configurePacker(task)
+        args '--abi', abi
+        inputs.file(rootProject.file('tools/packages.json'))
+        if (abi == 'x86_64') inputs.files(rootProject.fileTree('tools') { include 'termux*' })
+        outputs.files("src/main/assets/alpine${suffix}.opm", "src/main/assets/image${suffix}.sha256")
+        outputs.dir("src/main/jniLibs/$abi")
+    }
+}
+def prepareRuntime = tasks.register('prepareRuntime') {
     group = 'build setup'
-    description = 'Fetch verified ARM64 binaries and package the offline environment.'
-    configurePacker(task)
-    inputs.file(rootProject.file('tools/packages.json'))
-    outputs.files('src/main/assets/alpine.opm', 'src/main/assets/image.sha256')
-    outputs.dir('src/main/jniLibs/arm64-v8a')
+    description = 'Verify and package an offline environment for each selected ABI.'
+    dependsOn images
 }
 tasks.named('preBuild') { dependsOn prepareRuntime }
 
@@ -26,6 +41,7 @@ def prepareReleaseSources = tasks.register('prepareReleaseSources', Exec) { task
     description = 'Fetch the PRoot and talloc sources to distribute alongside the APK.'
     configurePacker(task)
     args '--sources'
+    inputs.files(rootProject.fileTree('tools') { include 'termux*' })
     outputs.dir(rootProject.file('third-party'))
 }
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn prepareReleaseSources }
@@ -42,9 +58,10 @@ android {
         applicationId "dev.nksv.omp"
         minSdk 29
         targetSdk 35
-        versionCode 3
-        versionName "0.1.2"
-        ndk { abiFilters "arm64-v8a" }
+        versionCode 4
+        versionName "0.1.3"
+        buildConfigField 'String', 'POCKET_ABI', "\"${pocketAbi}\""
+        ndk { abiFilters.addAll(targets) }
     }
     if (releaseStore.isFile() && releasePassword.isFile()) {
         signingConfigs {
@@ -67,7 +84,12 @@ android {
         }
         resources { excludes += ["META-INF/DEPENDENCIES","META-INF/INDEX.LIST"] }
     }
-    androidResources { noCompress += ['opm'] }
+    androidResources {
+        noCompress += ['opm']
+        // A previous build may have left either image in the generated asset directory.
+        if (!targets.contains('x86_64')) ignoreAssetsPatterns.addAll(['alpine-x86_64.opm', 'image-x86_64.sha256'])
+        if (!targets.contains('arm64-v8a')) ignoreAssetsPatterns.addAll(['alpine.opm', 'image.sha256'])
+    }
     testOptions { unitTests.includeAndroidResources = true }
 }
 dependencies {

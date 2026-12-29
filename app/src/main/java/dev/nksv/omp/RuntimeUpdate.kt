@@ -18,7 +18,16 @@ import javax.net.ssl.HttpsURLConnection
 internal const val BUNDLED_OMP="19.8.9"
 private const val REPO="can1357/oh-my-pi"
 private const val LATEST="https://api.github.com/repos/$REPO/releases/latest"
-private const val ASSET="omp-linux-musl-arm64"
+internal enum class GuestArch(val abi:String,val label:String,val asset:String,val machine:Int,val suffix:String){
+ ARM64("arm64-v8a","ARM64","omp-linux-musl-arm64",183,""),
+ X64("x86_64","x86_64","omp-linux-musl-x64",62,"-x86_64");
+ companion object{
+  fun select(variant:String,abis:Array<String>):GuestArch{
+   val selected=if(variant=="universal")abis.first{abi->entries.any{it.abi==abi}} else variant
+   return entries.single{it.abi==selected}
+  }
+ }
+}
 private const val MAX_RELEASE=1024L*1024
 private const val MAX_BINARY=512L*1024*1024
 private const val PREFIX=".pocket-omp-"
@@ -35,23 +44,23 @@ private fun newer(candidate:String,current:String):Boolean{
  return false
 }
 
-internal class OmpRelease private constructor(val version:String,val size:Long,private val digest:String){
- private val url get()="https://github.com/$REPO/releases/download/v$version/$ASSET"
+internal class OmpRelease private constructor(val version:String,val size:Long,private val digest:String,private val arch:GuestArch){
+ private val url get()="https://github.com/$REPO/releases/download/v$version/${arch.asset}"
  fun newerThan(current:String)=newer(version,current)
 
  companion object {
-  fun latest()=github(LATEST,null){input->
+  fun latest(arch:GuestArch)=github(LATEST,null){input->
    val bytes=ByteArrayOutputStream()
    transfer(input,MAX_RELEASE,45){buffer,n,_->bytes.write(buffer,0,n)}
-   parse(JSONObject(bytes.toString("UTF-8")))
+   parse(JSONObject(bytes.toString("UTF-8")),arch)
   }
-  fun parse(json:JSONObject):OmpRelease{
+  fun parse(json:JSONObject,arch:GuestArch):OmpRelease{
    check(json.opt("draft")==false && json.opt("prerelease")==false){"Это не стабильный релиз OMP."}
    val tag=json.getString("tag_name")
    check(tag.startsWith('v') && stable.matches(tag.substring(1))){"Неизвестный формат версии OMP."}
    val assets=json.getJSONArray("assets")
-   val asset=(0 until assets.length()).asSequence().map{assets.getJSONObject(it)}.singleOrNull{it.optString("name")==ASSET}
-   check(asset!=null && asset.optString("state")=="uploaded"){"В релизе нет готовой сборки для ARM64 и musl."}
+   val asset=(0 until assets.length()).asSequence().map{assets.getJSONObject(it)}.singleOrNull{it.optString("name")==arch.asset}
+   check(asset!=null && asset.optString("state")=="uploaded"){"В релизе нет готовой сборки для ${arch.label} и musl."}
    val size=when(val value=asset.opt("size")){
     is Int->value.toLong()
     is Long->value
@@ -60,7 +69,7 @@ internal class OmpRelease private constructor(val version:String,val size:Long,p
    check(size in 1..MAX_BINARY){"Некорректный размер сборки OMP."}
    val digest=asset.optString("digest")
    check(sha256.matches(digest)){"У сборки нет корректной контрольной суммы SHA-256 от GitHub."}
-   val release=OmpRelease(tag.substring(1),size,digest.removePrefix("sha256:"))
+   val release=OmpRelease(tag.substring(1),size,digest.removePrefix("sha256:"),arch)
    check(asset.optString("browser_download_url")==release.url){"Адрес сборки не совпадает с адресом релиза OMP."}
    return release
   }
@@ -87,8 +96,8 @@ internal class OmpRelease private constructor(val version:String,val size:Long,p
   check(size>=header.size){"Сборка OMP повреждена."}
   DataInputStream(target.inputStream()).use{it.readFully(header)}
   check(header[0]==0x7f.toByte() && header[1]=='E'.code.toByte() && header[2]=='L'.code.toByte() && header[3]=='F'.code.toByte() &&
-   header[4]==2.toByte() && header[5]==1.toByte() && header[18]==183.toByte() && header[19]==0.toByte()){
-    "Сборка не предназначена для Linux ARM64."
+   header[4]==2.toByte() && header[5]==1.toByte() && header[18]==arch.machine.toByte() && header[19]==0.toByte()){
+    "Сборка не предназначена для Linux ${arch.label}."
   }
  }
 }

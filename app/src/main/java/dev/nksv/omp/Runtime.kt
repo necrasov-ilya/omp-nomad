@@ -77,7 +77,8 @@ object Image {
 
 class PocketRuntime(val ctx:Context){
  private val parent=File(ctx.noBackupFilesDir,"runtime").apply{mkdirs()}
- private val version by lazy {ctx.assets.open("image.sha256").bufferedReader().use{it.readText().trim()}}
+ internal val arch by lazy{GuestArch.select(BuildConfig.POCKET_ABI,android.os.Build.SUPPORTED_64_BIT_ABIS)}
+ private val version by lazy {ctx.assets.open("image${arch.suffix}.sha256").bufferedReader().use{it.readText().trim()}}
  private val root get()=File(parent,"linux-"+version.take(12))
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
  val workspace=File(ctx.filesDir,"projects").apply{mkdirs()}
@@ -102,7 +103,7 @@ class PocketRuntime(val ctx:Context){
   erase(stage)
   check(stage.mkdirs()){"Не удалось подготовить каталог Linux"}
   try {
-   ctx.assets.open("alpine.opm").use{stream->
+   ctx.assets.open("alpine${arch.suffix}.opm").use{stream->
     Image.unpack(stream,stage,version,{to,name->Os.symlink(to,name)}){show(Setup("Подготовка среды",it))}
    }
    show(Setup("Проверка OMP и Git",97))
