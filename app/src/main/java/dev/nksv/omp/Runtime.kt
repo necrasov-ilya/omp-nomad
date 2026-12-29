@@ -198,12 +198,27 @@ class PocketRuntime(val ctx:Context){
   // selector. This ephemeral process handles only login, logout and inventory, never prompts.
   return launch(root,work,rpc+listOf("--offline","--no-tools","--no-session","--model","openai/gpt-4o"),emptyMap(),home=home,login=route)
  }
- fun session(c:Connection,chatId:String,workspaceId:String):Process {
+ internal fun withRunHome(block:(File)->Unit){
+  val dir=Files.createTempDirectory(instances.toPath(),"turn-").toFile()
+  try{block(File(dir,"home").apply{mkdirs()})}finally{erase(dir)}
+ }
+ internal fun session(c:Connection,chatId:String,workspaceId:String,home:File):Process {
   check(installed()){"Среда ещё не готова"}
-  writeDNS(root)
-  val agent=File(user,".omp/agent").apply{mkdirs()}
-  val config=File(agent,"models.yml")
-  config.delete()
+  val dir=home.parentFile!!
+  val binds=mutableListOf<String>()
+  fun persist(relative:String){
+   val saved=File(user,relative).apply{mkdirs()}
+   File(home,relative).mkdirs()
+   binds.add("${saved.path}:/home/pocket/$relative")
+  }
+  // Match existing session paths inside Linux, without sharing policy, custom
+  // endpoints, temporary files or resolv.conf between concurrent processes.
+  File(dir,"etc").mkdirs()
+  writeDNS(dir)
+  binds.add("${dir.path}/etc/resolv.conf:/etc/resolv.conf")
+  binds.add(File(dir,"tmp").apply{mkdirs()}.path+":/tmp")
+  persist("chats/$chatId")
+  if(c.access.enableMemory)persist("memory/$workspaceId")
   if(c.vendor==customVendor){
    val config=File(home,".omp/agent/models.yml")
    config.parentFile!!.mkdirs()
@@ -213,11 +228,8 @@ class PocketRuntime(val ctx:Context){
    if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
   }
-  File(user,"chats/"+chatId).mkdirs()
   val access=c.access
-  if(access.enableMemory)File(user,"memory/$workspaceId").mkdirs()
-  val policy=File(user,"approval.yml")
-  policy.delete()
+  val policy=File(home,"approval.yml")
   val model=c.model.runtimeKey
   policy.writeText(access.overlay(workspaceId,model).toString())
   val args=rpc.toMutableList()
