@@ -123,7 +123,9 @@ import kotlin.math.*
    Column(Modifier.verticalScroll(rememberScrollState())){
     SearchItem(vm)
     Item(R.drawable.ic_zap,"Команды и Magic Words",arrow=false){vm.sheet="shortcuts"}
-    Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
+    if(vm.editing&&vm.approval==Approval.Full){
+     Item(R.drawable.ic_alert_triangle,"Полный доступ","Команды и изменения без подтверждения",tint=Alarm){vm.sheet="access"}
+    }else Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
     Item(R.drawable.ic_image,"Фото",arrow=false){vm.sheet="";photo.launch(arrayOf("image/*"))}
     Item(R.drawable.ic_paperclip,"Файлы",arrow=false){vm.sheet="";importer()}
     Item(R.drawable.ic_folder_open,"Файлы проекта",arrow=false){vm.sheet="";vm.panel="files"}
