@@ -5,8 +5,6 @@ import android.content.*
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.IBinder
-import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.widget.Toast
@@ -16,7 +14,6 @@ import org.json.*
 import java.io.*
 import java.net.URI
 import java.nio.file.Files
-import java.util.concurrent.TimeUnit
 
 class PocketApp:Application(){
  val vm by lazy { Pocket(this) }
@@ -68,6 +65,18 @@ class Pocket(val ctx:Context){
  var busyLabel by mutableStateOf("")
  var importing by mutableStateOf(false)
  var runningId by mutableStateOf("")
+ var runToken=""
+ var startedAt=0L
+ var visible by mutableStateOf(false)
+ var notificationRevision by mutableIntStateOf(0)
+ private var load:Job?=null
+ fun showChat(id:String){
+  scope.launch{
+   load?.join()
+   val chat=if(active.id==id)active else chats.find{it.id==id}
+   if(chat!=null)open(chat)
+  }
+ }
  var pipe:Pipe?=null
  var replyId by mutableStateOf(0)
  var goBottom by mutableIntStateOf(0)
@@ -82,7 +91,7 @@ class Pocket(val ctx:Context){
  fun boot(){
   if(readyUi)return
   readyUi=true
-  scope.launch{
+  load=scope.launch{
    val (m,c)=withContext(disk){catalog(ctx) to archive.read()}
    models=m
    reloadCustom()
@@ -215,7 +224,7 @@ class Pocket(val ctx:Context){
  fun stop(){busyLabel="Остановка…";pending=null;pipe?.cancel()}
  fun answer(value:JSONObject){
   val a=pending?:return
-  pending=null;busyLabel="В работе";RunService.update(ctx,false)
+  pending=null;busyLabel="В работе"
   val p=pipe?:return
   scope.launch(Dispatchers.IO){runCatching{p.write(value.put("id",a.getString("id")).put("type","extension_ui_response"))}.onFailure{p.cancel()}}
  }
@@ -265,13 +274,22 @@ class Pocket(val ctx:Context){
   val row=Line("agent",model=model.name)
   val chat=active.copy(title=if(active.lines.isEmpty()&&active.title in listOf("","Файлы проекта","Черновик"))shown.lines().first().take(58) else active.pretty,
    lines=active.lines+Line("user",shown)+row,time=System.currentTimeMillis(),running=true,model=model.key,level=effort)
+  try{
+   ctx.startForegroundService(Intent(ctx,RunService::class.java))
+  }catch(e:IllegalStateException){
+   toast("Android не разрешил фоновый запуск. Вернитесь в приложение и повторите.")
+   return
+  }catch(e:SecurityException){
+   toast("Android запретил запуск службы OMP. Проверьте ограничения приложения.")
+   return
+  }
   replace(chat);updateDraft("");attachments=emptyList();goBottom++
   prefs.edit().putString("last",chat.id).apply()
   val pipe=Pipe()
   this.pipe=pipe;busy=true;runningId=chat.id;busyLabel="Запускаю OMP"
-  runCatching {ctx.startForegroundService(Intent(ctx,RunService::class.java))}
   val lvl=effort;val allow=editing
   val start=System.currentTimeMillis()
+  runToken=row.id;startedAt=start
   scope.launch{
    val state=Collector(row)
    var secret=""
@@ -289,9 +307,9 @@ class Pocket(val ctx:Context){
       if(type=="extension_ui_request"){
        when(frame.optString("method")){
         "select","confirm","editor","input","form"->scope.launch{
-         if(!pipe.stopped.get()){pending=frame;busyLabel="Нужен ответ";RunService.update(ctx,true)}
+         if(this@Pocket.pipe===pipe&&!pipe.stopped.get()){pending=frame;busyLabel="Нужен ответ"}
         }
-        "cancel"->scope.launch{pending=null;busyLabel="В работе";RunService.update(ctx,false)}
+        "cancel"->scope.launch{if(this@Pocket.pipe===pipe){pending=null;busyLabel="В работе"}}
         "setStatus","setTitle","notify","setWidget","set_editor_text"->Unit
         else->pipe.write(json("type" to "extension_ui_response","id" to frame.optString("id"),"cancelled" to true))
        }
@@ -304,7 +322,11 @@ class Pocket(val ctx:Context){
        scope.launch{
         if(busy && runningId==chat.id && this@Pocket.pipe===pipe){
          updateChat(active.copy(lines=chat.lines.dropLast(1)+r),false)
-         if(pending==null&&!pipe.stopped.get())busyLabel=if(r.steps.lastOrNull()?.phase=="run")"Выполняю действие" else "В работе"
+         if(pending==null&&!pipe.stopped.get())busyLabel=when{
+          r.steps.lastOrNull()?.phase=="run"->"Выполняю действие"
+          r.body.isNotEmpty()->"Пишу ответ"
+          else->"В работе"
+         }
          replyId++
         }
        }
@@ -320,6 +342,7 @@ class Pocket(val ctx:Context){
     if(info.isNotBlank()&&result.body.isEmpty()&&draft.isBlank()&&!pipe.stopped.get()){updateDraft(original);attachments=a}
     busy=false;runningId="";pending=null;this@Pocket.pipe=null;filesKey++;replyId++
     ctx.stopService(Intent(ctx,RunService::class.java))
+    RunService.finished(ctx,chat.id,visible,pipe.stopped.get(),info.isNotBlank())
    }
   }
  }
