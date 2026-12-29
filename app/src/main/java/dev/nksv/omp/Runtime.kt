@@ -82,13 +82,23 @@ class PocketRuntime(val ctx:Context){
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
  val workspace=File(ctx.filesDir,"projects").apply{mkdirs()}
  val user=File(ctx.noBackupFilesDir,"home").apply{mkdirs()}
+ val updates=RuntimeUpdates(::installOmp)
+ private val bootVersion by lazy{OmpBinary(root).linkedVersion()?:BUNDLED_OMP}
+ val ompVersion:String get()=updates.version?:bootVersion
  fun folder(id:String)=File(workspace,id).apply{mkdirs()}
  fun installed()=File(root,".installed").isFile&&File(root,"usr/local/bin/omp").length()>0
  @Synchronized fun prepare(force:Boolean,show:(Setup)->Unit){
-  if(installed()&&!force){show(Setup("Готово",100,ready=true));return}
   val stage=File(parent,"next")
   val old=File(parent,"previous")
-  if(!root.exists() && File(old,".installed").exists())old.renameTo(root)
+  val marker=File(old,".installed")
+  if(!root.exists() && marker.length()==version.length.toLong() && marker.readText()==version){
+   check(old.renameTo(root)){"Не удалось восстановить предыдущую среду"}
+  }
+  if(installed()&&!force){
+   updates.reset(OmpBinary(root).recover())
+   show(Setup("Готово",100,ready=true))
+   return
+  }
   erase(stage)
   check(stage.mkdirs()){"Не удалось подготовить каталог Linux"}
   try {
@@ -102,15 +112,46 @@ class PocketRuntime(val ctx:Context){
    val read=thread(isDaemon=true){runCatching{ proc.inputStream.bufferedReader().useLines{lines->lines.forEach { log.append(it.take(500)).append('\n') }} }}
    if(!proc.waitFor(150,TimeUnit.SECONDS)){proc.destroyForcibly();error("Время запуска OMP истекло")}
    read.join(2000)
-   check(proc.exitValue()==0 && log.contains("19.8.9") && log.contains("git version")){log.toString().takeLast(460).ifBlank{"Сбой запуска OMP. Код "+proc.exitValue()}}
+   check(proc.exitValue()==0 && log.contains(BUNDLED_OMP) && log.contains("git version")){log.toString().takeLast(460).ifBlank{"Сбой запуска OMP. Код "+proc.exitValue()}}
    File(stage,".installed").writeText(version)
    erase(old)
    if(root.exists())check(root.renameTo(old))
    if(!stage.renameTo(root)){old.renameTo(root); error("Не удалось активировать среду")}
+   updates.reset(BUNDLED_OMP)
    erase(old)
    parent.listFiles()?.filter{it.name.startsWith("linux-")&&it.name!=root.name}?.forEach(::erase)
    show(Setup("Готово",100,ready=true))
   } catch(e:Exception){erase(stage);throw e}
+ }
+ @Synchronized private fun installOmp(release:OmpRelease,progress:(Int)->Unit){
+  check(installed()){"Среда ещё не готова."}
+  OmpBinary(root).install(release,progress){path->
+   progress(100)
+   val scratch=Files.createTempDirectory(ctx.cacheDir.toPath(),"omp-check-").toFile()
+   try{
+    val args=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR",path,"--version")
+    val proc=launch(root,scratch,args,emptyMap(),home=scratch)
+    try{
+     proc.outputStream.close()
+     check(proc.waitFor(120,TimeUnit.SECONDS)){"Новая версия OMP не запустилась за две минуты."}
+     check(proc.exitValue()==0){"Новая версия OMP не запустилась. Код ${proc.exitValue()}."}
+     val output=proc.inputStream
+     val bytes=ByteArray(128)
+     var count=0
+     while(count<bytes.size){
+      val n=output.read(bytes,count,bytes.size-count)
+      if(n<0)break
+      count+=n
+     }
+     check(count<bytes.size){"Не удалось прочитать версию OMP."}
+     String(bytes,0,count,Charsets.UTF_8)
+    }finally{
+     if(proc.isAlive)proc.destroyForcibly()
+     proc.errorStream.close()
+     proc.inputStream.close()
+    }
+   }finally{erase(scratch)}
+  }
  }
  private fun writeDNS(where:File){
   val cm=ctx.getSystemService(ConnectivityManager::class.java)
@@ -119,10 +160,16 @@ class PocketRuntime(val ctx:Context){
   file.delete()
   file.writeText(addresses.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"})
  }
- private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false):Process{
+ private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user,login:LoginRoute?=null):Process{
   val lib=ctx.applicationInfo.nativeLibraryDir
-  val cmd=listOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
-    "-b","/dev","-b","/proc","-b","/sys","-b",user.path+":/home/pocket","-b",work.path+":/work","-w","/work")+args
+  val cmd=mutableListOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
+    "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")
+  if(login!=null){
+   // Mount only this OMP account. Do not mount any OAuth stores in API-key sessions.
+   val agent=File(ctx.noBackupFilesDir,"accounts/${login.id}/agent").apply{mkdirs()}
+   cmd.addAll(listOf("-b",agent.path+":/opt/pocket-agent"))
+  }
+  cmd.addAll(args)
   val pb=ProcessBuilder(cmd).directory(ctx.filesDir).redirectErrorStream(merge)
   pb.environment().apply{
    clear()
@@ -130,11 +177,23 @@ class PocketRuntime(val ctx:Context){
    put("HOME","/home/pocket");put("USER","pocket");put("LANG","C.UTF-8");put("SHELL","/bin/bash")
    put("PATH","/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");put("TMPDIR","/tmp")
    put("TERM","dumb");put("NO_COLOR","1");put("PI_NO_DESKTOP_NOTIFY","1"); put("PI_DISABLE_WARM_PYTHON","1")
+   if(login!=null)put("PI_CODING_AGENT_DIR","/opt/pocket-agent")
    put("TZ",java.util.TimeZone.getDefault().id);putAll(keys)
   }
   return pb.start()
  }
- fun session(c:Connection,chatId:String):Process {
+ private val rpc=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
+  "--mode","rpc-ui","--no-title","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules","--no-skills")
+ fun authProcess(route:LoginRoute):Process{
+  check(installed()){"Среда ещё не готова"}
+  writeDNS(root)
+  val home=File(ctx.noBackupFilesDir,"accounts/${route.id}/home").apply{mkdirs()}
+  val work=File(home,"empty").apply{mkdirs()}
+  // OMP 19.8 exits before RPC ready on an empty profile without an explicit catalog
+  // selector. This ephemeral process handles only login, logout and inventory, never prompts.
+  return launch(root,work,rpc+listOf("--offline","--no-tools","--no-session","--model","openai/gpt-4o"),emptyMap(),home=home,login=route)
+ }
+ fun session(c:Connection,chatId:String,workspaceId:String):Process {
   check(installed()){"Среда ещё не готова"}
   writeDNS(root)
   val agent=File(user,".omp/agent").apply{mkdirs()}
@@ -144,21 +203,32 @@ class PocketRuntime(val ctx:Context){
    // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
    val provider=json("api" to "openai-completions","baseUrl" to c.base,
     "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to 65536,"maxTokens" to 8192)}))
-   if(c.secret.isNotBlank()){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
+   if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
   }
   File(user,"chats/"+chatId).mkdirs()
-  val args=mutableListOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
-   "--mode","rpc-ui","--no-title","--offline","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules",
-   "--session-id",chatId,"--session-dir","/home/pocket/chats/$chatId",
-   "--model",c.model.key,"--no-tools","--tools",if(c.edit)"read,grep,glob,ask,write,edit,bash" else "read,grep,glob,ask",
-   "--approval-mode","always-ask")
+  val access=c.access
+  if(access.enableMemory)File(user,"memory/$workspaceId").mkdirs()
+  val policy=File(user,"approval.yml")
+  policy.delete()
+  val model=c.model.runtimeKey
+  policy.writeText(access.overlay(workspaceId,model).toString())
+  val args=rpc.toMutableList()
+  args.addAll(access.search?.networkArgs?:SearchRoute.offlineArgs)
+  args.addAll(listOf("--session-id",chatId,"--session-dir","/home/pocket/chats/$chatId","--model",model))
+  // The restricted engine disables native memory. In memory mode also exclude every
+  // discovered MCP server: an ephemeral unconfigured allowlist is scoped to this run.
+  if(access.enableMemory)args.addAll(listOf("--only-mcp",uuid())) else args.add("--no-tools")
+  args.addAll(c.options.args)
+  args.addAll(listOf("--config","/home/pocket/approval.yml","--tools",access.tools(c.options.tools).joinToString(","),"--approval-mode",access.mode.mode))
+  if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
-  return launch(root,folder(chatId),args,if(c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret))
+  val login=loginBySource[c.model.source]
+  return launch(root,folder(workspaceId),args,c.keys,login=login)
  }
 }
 
-data class Connection(val vendor:Vendor,val model:Model,val level:String,val secret:String,val edit:Boolean,val base:String,val ids:List<String>)
+class Connection(val vendor:Vendor,val model:Model,val level:String,val keys:Map<String,String>,val access:Access,val base:String,val ids:List<String>,val options:AgentOptions)
 
 class Pipe {
  @Volatile private var output:BufferedWriter?=null
@@ -180,6 +250,11 @@ class Pipe {
   process=p
   var finished=false
   var sent=false
+  val compact=request.optString("type")=="compact"
+  // Named compaction modes acknowledge the slash command before the journal is saved.
+  val slashCompact=request.optString("type")=="prompt"&&request.optString("message").takeWhile{!it.isWhitespace()&&it!=':'}=="/compact"
+  var localAck=false
+  var hasOutput=false
   var error=""
   val logs=StringBuffer()
   val errReader=thread(isDaemon=true){runCatching{p.errorStream.bufferedReader().useLines{ lines-> lines.forEach{ if(logs.length<3072)logs.append(it.take(450)).append('\n') }}}}
@@ -197,16 +272,26 @@ class Pipe {
      val t=a.optString("type")
      if(finished)continue
      when(t){
-      "ready"->{if(!sent){sent=true;write(request)}}
+      "ready"->if(!sent){
+       sent=true
+       write(json("type" to "set_event_filter","id" to "stream","events" to JSONObject.NULL,"messageUpdates" to "delta"))
+       write(request)
+      }
       "response"->if(a.optString("id")=="turn"){
        started.set(true)
        if(!a.optBoolean("success")){error=a.optString("error","OMP отклонил запрос");finished=true}
-       else if(a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false) {
-        handler(a);finished=true
+       else if(compact||a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false) {
+        localAck=true
+        if(!slashCompact||hasOutput){handler(a);finished=true}
        }
       }
-      "session_settled"->if(sent)finished=true
-      "prompt_result"->{
+      "command_output"->{
+       handler(a)
+       hasOutput=true
+       if(slashCompact&&localAck)finished=true
+      }
+      "session_settled"->if(sent&&!compact&&!slashCompact)finished=true
+      "prompt_result"->if(!compact&&!slashCompact){
        if(a.optString("status")=="error")error=a.optJSONObject("error")?.optString("message")?:"Ошибка модели"
        if(a.optBoolean("sessionSettled"))finished=true
       }

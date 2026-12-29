@@ -36,17 +36,41 @@ val vendors=listOf(
  Vendor("xai","xAI","XAI_API_KEY",R.drawable.logo_xai,Color(0xFFE6E2F8),"Grok"),
  Vendor("opencode-zen","OpenCode Zen","OPENCODE_API_KEY",R.drawable.logo_opencode,Color(0xFFBFA6FF),"Zen"),
  customVendor)
-fun vendor(id:String)=vendors.firstOrNull{it.id==id}?:customVendor
+// API keys and OMP logins can address the same provider. Keep their saved choices distinct.
+data class LoginRoute(val baseId:String,val providerId:String,val title:String,val hosts:Set<String>,val loginId:String=providerId){
+ val id get()="oauth-$providerId"
+ val label get()=when(providerId){
+  "openrouter"->"В браузере"
+  "kimi-code-global"->"Global"
+  "kimi-code"->"Китай"
+  "xai-oauth"->"SuperGrok"
+  else->title
+ }
+}
+val loginBySource=loginRoutes.associateBy{it.id}
+val connectionVendors=vendors+loginRoutes.map{route->
+ val v=vendors.first{it.id==route.baseId}
+ v.copy(id=route.id,name=if(v.name==route.title)"${route.title} · OAuth" else route.title,env="",sub="OAuth")
+}
+fun vendor(id:String)=connectionVendors.firstOrNull{it.id==id}?:customVendor
 val levels=linkedMapOf("inherit" to "Авто","off" to "Выкл.","minimal" to "Минимум","low" to "Низкий","medium" to "Средний","high" to "Высокий","xhigh" to "Очень высокий","max" to "Максимум","persistent" to "Постоянный")
 data class Model(val source:String,val id:String,val name:String,val context:Int=0,val thinking:List<String> = emptyList(),val vision:Boolean=false){
  val key get()="$source/$id"
+ val runtimeKey get()="${loginBySource[source]?.providerId?:source}/$id"
  val efforts get()=if(thinking.isEmpty()) listOf("inherit") else (listOf("inherit","off")+thinking.filter{it in levels}).distinct()
  val detail get()=listOfNotNull(if(context>0) (context/1000).toString()+"k" else null,if(vision)"Изображения" else null,if(thinking.isNotEmpty()) "Рассуждение" else null).joinToString("  ·  ")
+}
+// Persist only the six public fields used by the picker, never headers, credentials or URLs.
+internal fun modelRows(models:List<Model>)=JSONArray(models.map{m->
+ JSONArray(listOf(m.source,m.id,m.name,m.context,JSONArray(m.thinking),m.vision))
+}).toString()
+internal fun JSONArray.readModels()=List(length()){i->
+ getJSONArray(i).let{Model(it.getString(0),it.getString(1),it.getString(2),it.optInt(3),it.optJSONArray(4).texts(),it.optBoolean(5))}
 }
 fun catalog(ctx:Context):List<Model>{
  val all=JSONArray(ctx.assets.open("catalog.json").bufferedReader().use{it.readText()})
  val preferred=listOf("kimi-k3.1-pro","deepseek-v4-pro","glm-5.3","qwen4-max","deepseek-v4.1-flash","gpt-6.3-astra","gpt-6.2-sol")
- return List(all.length()){i-> all.getJSONArray(i).let{Model(it.getString(0),it.getString(1),it.getString(2),it.optInt(3),it.optJSONArray(4).texts(),it.optBoolean(5))}}
+ return all.readModels()
   .distinctBy{it.key}.sortedWith(compareBy<Model>{m->vendors.indexOfFirst{it.id==m.source}}.thenBy{preferred.indexOf(it.id).let{n->if(n<0)100 else n}}.thenByDescending{it.name})
 }
 
@@ -80,23 +104,33 @@ class Vault(ctx:Context){
  fun has(id:String)=sp.contains(id)
 }
 
-data class Step(val id:String,val name:String,val args:String,val output:String="",val phase:String="run"){
- fun asJson()=json("id" to id,"n" to name,"a" to args,"o" to output,"p" to phase)
- companion object {fun read(j:JSONObject)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run")"interrupted" else it})}
+data class Step(val id:String,val name:String,val args:String,val output:String="",val phase:String="run",val provider:String=""){
+ fun asJson()=json("id" to id,"n" to name,"a" to args,"o" to output,"p" to phase,"provider" to provider.ifEmpty{null})
+ companion object {fun read(j:JSONObject)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run")"interrupted" else it},j.optString("provider"))}
 }
-data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid()){
- fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id)
- companion object {fun read(j:JSONObject)=Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()))}
+data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thinking:String=""){
+ fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id,"thinking" to thinking.ifBlank{null})
+ companion object {fun read(j:JSONObject)=Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()),j.optString("thinking"))}
 }
-data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Line> = emptyList(),val pinned:Boolean=false,val time:Long=System.currentTimeMillis(),val demo:Boolean=false,val running:Boolean=false,val model:String="",val level:String="inherit"){
- fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"demo" to demo,"running" to running,"model" to model,"level" to level)
+data class Project(val name:String,val id:String=uuid()){
+ fun asJson()=json("name" to name,"id" to id)
+ companion object{
+  fun read(j:JSONObject)=Project(j.getString("name"),UUID.fromString(j.getString("id")).toString())
+ }
+}
+
+data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Line> = emptyList(),val pinned:Boolean=false,val time:Long=System.currentTimeMillis(),val projectId:String?=null,val running:Boolean=false,val model:String="",val level:String="inherit"){
+ // Legacy and standalone chats keep their existing private working directory.
+ val workspaceId get()=projectId?:id
+ fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"project" to projectId,"running" to running,"model" to model,"level" to level)
  val pretty get()=title.ifBlank{"Новый чат"}
  companion object {
   fun read(j:JSONObject):ThreadData {
    val id=UUID.fromString(j.getString("id")).toString()
    val rows=j.optJSONArray("lines").objects(Line::read).toMutableList()
    if(j.optBoolean("running")&&rows.lastOrNull()?.who=="agent") rows[rows.lastIndex]=rows.last().copy(note="Сессия прервалась. Проверьте файлы перед повтором.")
-   return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),j.optBoolean("demo"),false,j.optString("model"),j.optString("level","inherit"))
+   val project=if(j.isNull("project"))null else UUID.fromString(j.getString("project")).toString()
+   return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),project,false,j.optString("model"),j.optString("level","inherit"))
   }
  }
 }
@@ -104,7 +138,10 @@ class Archive(private val dir:File){
  @Synchronized fun read():List<ThreadData>{
   dir.mkdirs()
   return dir.listFiles().orEmpty().filter{it.extension=="json"}.mapNotNull{ f ->
-   runCatching { ThreadData.read(JSONObject(String(AtomicFile(f).readFully()))) }.getOrNull()
+   runCatching {
+    val data=JSONObject(String(AtomicFile(f).readFully()))
+    if(data.optBoolean("demo"))null else ThreadData.read(data)
+   }.getOrNull()
   }.sortedByDescending{it.time}
  }
  @Synchronized fun put(thread:ThreadData){

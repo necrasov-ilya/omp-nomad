@@ -67,15 +67,11 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
  var rows by remember(home){mutableStateOf<List<File>?>(null)}
  LaunchedEffect(home,vm.filesKey){rows=withContext(Dispatchers.IO){projectEntries(home)}}
  Column(Modifier.fillMaxSize()){
-  Head("Файлы проекта",onBack={vm.panel=""}){Round(R.drawable.ic_plus,"Добавить файл"){if(vm.active.demo)vm.newChat();importer()}}
+  Head("Файлы проекта",onBack={vm.panel=""}){Round(R.drawable.ic_plus,"Добавить файл",onTap=importer)}
   Column(Modifier.padding(horizontal=18.dp)){
-   if(vm.active.demo){
-    Message("Это локальный пример","У примера нет рабочей папки. Начните новый чат и добавьте собственные файлы.")
-    Primary("Новый чат"){vm.newChat()}
-   }else{
     Field(q,"Поиск в проекте",R.drawable.ic_search){q=it}
     Row(Modifier.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-     Text(vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
+     Text(vm.project?.name?:vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
      Round(R.drawable.ic_refresh_cw,"Обновить список",Color.Transparent,Muted,40,18){vm.filesKey++}
     }
     val files=rows?.filter{it.relativeTo(home).path.contains(q.trim(),true)}
@@ -83,7 +79,7 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
      files==null->CircularProgressIndicator(color=Sky)
      files.isEmpty()&&q.isNotBlank()->Message("Ничего не найдено","Проверьте название файла")
      files.isEmpty()->{
-      Message("Здесь будут файлы чата","Добавьте файл с телефона или попросите OMP создать его. Исходные файлы на телефоне сохранятся.")
+      Message("Пока нет файлов","Добавьте файл с телефона или попросите OMP создать его. Исходные файлы на телефоне сохранятся.")
       Primary("Добавить файл",icon=R.drawable.ic_paperclip){importer()}
      }
      else->LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -95,7 +91,6 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
       item{Text("Локальная копия  ·  до 600 файлов без .git и node_modules",fontSize=12.sp,color=Quiet,modifier=Modifier.padding(vertical=10.dp))}
      }
     }
-   }
   }
  }
 }
@@ -143,27 +138,28 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
 @Composable fun RequestSheet(vm:Pocket,j:JSONObject){
  val method=j.optString("method")
  val approve=j.optBoolean("approval")||j.optString("title").startsWith("Allow tool")
- val close:()->Unit={vm.answer(json("cancelled" to true))}
+ fun respond(value:JSONObject)=vm.answer(value,j)
+ val close:()->Unit={respond(json("cancelled" to true))}
  val msg=listOf(j.optString("title"),j.optString("message")).filter{it.isNotBlank()}.joinToString("\n")
  var seconds by remember{mutableLongStateOf(j.optLong("timeout",0)/1000)}
  LaunchedEffect(j){while(seconds>0){delay(1000);seconds--}}
  Sheet(vm,if(approve)"Запрос разрешения" else "Вопрос OMP",close){
   if(seconds>0)Text("До закрытия $seconds с",color=Muted,fontSize=13.sp)
   Column(Modifier.heightIn(max=(LocalConfiguration.current.screenHeightDp*.69f).dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-   if(msg.isNotBlank())SelectionContainer{Text(msg,Modifier.fillMaxWidth().clip(rounded(15)).background(Color.Black.copy(.35f)).padding(15.dp),fontSize=if(approve)13.sp else 15.sp,lineHeight=21.sp,fontFamily=if(approve)Mono else FontFamily.Default,color=Ink)}
+   if(msg.isNotBlank())SelectionContainer{Text(msg,Modifier.fillMaxWidth().clip(rounded(15)).background(Surface2).padding(15.dp),fontSize=if(approve)13.sp else 15.sp,lineHeight=21.sp,fontFamily=if(approve)Mono else FontFamily.Default,color=Ink)}
    if(approve)Text("Проверьте команду и пути. У процесса есть доступ к данным приложения и переменным окружения.",fontSize=13.sp,color=Muted,lineHeight=18.sp)
    when(method){
     "select"->j.optJSONArray("options").texts().forEach{option->
      val title=when{option=="Approve"->"Разрешить один раз";option=="Deny"->"Отклонить";option.startsWith("Approve ")&&option.endsWith(" for this session")->"Разрешить "+option.removePrefix("Approve ").removeSuffix(" for this session")+" на сеанс";else->option}
-     Group(Surface2){Item(if(option=="Deny")R.drawable.ic_x else R.drawable.ic_arrow_right,title,tint=if(option=="Deny")Alarm else Ink,arrow=false){vm.answer(json("value" to option))}}
+     Group(Surface2){Item(if(option=="Deny")R.drawable.ic_x else R.drawable.ic_arrow_right,title,tint=if(option=="Deny")Alarm else Ink,arrow=false){respond(json("value" to option))}}
     }
-    "confirm"->{Primary("Подтвердить"){vm.answer(json("confirmed" to true))};TextButton({vm.answer(json("confirmed" to false))}){Text("Отказаться",color=Alarm)}}
+    "confirm"->{Primary("Подтвердить"){respond(json("confirmed" to true))};TextButton({respond(json("confirmed" to false))}){Text("Отказаться",color=Alarm)}}
     "input","editor"->{
      var s by remember{mutableStateOf(j.optString("prefill",j.optString("initialValue","")))}
-     Field(s,j.optString("placeholder","Ответ"),lines=if(method=="editor")10 else 3){s=it}
-     Primary("Ответить"){vm.answer(json("value" to s))}
+     Field(s,j.optString("placeholder","Ответ"),password=j.optBoolean("secret"),lines=if(method=="editor")10 else 3){s=it}
+     Primary("Ответить"){respond(json("value" to s))}
     }
-    "form"->AgentForm(j.optString("html")){vm.answer(json("data" to it))}
+    "form"->AgentForm(j.optString("html")){respond(json("data" to it))}
    }
   }
   TextButton(close,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Отмена",color=Muted)}
