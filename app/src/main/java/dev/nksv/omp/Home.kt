@@ -77,7 +77,8 @@ import kotlin.math.*
  BackHandler(vm.panel!=""||vm.tab!=0||vm.filter.isNotEmpty()||drawer.isOpen){
   when{
    drawer.isOpen->close()
-   vm.panel=="appearance"||vm.panel=="agent"->vm.panel="settings"
+   vm.panel=="appearance"->vm.panel=vm.appearanceParent
+   vm.panel=="agent"->vm.panel="settings"
    vm.panel.isNotEmpty()->vm.panel=""
    vm.tab==3&&vm.projectPage!=null->vm.projectPage=null
    vm.filter.isNotEmpty()->vm.filter=""
@@ -86,8 +87,9 @@ import kotlin.math.*
  }
  Surface(Modifier.fillMaxSize(),color=Ground){
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet.isEmpty(),scrimColor=Color.Black.copy(.48f),drawerContent={Drawer(vm,close)}){
-  Box(Modifier.fillMaxSize().background(Ground).statusBarsPadding().navigationBarsPadding().imePadding()){
-   PocketScaffold(vm,!visibleIme&&vm.panel.isEmpty()){panel,tab->
+  PageBackground{
+   Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()){
+    PocketScaffold(vm,!visibleIme&&vm.panel.isEmpty()){panel,tab->
     when{
      panel=="settings"->Settings(vm)
      panel=="appearance"->AppearancePanel(vm)
@@ -97,6 +99,7 @@ import kotlin.math.*
      tab==2->Hub(vm,open)
      tab==3->Projects(vm,open)
      else->Chat(vm,open,dictate)
+    }
     }
    }
   }
@@ -176,7 +179,7 @@ import kotlin.math.*
      Glyph(R.drawable.ic_square_pen,OnBlue,19);Text("Новый чат",color=OnBlue,fontWeight=Medium,fontSize=14.sp)
     }
     Spacer(Modifier.weight(1f))
-    Row(Modifier.clip(CircleShape).background(Surface2)){
+    Row(Modifier.pane(Surface2,25)){
      Round(R.drawable.ic_search,"Найти чат",Color.Transparent){search=!search;query=""}
      Round(R.drawable.ic_settings,"Настройки",Color.Transparent){vm.panel="settings";close()}
     }
@@ -188,7 +191,7 @@ import kotlin.math.*
 @Composable fun Hub(vm:Pocket,drawer:()->Unit){
  Column(Modifier.fillMaxSize()){
   Head("Ещё",R.drawable.ic_align_left,drawer){Round(R.drawable.ic_settings,"Настройки"){vm.panel="settings"}}
-  Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+  Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(16.dp+RowGap)){
    val s=vm.setup
    val status=when{
     s.error.isNotBlank()->Alarm
@@ -200,7 +203,7 @@ import kotlin.math.*
     vm.busy->vm.busyLabel
     else->s.label
    }
-   Row(Modifier.fillMaxWidth().clip(rounded(24)).background(Panel).clickable(onClick=touch{vm.sheet="runtime"})
+   Row(Modifier.fillMaxWidth().pane(Panel,24).clickable(onClick=touch{vm.sheet="runtime"})
     .semantics{contentDescription="Среда OMP";stateDescription=label}.padding(20.dp,24.dp),
     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
     Wordmark(Modifier.width(90.dp))
@@ -215,7 +218,7 @@ import kotlin.math.*
    }
    Group{
     Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel="agent"};Rule()
-    Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel="appearance"};Rule()
+    Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.openAppearance()};Rule()
     Item(R.drawable.ic_settings,"Настройки"){vm.panel="settings"};Rule()
     Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet="about"}
    }
@@ -232,7 +235,7 @@ import kotlin.math.*
     if(ok("Провайдеры"))Item(R.drawable.ic_layers,"Провайдеры",extra=vm.accounts.size.toString()){vm.panel="";vm.tab=1}
     if(ok("Модель"))Item(R.drawable.ic_brain,"Модель",extra=vm.current?.name?:"Выбрать"){vm.pickModels()}
     if(ok("Среда на телефоне обновление OMP"))Item(R.drawable.ic_cpu,"Среда OMP",extra=if(vm.setup.ready)vm.engine.ompVersion else ""){vm.sheet="runtime"}
-    if(ok("Оформление тема акцент шрифт материал анимации"))Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel="appearance"}
+    if(ok("Оформление тема палитра акцент шрифт стиль материал стекло фон анимации размер текста"))Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.openAppearance()}
    }
    Group(Surface2){
     if(ok("Агент OMP память правила Magic Words контекст субагенты"))Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel="agent"}

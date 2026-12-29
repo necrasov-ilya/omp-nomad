@@ -115,7 +115,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
   available.distinctBy{if(it.id in openCodeIds)GoId else it.id}.chunked(columns)
  }
  val both=available.count{it.id in openCodeIds}==2
- Column(Modifier.fillMaxSize().background(Ground)){
+ Column(Modifier.fillMaxSize()){
   Head("Провайдеры",R.drawable.ic_align_left,drawer){ Round(R.drawable.ic_plus,"Свой сервер"){vm.prefsFor(customVendor)} }
   LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=22.dp)){
    item{

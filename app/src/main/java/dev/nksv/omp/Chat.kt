@@ -60,7 +60,7 @@ import kotlin.math.*
      Spacer(Modifier.width(4.dp));Glyph(R.drawable.ic_chevron_down,Muted,15)
     }
    }
-   Row(Modifier.clip(CircleShape).background(Surface2)){
+   Row(Modifier.pane(Surface2,24)){
     Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,46,20){vm.newChat()}
     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,46,21){vm.sheet="menu"}
    }
@@ -94,11 +94,11 @@ import kotlin.math.*
     LaunchedEffect(rows.lastOrNull(),vm.replyId){
      if(follow&&!dragging&&vm.filter.isEmpty()&&rows.isNotEmpty())list.scrollToItem(rows.size)
     }
-    LazyColumn(Modifier.fillMaxSize(),list,contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(19.dp)){
+    LazyColumn(Modifier.fillMaxSize(),list,contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(19.dp+RowGap)){
      items(rows,key={it.id}){r->
       if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
        Box(Modifier.fillMaxWidth(.87f),contentAlignment=Alignment.CenterEnd){
-        SelectionContainer{Text(r.body,Modifier.clip(rounded(22)).background(Bubble).padding(horizontal=16.dp,vertical=12.dp),color=Ink,fontSize=16.sp,lineHeight=23.sp)}
+        SelectionContainer{Text(r.body,Modifier.pane(Bubble,22).padding(horizontal=16.dp,vertical=12.dp+RowGap),color=Ink,fontSize=16.sp,lineHeight=23.sp)}
        }
       }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.busy)
      }
@@ -158,10 +158,10 @@ import kotlin.math.*
   }
   if(vm.editing&&vm.approval==Approval.Full)Text("Полный доступ",color=Alarm,fontWeight=Medium,fontSize=12.sp,
    modifier=Modifier.align(Alignment.CenterHorizontally).clickable{vm.sheet="access"}.padding(8.dp))
-  Row(Modifier.fillMaxWidth().clip(rounded(28)).background(Surface2).padding(4.dp),verticalAlignment=Alignment.Bottom){
+  Row(Modifier.fillMaxWidth().pane(Surface2,28).padding(horizontal=4.dp,vertical=4.dp+RowGap/2),verticalAlignment=Alignment.Bottom){
    Round(R.drawable.ic_plus,"Добавить",Color.Transparent,Ink,46,25){vm.sheet="add"}
    BasicTextField(vm.draft,{vm.updateDraft(it)},Modifier.weight(1f).padding(vertical=11.dp,horizontal=3.dp),
-    maxLines=6,textStyle=TextStyle(color=Ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(Sky),
+    maxLines=6,textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(Sky),
     decorationBox={inner->Box(Modifier.heightIn(min=24.dp),contentAlignment=Alignment.CenterStart){
      if(vm.draft.isEmpty())Text(if(vm.busy)"Следующее сообщение" else if(vm.attachments.isEmpty())"Задача для OMP" else "Что сделать с файлами?",color=Muted,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      inner()
@@ -183,7 +183,7 @@ import kotlin.math.*
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
   if(vm.showThinking&&row.thinking.isNotBlank()){
    var visible by remember(row.id){mutableStateOf(running)}
-   Column(Modifier.fillMaxWidth().clip(rounded(18)).background(Panel)){
+   Column(Modifier.fillMaxWidth().pane(Panel,18)){
     Row(Modifier.fillMaxWidth().clickable(onClick=touch{visible=!visible}).padding(14.dp),
      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
      Glyph(R.drawable.ic_brain,Sky,18)
@@ -201,7 +201,13 @@ import kotlin.math.*
    }
    if(expanded||running)for(step in if(expanded)row.steps else row.steps.takeLast(1)){
     Row(Modifier.fillMaxWidth().clip(rounded(10)).clickable{vm.pickedLine=row;vm.sheet="steps"}.padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
-     Glyph(symbol(step),if(step.phase=="error")Alarm else Muted,17);Spacer(Modifier.width(10.dp))
+     val status=when{
+      step.phase=="error"->Alarm
+      !LocalLook.current.colorSteps->Muted
+      step.phase=="done"->Mint
+      else->Sky
+     }
+     Glyph(symbol(step),status,17);Spacer(Modifier.width(10.dp))
      Text(summary(step),Modifier.weight(1f),color=Muted,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
      Glyph(R.drawable.ic_chevron_right,Quiet,15)
     }

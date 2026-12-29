@@ -74,6 +74,66 @@ class ScreensTest {
   ui.onNode(hasText("Новый чат") and hasAnySibling(hasText("Недавние чаты"))).performClick()
   chat.assertIsSelected()
  }
+ @Test fun appearanceKeepsPersonalChoicesWhenChangingStylesAndSavingPower(){
+  val vm=Pocket(ui.activity)
+  vm.tab=2
+  ui.setContent { PocketTheme(vm.appearance){Root(vm)} }
+  fun tap(label:String)=ui.onNodeWithText(label).performClick()
+  tap("Оформление")
+  tap("Тёмная")
+  tap("Все ${ThemePack.available.size}")
+  ui.onNodeWithText("Океан").performScrollTo().performClick()
+  ui.onNodeWithText("Свернуть").performScrollTo().performClick()
+  ui.onNodeWithText("Океан").assertIsSelected()
+  ui.onNodeWithContentDescription("Апельсин").performScrollTo().performClick()
+  tap("Текст")
+  tap("Спокойное")
+  tap("С засечками")
+  ui.onNodeWithContentDescription("Увеличить текст").performClick()
+  save("AppearanceText")
+  tap("Фон")
+  tap("Сияние")
+  tap("Яркий")
+  save("AppearanceBackground")
+  tap("Стиль")
+  for(style in Finish.entries){
+   tap(style.title)
+   ui.runOnIdle{check(vm.appearance.look.finish==style)}
+  }
+  tap("Стекло")
+  tap("Матовое")
+  save("AppearanceStyle")
+  ui.onNodeWithText("Плотно").performScrollTo().performClick()
+  val saved=ui.runOnIdle{Appearance(vm.prefs).look}
+  check(saved.pack==ThemePack.OCEAN&&saved.accent==Accent.ORANGE&&saved.scale==105&&saved.font==Lettering.SERIF)
+  check(saved.finish==Finish.GLASS&&saved.glass==Glass.FROSTED&&saved.spacing==Spacing.TIGHT)
+  check(saved.backdrop==Backdrop.AURORA&&saved.strength==Strength.BOLD&&saved.motion==Motion.CALM)
+  tap("Цвета")
+  ui.onNodeWithText("Эко").performScrollTo().performClick()
+  tap("Фон")
+  ui.onNodeWithText("Выключить «Эко»").assertIsDisplayed()
+  ui.runOnIdle{
+   val prefs=Appearance(vm.prefs).look
+   val effective=prefs.effective(true)
+   check(prefs.copy(theme=saved.theme)==saved)
+   check(effective.finish==Finish.SOLID&&effective.motion==Motion.OFF&&effective.backdrop==Backdrop.NONE)
+  }
+  tap("Цвета")
+  tap("Тёмная")
+  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithContentDescription("Ещё").assertIsSelected()
+  ui.runOnIdle{check(vm.panel.isEmpty()&&Appearance(vm.prefs).look==saved)}
+ }
+ @Test fun legacyAppearanceAndReset(){
+  val prefs=ui.activity.getSharedPreferences("previousAppearance",0)
+  prefs.edit().putString("appearance.accent","ORANGE").putString("appearance.finish","TONAL")
+   .putBoolean("appearance.reduceMotion",true).putInt("appearance.scale",130).apply()
+  val a=Appearance(prefs)
+  check(a.look.motion==Motion.OFF&&a.look.finish==Finish.SOFT&&a.look.accent==Accent.ORANGE&&a.look.scale==130)
+  a.update{DefaultLook}
+  check(Appearance(prefs).look==DefaultLook)
+  check(DefaultLook.effective(false).motion==Motion.OFF)
+ }
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)

@@ -60,6 +60,12 @@ class Pocket(val ctx:Context){
  var showStats by mutableStateOf(prefs.getBoolean("stats",true))
  var tab by mutableIntStateOf(0)
  var panel by mutableStateOf("")
+ internal var appearanceParent=""
+  private set
+ internal fun openAppearance(){
+  appearanceParent=panel
+  panel="appearance"
+ }
  var sheet by mutableStateOf("")
  var picked by mutableStateOf(vendors.first())
  var pickedLine by mutableStateOf<Line?>(null)

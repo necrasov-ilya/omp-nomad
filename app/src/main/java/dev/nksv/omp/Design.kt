@@ -53,42 +53,63 @@ val LocalTouch=staticCompositionLocalOf{true}
 val LocalMotion=compositionLocalOf{true}
 private val LocalLink=staticCompositionLocalOf{Color.Unspecified}
 private val LocalRadius=staticCompositionLocalOf{1f}
-private val LocalPaper=staticCompositionLocalOf{false}
+internal val LocalLook=staticCompositionLocalOf{DefaultLook}
+internal val LocalPartner=staticCompositionLocalOf{Color.Unspecified}
+internal val RowGap:Dp @Composable get()=LocalLook.current.spacing.delta.dp
 
 @Composable fun rounded(n:Int)=RoundedCornerShape((n*LocalRadius.current).dp)
 
-private fun palette(dark:Boolean,oled:Boolean,accent:Color,finish:Finish,contrast:Boolean):ColorScheme{
- val paper=finish==Finish.PAPER
+// Keep text on the most demanding surface legible even with a custom accent or a system palette.
+private fun Color.readableOn(bg:Color,dark:Boolean):Color{
+ val backdrop=bg.luminance()+.05f
+ fun enough(c:Color):Boolean{
+  val light=c.luminance()+.05f
+  return if(dark)light>=4.5f*backdrop else backdrop>=4.5f*light
+ }
+ if(enough(this))return this
+ val end=if(dark)Color.White else Color.Black
+ var low=0f
+ var high=1f
+ repeat(8){
+  val mid=(low+high)*.5f
+  if(enough(lerp(this,end,mid)))high=mid else low=mid
+ }
+ return lerp(this,end,high)
+}
+
+internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
+ val accent=look.accent.color(dark,pack.accent)
+ val contrast=look.contrast
  fun shade(day:Long,night:Long)=Color(if(dark)night else day)
- fun tone(base:Color,day:Float,night:Float)=if(finish==Finish.TONAL)
-  accent.copy(alpha=if(dark)night else day).compositeOver(base) else base
- val ground=when{
-  oled->Color.Black
-  paper->shade(0xFFF0E8D8,0xFF191613)
-  else->tone(shade(0xFFF3F4F7,0xFF101114),.075f,.055f)
+ val edge=if(dark)Color.White else Color.Black
+ fun tone(base:Color,amount:Float)=when(look.finish){
+  Finish.SOLID->base
+  Finish.GLASS->accent.copy(alpha=.055f*amount).compositeOver(base)
+  Finish.SOFT->accent.copy(alpha=.105f*amount).compositeOver(base)
+  Finish.BRUTAL->edge.copy(alpha=.045f*amount).compositeOver(base)
+  Finish.PAPER->shade(0xFFFFECC8,0xFF3B2918).copy(alpha=.41f).compositeOver(base)
+  Finish.SIGNAL->accent.copy(alpha=.094f*amount).compositeOver(base)
  }
- val surface=when{
-  paper->shade(0xFFFFF9EE,0xFF2A2520)
-  else->tone(if(oled)Color(0xFF19191C) else shade(0xFFFFFFFF,0xFF202125),.035f,.11f)
- }
- val raised=if(paper)shade(0xFFE9DFCD,0xFF39312B) else tone(shade(0xFFE5E7ED,0xFF2D2E33),.095f,.13f)
- val ink=when{
-  contrast->if(dark)Color.White else Color.Black
-  paper->shade(0xFF241E17,0xFFFFF7E9)
-  else->shade(0xFF111217,0xFFF7F7FA)
- }
+ val ground=if(look.black)Color.Black else tone(pack.ground,.62f)
+ val surface=tone(if(look.black&&look.pack==ThemePack.GRAPHITE)Color(0xFF19191C) else pack.panel,1f)
+ val raised=tone(pack.surface,1.08f)
+ val targets=listOf(ground,surface,raised)
+ val backdrop=if(dark)targets.maxBy{it.luminance()} else targets.minBy{it.luminance()}
+ val primary=accent.readableOn(backdrop,dark)
+ val ink=if(contrast||look.finish==Finish.BRUTAL)edge else pack.ink.readableOn(backdrop,dark)
  val onAccent=if(dark)Color.Black else Color.White
- val bubble=accent.copy(alpha=if(dark).29f else .16f).compositeOver(surface)
+ val bubble=primary.copy(alpha=if(dark).24f else .14f).compositeOver(surface)
  val base=if(dark)darkColorScheme() else lightColorScheme()
+ fun label(opacity:Float)=ink.copy(alpha=opacity).compositeOver(surface).readableOn(backdrop,dark)
+ val partner=pack.partner.readableOn(backdrop,dark)
  return base.copy(
-  primary=accent,onPrimary=onAccent,primaryContainer=bubble,onPrimaryContainer=ink,
-  secondary=shade(0xFF5C34A7,0xFFCAB6FF),onSecondary=onAccent,secondaryContainer=raised,onSecondaryContainer=ink,
-  tertiary=shade(0xFF006346,0xFF75EAC0),onTertiary=onAccent,
-  error=shade(0xFFAA1727,0xFFFF9891),onError=onAccent,
+  primary=primary,onPrimary=onAccent,primaryContainer=bubble,onPrimaryContainer=ink,
+  secondary=partner,onSecondary=onAccent,secondaryContainer=raised,onSecondaryContainer=ink,
+  tertiary=shade(0xFF006346,0xFF75EAC0).readableOn(backdrop,dark),onTertiary=onAccent,
+  error=shade(0xFFAA1727,0xFFFF9891).readableOn(backdrop,dark),
   background=ground,onBackground=ink,surface=surface,onSurface=ink,surfaceVariant=raised,
-  onSurfaceVariant=ink.copy(alpha=if(contrast).94f else .78f).compositeOver(surface),
-  outline=ink.copy(alpha=if(contrast).85f else .67f).compositeOver(surface),
-  outlineVariant=ink.copy(alpha=if(contrast).22f else .11f),surfaceTint=accent,
+  onSurfaceVariant=label(if(contrast).94f else .78f),outline=label(if(contrast).85f else .67f),
+  outlineVariant=ink.copy(alpha=if(contrast).22f else .11f),surfaceTint=primary,
   surfaceContainerLowest=ground,surfaceContainerLow=surface,surfaceContainer=surface,
   surfaceContainerHigh=raised,surfaceContainerHighest=raised
  )
@@ -106,17 +127,17 @@ private fun typography(family:FontFamily):Typography{
 }
 
 @Composable fun PocketTheme(appearance:Appearance?=null,content:@Composable ()->Unit){
- val look=appearance?.look?:DefaultLook
+ val saved=appearance?.look?:DefaultLook
+ val duration=rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor?:1f
+ val look=remember(saved,duration){saved.effective(duration>0f)}
  val dark=when(look.theme){
   ThemeMode.SYSTEM->isSystemInDarkTheme()
   ThemeMode.LIGHT->false
-  ThemeMode.DARK,ThemeMode.OLED->true
+  else->true
  }
- val accent=look.accent.color(dark)
- val colors=remember(dark,look.theme,accent,look.finish,look.contrast){
-  palette(dark,look.theme==ThemeMode.OLED,accent,look.finish,look.contrast)
- }
- val link=remember(colors){colors.onSurface.copy(alpha=.19f).compositeOver(colors.primary)}
+ val pack=look.pack.swatch(dark)
+ val colors=remember(dark,look.theme,pack,look.accent,look.finish,look.contrast){palette(pack,dark,look)}
+ val link=remember(colors){colors.onSurface.copy(alpha=.13f).compositeOver(colors.primary)}
  val type=remember(look.font){typography(look.font.family)}
  val radius=look.corners.factor
  val shapes=remember(radius){
@@ -127,7 +148,6 @@ private fun typography(family:FontFamily):Typography{
  val density=remember(system,look.scale){
   if(look.scale==100)system else Density(system.density,system.fontScale*look.scale/100f)
  }
- val duration=rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor?:1f
  LocalActivity.current?.window?.let{window->
   SideEffect{
    WindowCompat.getInsetsController(window,window.decorView).apply{
@@ -137,8 +157,8 @@ private fun typography(family:FontFamily):Typography{
   }
  }
  CompositionLocalProvider(
-  LocalDensity provides density,LocalMotion provides (!look.reduceMotion&&duration>0f),
-  LocalRadius provides radius,LocalLink provides link,LocalPaper provides (look.finish==Finish.PAPER),
+  LocalDensity provides density,LocalMotion provides (look.motion!=Motion.OFF),
+  LocalRadius provides radius,LocalLink provides link,LocalLook provides look,LocalPartner provides pack.partner,
   LocalContentColor provides colors.onSurface
  ){
   MaterialTheme(colorScheme=colors,typography=type,shapes=shapes,content=content)
@@ -146,7 +166,7 @@ private fun typography(family:FontFamily):Typography{
 }
 
 // One small repeatable fibre tile. Apply it under content, never over type, icons or the OLED ground.
-private val fibres by lazy {
+internal val fibres by lazy {
  val edge=144
  val random=Random(72)
  val pixels=IntArray(edge*edge){
@@ -161,10 +181,6 @@ private val fibres by lazy {
  val image=Bitmap.createBitmap(pixels,edge,edge,Bitmap.Config.ARGB_8888).asImageBitmap()
  ShaderBrush(ImageShader(image,TileMode.Repeated,TileMode.Repeated))
 }
-@Composable private fun Modifier.layer(color:Color):Modifier{
- val plain=background(color)
- return if(LocalPaper.current)plain.background(fibres) else plain
-}
 
 @Composable fun touch(onClick:()->Unit):()->Unit{
  val h=LocalHapticFeedback.current
@@ -175,20 +191,24 @@ private val fibres by lazy {
  Icon(painterResource(icon),label,mod.size(size.dp),tint=tint)
 }
 @Composable fun Round(icon:Int,label:String,bg:Color=Surface2,tint:Color=Ink,size:Int=48,glyph:Int=22,onTap:()->Unit){
- Box(Modifier.size(size.dp).clip(CircleShape).background(bg).clickable(role=Role.Button,onClick=touch(onTap)),contentAlignment=Alignment.Center){
+ val face=if(bg==Surface2)Modifier.pane(bg,size/2) else Modifier.clip(CircleShape).background(bg)
+ Box(Modifier.size(size.dp).then(face).clickable(role=Role.Button,onClick=touch(onTap)),contentAlignment=Alignment.Center){
   Glyph(icon,tint,glyph,label)
  }
 }
 @Composable fun Head(title:String,leftIcon:Int=R.drawable.ic_arrow_left,onBack:()->Unit,right:@Composable ()->Unit={}){
  Box(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=9.dp).heightIn(min=48.dp)){
   Box(Modifier.align(Alignment.CenterStart)){Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)"Назад" else "Меню",onTap=onBack)}
-  Text(title,Modifier.align(Alignment.Center).padding(horizontal=55.dp).semantics{heading()},color=Ink,fontSize=18.sp,lineHeight=23.sp,fontWeight=Medium,maxLines=2,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
+  val style=LocalLook.current.finish
+  Text(title,Modifier.align(Alignment.Center).padding(horizontal=55.dp).semantics{heading()},color=Ink,fontSize=18.sp,lineHeight=23.sp,
+   fontWeight=if(style==Finish.BRUTAL)FontWeight.ExtraBold else Medium,fontFamily=if(style==Finish.SIGNAL)Mono else null,
+   maxLines=2,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
   Box(Modifier.align(Alignment.CenterEnd)){right()}
  }
 }
 @Composable fun Dot(color:Color,size:Int=7){Box(Modifier.size(size.dp).background(color,CircleShape))}
 @Composable fun Primary(text:String,enabled:Boolean=true,background:Color=Blue,fg:Color=OnBlue,icon:Int=0,onTap:()->Unit){
- Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clip(rounded(27)).background(if(enabled)background else Surface2)
+ Row(Modifier.fillMaxWidth().heightIn(min=54.dp+RowGap).pane(if(enabled)background else Surface2,27,solidInk=true)
    .clickable(enabled=enabled,role=Role.Button,onClick=touch(onTap)).padding(horizontal=16.dp,vertical=11.dp),
    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
    if(icon!=0){Glyph(icon,if(enabled)fg else Quiet,20);Spacer(Modifier.width(8.dp))}
@@ -214,7 +234,7 @@ private val fibres by lazy {
  val radius=LocalRadius.current
  val motion=LocalMotion.current
  val latestSelect by rememberUpdatedState(onSelect)
- BoxWithConstraints(Modifier.fillMaxWidth().clip(rounded(24)).layer(Surface2).padding(4.dp).selectableGroup()){
+ BoxWithConstraints(Modifier.fillMaxWidth().pane(Surface2,24).padding(4.dp).selectableGroup()){
   val width=constraints.maxWidth
   val (stacked,cellHeight)=remember(width,options,style,measurer,density){
    with(density){
@@ -267,13 +287,13 @@ private val fibres by lazy {
  Text(title,color=Muted,fontSize=14.sp,fontWeight=Medium,modifier=Modifier.padding(start=5.dp,top=20.dp,bottom=11.dp).semantics{heading()})
 }
 @Composable fun Group(bg:Color=Panel,items:@Composable ColumnScope.()->Unit){
- Column(Modifier.fillMaxWidth().clip(rounded(24)).layer(bg),content=items)
+ Column(Modifier.fillMaxWidth().pane(bg,24),content=items)
 }
 @Composable fun Rule(){HorizontalDivider(color=LineColor,modifier=Modifier.padding(start=48.dp))}
 @Composable fun Item(icon:Int,title:String,detail:String="",tint:Color=Ink,extra:String="",arrow:Boolean=true,toggle:Boolean?=null,action:()->Unit){
  val click=touch(action)
  val hit=if(toggle==null)Modifier.clickable(onClick=click) else Modifier.toggleable(toggle,role=Role.Switch){click()}
- Row(Modifier.fillMaxWidth().then(hit).heightIn(min=56.dp).padding(horizontal=15.dp,vertical=if(toggle==null)13.dp else 5.dp),
+ Row(Modifier.fillMaxWidth().then(hit).heightIn(min=56.dp+RowGap*2).padding(horizontal=15.dp,vertical=(if(toggle==null)13.dp else 5.dp)+RowGap),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
   Glyph(icon,tint,21)
   Column(Modifier.weight(1f)){
@@ -289,7 +309,7 @@ private val fibres by lazy {
 }
 @Composable fun Field(value:String,hint:String,icon:Int=0,password:Boolean=false,lines:Int=1,onChange:(String)->Unit){
  var visible by remember{mutableStateOf(false)}
- Row(Modifier.fillMaxWidth().clip(rounded(if(lines==1)28 else 20)).layer(Surface2).padding(start=16.dp,end=6.dp).heightIn(min=50.dp),verticalAlignment=Alignment.CenterVertically){
+ Row(Modifier.fillMaxWidth().pane(Surface2,if(lines==1)28 else 20).padding(start=16.dp,end=6.dp).heightIn(min=maxOf(48.dp,50.dp+RowGap)),verticalAlignment=Alignment.CenterVertically){
   if(icon!=0){Glyph(icon,Muted,20);Spacer(Modifier.width(10.dp))}
   BasicTextField(value,onChange,Modifier.weight(1f).padding(vertical=11.dp),
    textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.5.sp,lineHeight=22.sp),
@@ -306,7 +326,7 @@ private val fibres by lazy {
  val corner=(30*LocalRadius.current).dp
  ModalBottomSheet(onDismissRequest=close,sheetState=state,containerColor=Panel,contentColor=Ink,
   scrimColor=Color.Black.copy(.58f),shape=RoundedCornerShape(topStart=corner,topEnd=corner),dragHandle=null){
-   Column(Modifier.fillMaxWidth().layer(Color.Transparent).padding(horizontal=18.dp).padding(bottom=15.dp)){
+   Column(Modifier.fillMaxWidth().then(if(LocalLook.current.finish==Finish.PAPER)Modifier.background(fibres) else Modifier).padding(horizontal=18.dp).padding(bottom=15.dp)){
     Box(Modifier.fillMaxWidth().padding(top=10.dp,bottom=10.dp),contentAlignment=Alignment.Center){Box(Modifier.size(39.dp,4.dp).background(Ink.copy(.28f),CircleShape))}
     if(title.isNotEmpty())Box(Modifier.fillMaxWidth().height(48.dp),contentAlignment=Alignment.Center){
      Text(title,fontSize=17.sp,fontWeight=Bold,color=Ink,modifier=Modifier.padding(horizontal=37.dp),maxLines=1,overflow=TextOverflow.Ellipsis)

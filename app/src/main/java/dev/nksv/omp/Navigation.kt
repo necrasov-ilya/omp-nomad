@@ -49,7 +49,8 @@ internal val destinations=listOf(
 }
 
 @Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,body:@Composable (String,Int)->Unit){
- val motion=LocalMotion.current
+ val motion=LocalLook.current.motion==Motion.FULL
+ val calm=LocalLook.current.motion==Motion.CALM
  val scrub=remember(showNav){TabScrub()}
  var pageSequence by remember{mutableIntStateOf(0)}
  var recent by remember(showNav,vm.tab,vm.sheet){mutableStateOf(false)}
@@ -68,8 +69,10 @@ internal val destinations=listOf(
    alpha=dim.value*(1f-abs(shift)*1.24f).coerceAtLeast(0f)
    translationX=if(slot==scrub.origin)shift*size.width*(if(rtl)-.32f else .32f) else 0f
   }
-  if(motion)key(pageSequence){
+  key(pageSequence){
    AnimatedContent(route,modifier=area,transitionSpec={
+    if(calm)return@AnimatedContent fadeIn(tween(100)) togetherWith fadeOut(tween(80))
+    if(!motion)return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform{_,_->snap()}
     val panelChange=targetState.first!=initialState.first
     val forward=if(panelChange)targetState.first.isNotEmpty() else
      destinations.indexOfFirst{it.tab==targetState.second}>destinations.indexOfFirst{it.tab==initialState.second}
@@ -78,7 +81,7 @@ internal val destinations=listOf(
     (fadeIn(tween(190,42,easing=LinearOutSlowInEasing))+slideInHorizontally(tween(285,easing=LinearOutSlowInEasing)){direction*it/divisor}) togetherWith
      (fadeOut(tween(110))+slideOutHorizontally(tween(155)){-direction*it/(divisor*2)})
    },label="page"){(panel,tab)->body(panel,tab)}
-  }else Box(area){body(route.first,route.second)}
+  }
   if(showNav){
    if(motion)androidx.compose.animation.AnimatedVisibility(tracking,modifier=Modifier.align(Alignment.Center),
     enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
@@ -139,7 +142,7 @@ private fun magnetic(x:Float):Float{
 @Composable private fun Dock(slot:Int,scrub:TabScrub,recent:Boolean,modifier:Modifier,
  onRecent:(Boolean)->Unit,choose:(Int)->Unit){
  val preview=scrub.preview
- val motion=LocalMotion.current
+ val motion=LocalLook.current.motion==Motion.FULL
  val tactile=LocalTouch.current
  val haptic=LocalHapticFeedback.current
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
@@ -262,7 +265,7 @@ private fun magnetic(x:Float):Float{
 
 // Draw both states from the same paths so the stroke, fill and small internal shifts never pop.
 @Composable private fun DockIcon(index:Int,selected:Boolean,pressed:Boolean,position:State<Float>,lift:State<Float>){
- val motion=LocalMotion.current
+ val motion=LocalLook.current.motion==Motion.FULL
  val fill=animateFloatAsState(if(selected)1f else 0f,if(motion)spring(.91f,495f,.002f) else snap(),label="glyph ink")
  val touch=animateFloatAsState(if(pressed&&motion)1f else 0f,if(motion)spring(.77f,810f) else snap(),label="glyph press")
  val ink=Ink
