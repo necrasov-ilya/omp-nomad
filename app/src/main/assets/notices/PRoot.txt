@@ -69,3 +69,35 @@ carries the licence texts in `app/src/main/assets/licenses/`.
 
 Adding an ABI: put the same four files, built for that ABI, in a sibling directory named after
 the Android ABI (`x86_64/`, …); see `docs/contributing/android.md` ("Adding an ABI").
+
+# OMP Pocket (x86_64)
+
+The x86_64 files come directly from Termux's Android packages, not from the
+arm64-v8a bundle above. `tools/termux.py` pins the package SHA-256 values from
+<https://packages.termux.dev/apt/termux-main/dists/stable/main/binary-x86_64/Packages>
+(2026-12-29) and extracts only the four files below. All are x86-64 ELF files
+with 16 KiB PT_LOAD alignment. Only the 64-bit guest loader is included.
+
+| APK file | Termux package and path under `usr/` | Packaged SHA-256 | Licence |
+|---|---|---|---|
+| `libproot.so` | `proot` 5.1.107.106, `bin/proot` | `7b50ad5ec4a639baa3da3d0a3378c580102537d35e586bfdc515c759a3c4af7c` | GPL-2.0-or-later |
+| `libproot-loader.so` | `proot` 5.1.107.106, `libexec/proot/loader` | `2f92d6a01a93fb96021711d8b5ba478fabc781d78ca96fedf978d30b572cf3ef` | GPL-2.0-or-later |
+| `libtalloc.so` | `libtalloc` 2.6.0, `lib/libtalloc.so.2.6.0` | `96364d6c0a3a6db4a5aa9c47fc4794e05672df4f6ed5cb3a9328905cda1e9c97` | LGPL-3.0-or-later |
+| `libandroid-shmem.so` | `libandroid-shmem` 0.7, `lib/libandroid-shmem.so` | `092926060298acd3778e6239033d7aef1280dcb59aebe021a3719612e6a3465f` | BSD-3-Clause |
+
+Modifications by OMP Pocket, 2026-12-30: Android extracts native libraries
+whose names end in `.so`. To match the extracted `libtalloc.so`, we replaced
+`libtalloc.so.2` with `libtalloc.so` and two NUL bytes in PRoot's DT_NEEDED
+and talloc's DT_SONAME. No executable instructions changed. The original SHA-256
+values were `2c3cdc9e713ac778cedbfaa2f0157160380409f89e12077ffac8981f2fcbf1dc`
+for PRoot and `55a7bca674cb1dc0ed5630d777684fab7a66831ad4550af5d11ddce242c4ff42`
+for talloc. The loader and libandroid-shmem are byte-for-byte unchanged.
+
+Corresponding sources distributed with the release and Termux build recipes:
+
+- `proot-5.1.107.106-source.zip`: <https://github.com/termux/proot/archive/v5.1.107.106.zip>
+  ([recipe](https://github.com/termux/termux-packages/blob/a54002b513f03a27e83f8ab47e2cf92e32277cbc/packages/proot/build.sh)).
+- `talloc-2.6.0.tar.gz`: <https://www.samba.org/ftp/talloc/talloc-2.6.0.tar.gz>
+  ([recipe](https://github.com/termux/termux-packages/blob/c11b2bd0df626d4e91b0c1875818ada9c4c13b4b/packages/libtalloc/build.sh)).
+- `libandroid-shmem-0.7.tar.gz` (both ABIs): <https://github.com/termux/libandroid-shmem/archive/refs/tags/v0.7.tar.gz>
+  ([recipe](https://github.com/termux/termux-packages/blob/b25e257208da6d2e8b558b8a2b51762158a2e806/packages/libandroid-shmem/build.sh)).

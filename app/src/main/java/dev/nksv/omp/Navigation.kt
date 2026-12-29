@@ -128,6 +128,7 @@ internal val destinations=listOf(
    .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
     Glyph(if(chat.projectId==null)R.drawable.ic_message_square else R.drawable.ic_folder,Muted,18)
     Text(chat.pretty,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+    vm.runs[chat.id]?.let{RunIndicator(it)}
    }
   Item(R.drawable.ic_plus,"Новый чат",arrow=false){close();vm.newChat()}
  }

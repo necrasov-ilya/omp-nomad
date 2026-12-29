@@ -1,4 +1,4 @@
-"""Fetch pinned ARM64 components and package them for Pocket's OMP1 reader."""
+"""Fetch pinned 64-bit Android and Linux components for Pocket's OMP1 reader."""
 import argparse
 import gzip
 import hashlib
@@ -128,40 +128,53 @@ def pack_image(output, rootfs, packages, omp):
             shutil.copyfileobj(f, stream, 1024 * 1024)
 
 
-def prepare_runtime(offline):
+def prepare_runtime(abi, offline):
+    x64 = abi == 'x86_64'
+    arch = 'x86_64' if x64 else 'aarch64'
+    binary = 'omp-linux-musl-x64' if x64 else 'omp-linux-musl-arm64'
+    rootfs = f'alpine-minirootfs-3.24.2-{arch}.tar.gz'
     files = {
-        'omp-linux-musl-arm64': (
-            'https://github.com/can1357/oh-my-pi/releases/download/v19.8.9/omp-linux-musl-arm64',
+        binary: (
+            f'https://github.com/can1357/oh-my-pi/releases/download/v19.8.9/{binary}',
+            'fdec2830049043309c3d3a9ae7942f7e5bb404945834390c7bfc0ff5b4463703' if x64 else
             '5f932e1f86bcdc42945a37419fe5ad691d510bce813e909c6ff252a9145f63bc'),
-        'alpine-minirootfs-3.24.2-aarch64.tar.gz': (
-            f'{ALPINE}/releases/aarch64/alpine-minirootfs-3.24.2-aarch64.tar.gz',
+        rootfs: (
+            f'{ALPINE}/releases/{arch}/{rootfs}',
+            'c5ca053cfe1d85c5b96dff8b9bc57045f7f184a30ffb6b65776409ca90388677' if x64 else
             '9bf70a7f18ea44094cbb5f70c58f9af129c8214745743db0e68e5502cc2ce773'),
     }
     packages = {}
     for entry in json.loads((PROJECT / 'tools/packages.json').read_text(encoding='utf-8')):
         name = f"{entry['P']}-{entry['V']}.apk"
-        packages[name] = (f'{ALPINE}/main/aarch64/{name}', entry['sha256'])
+        packages[name] = (f'{ALPINE}/main/{arch}/{name}', entry['sha256_x86_64' if x64 else 'sha256'])
     files.update(packages)
-    files.update({name: (f'{NATIVE}/{name}', digest) for name, digest in LIBRARIES.items()})
+    if x64:
+        import termux
+        files.update(termux.PACKAGES)
+    else:
+        files.update({name: (f'{NATIVE}/{name}', digest) for name, digest in LIBRARIES.items()})
     inputs = fetch_all(files, offline)
 
+    suffix = '-x86_64' if x64 else ''
     assets = MAIN / 'assets'
-    native = MAIN / 'jniLibs/arm64-v8a'
+    native = MAIN / 'jniLibs' / abi
     native.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=MAIN) as temp:
-        image = Path(temp) / 'alpine.opm'
-        checksum = Path(temp) / 'image.sha256'
-        pack_image(image, inputs['alpine-minirootfs-3.24.2-aarch64.tar.gz'],
-                   (inputs[name] for name in packages), inputs['omp-linux-musl-arm64'])
+        image = Path(temp) / f'alpine{suffix}.opm'
+        checksum = Path(temp) / f'image{suffix}.sha256'
+        pack_image(image, inputs[rootfs], (inputs[name] for name in packages), inputs[binary])
         digest = sha256(image)
         checksum.write_bytes((digest + '\n').encode())
+        if x64:
+            termux.extract(inputs, Path(temp))
         for name in LIBRARIES:
             library = Path(temp) / name
-            shutil.copyfile(inputs[name], library)
+            if not x64:
+                shutil.copyfile(inputs[name], library)
             library.replace(native / name)
         image.replace(assets / image.name)
         checksum.replace(assets / checksum.name)
-        print(f'alpine.opm SHA-256 {digest}')
+        print(f'{image.name} SHA-256 {digest}')
 
 
 if __name__ == '__main__':
@@ -169,12 +182,14 @@ if __name__ == '__main__':
     parser.add_argument('--offline', action='store_true', help='Use verified cached files only',
                         default=os.environ.get('OMP_POCKET_OFFLINE') == 'true')
     parser.add_argument('--sources', action='store_true', help='Only prepare source archives for distribution')
+    parser.add_argument('--abi', choices=['arm64-v8a', 'x86_64'], default='arm64-v8a')
     args = parser.parse_args()
     if args.sources:
-        archives = fetch_all(SOURCES, args.offline)
+        import termux
+        archives = fetch_all({**SOURCES, **termux.SOURCES}, args.offline)
         dest = PROJECT / 'third-party'
         dest.mkdir(exist_ok=True)
         for name, path in archives.items():
             shutil.copyfile(path, dest / name)
     else:
-        prepare_runtime(args.offline)
+        prepare_runtime(args.abi, args.offline)

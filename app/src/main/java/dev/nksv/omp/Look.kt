@@ -29,9 +29,12 @@ internal enum class Finish(val title:String,val corners:Corners,val spacing:Spac
  SOFT("Мягкий",Corners.ROUND,Spacing.LOOSE),
  BRUTAL("Брутализм",Corners.SMALL,Spacing.NORMAL),
  PAPER("Бумага",Corners.MEDIUM,Spacing.LOOSE),
- SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT)
+ SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT),
+ LINEN("Лён",Corners.MEDIUM,Spacing.NORMAL),
+ NACRE("Перламутр",Corners.ROUND,Spacing.NORMAL),
+ PRISM("Призма",Corners.SMALL,Spacing.NORMAL)
 }
-internal enum class Glass(val title:String){GLOSSY("Глянец"),CLEAR("Прозрачное"),FROSTED("Матовое")}
+internal enum class Glass(val title:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
 internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
 internal enum class Motion(val title:String){FULL("Полное"),CALM("Спокойное"),OFF("Без анимации")}
 internal enum class Lettering(val title:String,val family:FontFamily){
@@ -51,6 +54,7 @@ internal data class Look(
 ){
  fun styled(style:Finish)=copy(finish=style,corners=style.corners,spacing=style.spacing)
  val black get()=theme==ThemeMode.OLED||theme==ThemeMode.SAVER
+ val highContrast get()=contrast||pack==ThemePack.HIGH_CONTRAST
  // Power saving is a temporary rendering policy, never a rewrite of the user's choices.
  fun effective(systemMotion:Boolean):Look=when{
   theme==ThemeMode.SAVER->styled(Finish.SOLID).copy(backdrop=Backdrop.NONE,motion=Motion.OFF)
@@ -59,6 +63,15 @@ internal data class Look(
  }
 }
 internal val DefaultLook=Look()
+
+internal enum class Scene(val title:String,val mode:ThemeMode,val pack:ThemePack,val finish:Finish,val art:Backdrop){
+ LAGOON("Лагуна",ThemeMode.DARK,ThemePack.TOKYO_NIGHT,Finish.GLASS,Backdrop.CURRENT),
+ OPAL("Опал",ThemeMode.LIGHT,ThemePack.LAVENDER,Finish.NACRE,Backdrop.MESH),
+ KYOTO("Киото",ThemeMode.DARK,ThemePack.SUNSET,Finish.PAPER,Backdrop.DUSK);
+
+ fun applyTo(look:Look)=look.styled(finish).copy(theme=mode,pack=pack,accent=Accent.AUTO,backdrop=art,
+  strength=Strength.NORMAL,glass=if(finish==Finish.GLASS)Glass.GLOSSY else look.glass)
+}
 
 private inline fun <reified T:Enum<T>> SharedPreferences.option(key:String,fallback:T):T{
  val name=getString("appearance.$key",null)?:return fallback

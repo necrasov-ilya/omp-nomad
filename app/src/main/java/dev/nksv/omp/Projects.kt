@@ -54,9 +54,9 @@ import androidx.compose.ui.unit.*
     if(history.isEmpty())item{Message("Нет переписки","Отправьте сообщение в новом чате проекта.")}
     items(history,key={it.id}){chat->
      Item(if(chat.pinned)R.drawable.ic_pin else R.drawable.ic_message_square,chat.pretty,
-      extra=if(vm.runningId==chat.id)"В работе" else ""){vm.open(chat)}
+      extra=vm.runs[chat.id]?.label.orEmpty()){vm.open(chat)}
     }
-    if(!vm.busy&&!vm.importing)item{
+    if(!vm.workspaceBusy(selected.id)&&!vm.importing)item{
      Spacer(Modifier.height(22.dp))
      Item(R.drawable.ic_trash_2,"Удалить проект",tint=Alarm,arrow=false){remove=true}
     }

@@ -88,7 +88,10 @@ import kotlin.math.*
  Surface(Modifier.fillMaxSize(),color=Ground){
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet.isEmpty(),scrimColor=Color.Black.copy(.48f),drawerContent={Drawer(vm,close)}){
   PageBackground{
-   Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()){
+   // The appearance panel draws to the edge and reserves the last inset inside its scroll area.
+   val safe=WindowInsets.safeDrawing
+   val bounds=if(vm.panel=="appearance")safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top) else safe
+   Box(Modifier.fillMaxSize().windowInsetsPadding(bounds)){
     PocketScaffold(vm,!visibleIme&&vm.panel.isEmpty()){panel,tab->
     when{
      panel=="settings"->Settings(vm)
@@ -108,6 +111,7 @@ import kotlin.math.*
  key(vm.sheet){
  when(vm.sheet){
   "models"->Models(vm)
+  "runs"->RunSheet(vm)
   "project"->ProjectEditor(vm)
   "access"->AccessSheet(vm)
   "search"->SearchSheet(vm)
@@ -138,7 +142,9 @@ import kotlin.math.*
   val details=if(d.projectId==null)"История и локальные файлы будут удалены." else "Общие файлы проекта сохранятся."
   Confirm("Удалить чат?","«${d.pretty}». $details","Удалить",{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
  }
- vm.pending?.let{j->key(j.optString("id")){RequestSheet(vm,j)}}
+ if(vm.tab==0&&vm.panel.isEmpty()&&vm.sheet.isEmpty()&&!drawer.isOpen&&vm.activeRun?.deferred==false){
+  vm.pending?.let{j->key(vm.active.id,j){RequestSheet(vm,j)}}
+ }
  }
 }
 @Composable private fun Drawer(vm:Pocket,close:()->Unit){
@@ -164,14 +170,14 @@ import kotlin.math.*
       item{Text(if(pinned)"Закреплённое" else "Чаты",fontWeight=Medium,color=Ink,fontSize=15.sp,modifier=Modifier.padding(13.dp,13.dp))}
       items(group,key={it.id}){chat->
        Row(Modifier.fillMaxWidth().clip(rounded(16)).background(if(vm.active.id==chat.id)Surface2 else Color.Transparent)
-        .combinedClickable(onClick={vm.open(chat);close()},onLongClick={if(!vm.busy){vm.open(chat);close();vm.sheet="menu"}})
+        .combinedClickable(onClick={vm.open(chat);close()},onLongClick={if(!vm.importing){vm.open(chat);close();vm.sheet="menu"}})
         .heightIn(min=48.dp).padding(12.dp,5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
          if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,17)
          Column(Modifier.weight(1f)){
           Text(chat.pretty,color=Ink,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
           vm.projects.find{it.id==chat.projectId}?.let{Text(it.name,color=Muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
          }
-         if(vm.runningId==chat.id)Dot(Sky)
+         vm.runs[chat.id]?.let{RunIndicator(it)}
        }
       }
      }
@@ -216,6 +222,7 @@ import kotlin.math.*
     Glyph(R.drawable.ic_chevron_right,Muted,20)
    }
    Group{
+    if(vm.busy){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet="runs"};Rule()}
     Item(R.drawable.ic_layers,"Провайдеры",extra=vm.accounts.size.toString()){vm.tab=1};Rule()
     Item(R.drawable.ic_brain,"Модели",extra=vm.models.size.toString()){vm.sheet="catalog"};Rule()
     Item(R.drawable.ic_folder_open,"Файлы проекта",vm.project?.name?:vm.active.pretty){vm.panel="files"}
@@ -271,7 +278,7 @@ import kotlin.math.*
    if(!s.ready && s.error.isBlank())LinearProgressIndicator(progress={s.percent/100f},modifier=Modifier.fillMaxWidth())
    if(s.error.isNotBlank())SelectionContainer{Text(s.error,color=Alarm,fontSize=13.sp,lineHeight=18.sp)}
    Section("Компоненты")
-   Text("OMP ${vm.engine.ompVersion}   /   Alpine 3.24.2   /   ARM64\nBash, Git и curl",fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
+   Text("OMP ${vm.engine.ompVersion}   /   Alpine 3.24.2   /   ${vm.engine.arch.label}\nBash, Git и curl",fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
    Spacer(Modifier.height(14.dp))
    Text("Образ занимает около 386 МБ после распаковки. После задачи OMP завершает работу. История и файлы остаются на устройстве.",color=Muted,fontSize=14.sp,lineHeight=20.sp)
    Spacer(Modifier.height(20.dp))

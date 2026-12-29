@@ -69,15 +69,42 @@ class RuntimeTest{
    fun end(vararg blocks:JSONObject)=c.take(json("type" to "message_end","message" to json("role" to "assistant","content" to org.json.JSONArray(blocks.toList()))))
    start()
    update("thinking_start","");update("thinking_delta","Ищу")
-   check(c.line.thinking==if(enabled)"Ищу" else "")
+   check(c.line.thoughts==if(enabled)listOf(Thought("Ищу",0)) else emptyList<Thought>())
    update("thinking_end","Ищу файл")
    end(json("type" to "thinking","thinking" to "Ищу файл","thinkingSignature" to "secret"))
    start()
    end(json("type" to "redactedThinking","data" to "hidden"),json("type" to "thinking","thinking" to "Сверяю"),json("type" to "text","text" to "Готово"))
    val restored=Line.read(JSONObject(c.line.asJson().toString()))
    check(restored.body=="Готово")
-   check(restored.thinking==if(enabled)"Ищу файл\n\nСверяю" else "")
+   check(restored.thoughts==if(enabled)listOf(Thought("Ищу файл",0),Thought("Сверяю",0)) else emptyList<Thought>())
   }
+ }
+ @Test fun reasoningAndPlanStayInEventOrderAcrossArchiveReload(){
+  val c=Collector(Line("agent"),true)
+  fun reason(text:String){
+   c.take(json("type" to "message_start","message" to json("role" to "assistant")))
+   c.take(json("type" to "message_update","assistantMessageEvent" to json("type" to "thinking_delta","delta" to text)))
+   c.take(json("type" to "message_end","message" to json("role" to "assistant","content" to org.json.JSONArray()
+    .put(json("type" to "thinking","thinking" to text)).put(json("type" to "redactedThinking","data" to "private")))))
+  }
+  fun action(id:String,name:String,details:JSONObject){
+   c.take(json("type" to "tool_execution_start","toolCallId" to id,"toolName" to name,"args" to json()))
+   c.take(json("type" to "tool_execution_end","toolCallId" to id,"result" to json("details" to details)))
+  }
+  reason("Планирую")
+  val phase=PlanPhase("Сборка",listOf(PlanTask("Проверить","completed"),PlanTask("Собрать","in_progress")))
+  action("1","todo",json("phases" to org.json.JSONArray().put(phase.asJson())))
+  reason("Проверяю входные данные")
+  action("2","read",json())
+  reason("Сверяю итог")
+  val archive=c.line.asJson().toString()
+  check("private" !in archive)
+  val row=Line.read(JSONObject(archive))
+  check(row.thoughts==listOf(Thought("Планирую",0),Thought("Проверяю входные данные",1),Thought("Сверяю итог",2)))
+  check(row.steps.first().tasks()==listOf(phase))
+  val legacy=Step("3","todo","","  Сборка:\n    - [X] Проверить\n    - [ ] Собрать (in progress)")
+  check(legacy.tasks()==listOf(phase))
+  check(Line.read(json("r" to "agent","thinking" to "Старая запись")).thoughts==listOf(Thought("Старая запись",-1)))
  }
  @Test fun localCommandsPreserveTheirResult(){
   val c=Collector(Line("agent"))

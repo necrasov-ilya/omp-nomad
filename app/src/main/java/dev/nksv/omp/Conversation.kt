@@ -1,0 +1,114 @@
+package dev.nksv.omp
+
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.launch
+import kotlin.math.*
+
+// Measure the floating input first. The list can draw under its rounded edges,
+// but both the last baseline and the return button always clear the input.
+@Composable internal fun Conversation(vm:Pocket,modifier:Modifier,input:@Composable ColumnScope.(Boolean)->Unit){
+ var follow by remember(vm.active.id){mutableStateOf(true)}
+ SubcomposeLayout(modifier.fillMaxWidth()){limits->
+  val footer=subcompose("input"){Column(Modifier.fillMaxWidth()){input(!follow&&vm.filter.isEmpty())}}
+   .single().measure(limits.copy(minHeight=0))
+  val bottom=footer.height.toDp()
+  val page=subcompose("page"){
+   Box(Modifier.fillMaxSize()){
+    if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
+    else key(vm.active.id){MessageThread(vm,bottom,follow){follow=it}}
+   }
+  }.single().measure(limits)
+  layout(page.width,page.height){
+   page.place(0,0)
+   footer.place(0,page.height-footer.height)
+  }
+ }
+}
+
+private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen}.drawWithCache{
+ val edge=size.height-bottom.toPx()
+ val mask=Brush.verticalGradient(listOf(Color.White,Color.Transparent),startY=edge-6.dp.toPx(),endY=edge+36.dp.toPx())
+ onDrawWithContent{
+  drawContent()
+  drawRect(mask,blendMode=BlendMode.DstIn)
+ }
+}
+
+@Composable private fun BoxScope.MessageThread(vm:Pocket,bottom:Dp,follow:Boolean,setFollow:(Boolean)->Unit){
+ val rows=if(vm.filter.isBlank())vm.active.lines else vm.active.lines.filter{it.body.contains(vm.filter,true)}
+ val list=rememberLazyListState()
+ val scope=rememberCoroutineScope()
+ val smooth=LocalLook.current.motion==Motion.FULL
+ val gesture=remember{object:NestedScrollConnection{
+  override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset{
+   if(source==NestedScrollSource.UserInput&&available.y>0f&&list.canScrollBackward)setFollow(false)
+   return Offset.Zero
+  }
+ }}
+ LaunchedEffect(vm.goBottom,vm.filter){
+  setFollow(vm.filter.isBlank())
+  list.scrollToItem(if(vm.filter.isBlank())rows.size else 0)
+ }
+ LaunchedEffect(list){
+  snapshotFlow{list.canScrollForward||list.isScrollInProgress}.collect{away->
+   if(!away&&vm.filter.isBlank())setFollow(true)
+  }
+ }
+ // React to measured growth, not tokens. Width changes, keyboards and expanded
+ // details can move the last baseline without a new RPC frame. Never scroll back.
+ LaunchedEffect(list,follow,smooth){
+  if(!follow)return@LaunchedEffect
+  snapshotFlow{list.canScrollForward&&!list.isScrollInProgress}.collect{behind->
+   if(!behind)return@collect
+   var previous=0L
+   while(follow&&list.canScrollForward&&!list.isScrollInProgress){
+    val frame=withFrameNanos{it}
+    if(!follow||list.isScrollInProgress)break
+    val layout=list.layoutInfo
+    val last=layout.visibleItemsInfo.lastOrNull()?:break
+    val extra=if(last.index==layout.totalItemsCount-1)0 else layout.mainAxisItemSpacing+1
+    val distance=last.offset+last.size+extra+layout.afterContentPadding-layout.viewportEndOffset
+    val dt=if(previous==0L)16f else (frame-previous)/1_000_000f
+    previous=frame
+    val amount=when{
+     distance<=0->1f
+     !smooth||distance>layout.viewportSize.height->distance.toFloat()
+     else->ceil(distance*(1f-exp(-dt/45f))).coerceAtLeast(1f)
+    }
+    if(list.scrollBy(amount)==0f)break
+   }
+  }
+ }
+ LazyColumn(Modifier.fillMaxSize().fadingEdge(bottom).nestedScroll(gesture),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=10.dp,bottom=bottom+10.dp)){
+  itemsIndexed(rows,key={_,r->r.id}){index,r->
+   Column(Modifier.fillMaxWidth()){
+    if(index>0)Spacer(Modifier.height(19.dp+RowGap))
+    if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+     Box(Modifier.fillMaxWidth(.87f),contentAlignment=Alignment.CenterEnd){
+      SelectionContainer{Text(r.body,Modifier.pane(Bubble,22).padding(horizontal=16.dp,vertical=12.dp+RowGap),color=Ink,fontSize=16.sp,lineHeight=23.sp)}
+     }
+    }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy)
+   }
+  }
+  if(rows.isEmpty())item{Message("Нет совпадений","Попробуйте другое слово")}
+  item("end"){Spacer(Modifier.height(1.dp))}
+ }
+ if(!follow&&list.canScrollForward)Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
+  Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
+   scope.launch{list.scrollToItem(rows.size);setFollow(true)}
+  }
+ }
+}

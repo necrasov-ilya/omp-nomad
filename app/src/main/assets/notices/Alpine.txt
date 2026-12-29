@@ -1,4 +1,4 @@
-Alpine Linux v3.24 aarch64 · https://alpinelinux.org
+Alpine Linux v3.24 (minirootfs 3.24.2) · aarch64, x86_64 · https://alpinelinux.org
 
 alpine-baselayout 3.7.2-r1 · GPL-2.0-only
 https://gitlab.alpinelinux.org/alpine/aports/-/tree/master/main/alpine-baselayout

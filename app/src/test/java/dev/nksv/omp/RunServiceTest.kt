@@ -22,11 +22,9 @@ class RunServiceTest {
   val manager=app.getSystemService(NotificationManager::class.java)
   val vm=app.vm
   val chat=vm.active.id
-  vm.runningId=chat
-  vm.busy=true
-  vm.runToken=uuid()
-  vm.busyLabel="Пишу ответ"
-  vm.startedAt=System.currentTimeMillis()
+  val first=LiveRun(vm.active,1)
+  vm.runs[chat]=first
+  first.progress="Пишу ответ"
   vm.visible=true
   service.startCommand(0,1)
   fun notifications():List<Notification>{
@@ -41,17 +39,29 @@ class RunServiceTest {
   check(progress.flags and Notification.FLAG_ONGOING_EVENT!=0)
   check(progress.actions.single().title=="Остановить")
   check(shadowOf(progress.contentIntent).savedIntent.data?.schemeSpecificPart==chat)
-  vm.pending=json("id" to "test","title" to "private text")
+  first.receive(json("id" to "test","title" to "private text"))
   vm.visible=false
   val waiting=notifications()
   check(waiting.map(::title).toSet()==setOf("OMP ждёт ответа","Нужен ваш ответ")){waiting.map(::title)}
   check(waiting.none{"private text" in it.extras.toString()})
   vm.visible=true
   check(title(notifications().single())=="OMP ждёт ответа")
-  vm.pending=null
-  vm.runToken=uuid()
+  val again=LiveRun(vm.active,1)
+  vm.runs[chat]=again
+  val second=LiveRun(ThreadData(),2)
+  val third=LiveRun(ThreadData(),3)
+  vm.runs[second.id]=second
+  vm.runs[third.id]=third
+  val three=notifications().associateBy{shadowOf(it.contentIntent).savedIntent.data?.schemeSpecificPart}
+  check(three.keys==setOf(chat,second.id,third.id))
   service.get().onStartCommand(shadowOf(progress.actions.single().actionIntent).savedIntent,0,2)
-  check(vm.busyLabel=="Пишу ответ")
+  check(!again.stopping)
+  val stop=three.getValue(second.id).actions.single().actionIntent
+  service.get().onStartCommand(shadowOf(stop).savedIntent,0,3)
+  check(second.stopping&&!again.stopping&&!third.stopping)
+  vm.runs.remove(chat)
+  vm.runs.remove(second.id)
+  check(shadowOf(notifications().single().contentIntent).savedIntent.data?.schemeSpecificPart==third.id)
   service.destroy()
   RunService.finished(app,chat,visible=true,stopped=false,error=false)
   RunService.finished(app,chat,visible=false,stopped=true,error=false)

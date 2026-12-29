@@ -14,6 +14,8 @@ __pycache__/
 /.runtime-cache/
 /app/src/main/assets/alpine.opm
 /app/src/main/assets/image.sha256
-/app/src/main/jniLibs/arm64-v8a/*.so
+/app/src/main/assets/alpine-x86_64.opm
+/app/src/main/assets/image-x86_64.sha256
+/app/src/main/jniLibs/*/*.so
 /third-party/*.zip
 /third-party/*.tar.gz

@@ -19,7 +19,7 @@ class RuntimeUpdateTest{
  private fun JSONObject.asset()=getJSONArray("assets").getJSONObject(1)
 
  @Test fun stableTagsAreOrderedNumerically(){
-  val release=OmpRelease.parse(manifest())
+  val release=OmpRelease.parse(manifest(),GuestArch.ARM64)
   assertEquals(359984656L,release.size)
   assertTrue(release.newerThan("19.8.9"))
   assertTrue(release.newerThan("19.7.100"))
@@ -27,16 +27,16 @@ class RuntimeUpdateTest{
   assertFalse(release.newerThan("19.10.0"))
   assertFalse(release.newerThan("20.0.0"))
   for(tag in listOf("19.8.17-rc.1","19.08.17","19.8.17/extra","19.8.99999999999")){
-   assertThrows(IllegalStateException::class.java){OmpRelease.parse(manifest(tag))}
+   assertThrows(IllegalStateException::class.java){OmpRelease.parse(manifest(tag),GuestArch.ARM64)}
   }
-  for(flag in listOf("draft","prerelease"))assertThrows(IllegalStateException::class.java){OmpRelease.parse(manifest().put(flag,true))}
+  for(flag in listOf("draft","prerelease"))assertThrows(IllegalStateException::class.java){OmpRelease.parse(manifest().put(flag,true),GuestArch.ARM64)}
  }
 
  @Test fun incompleteOrAmbiguousMetadataIsRejected(){
   fun reject(change:(JSONObject)->Unit){
    val json=manifest()
    change(json.asset())
-   assertThrows(IllegalStateException::class.java){OmpRelease.parse(json)}
+   assertThrows(IllegalStateException::class.java){OmpRelease.parse(json,GuestArch.ARM64)}
   }
   reject{it.remove("digest")}
   reject{it.put("digest",JSONObject.NULL)}
@@ -48,7 +48,7 @@ class RuntimeUpdateTest{
   for(size in listOf(0,-1,524.5,Long.MAX_VALUE))reject{it.put("size",size)}
   val duplicate=manifest()
   duplicate.getJSONArray("assets").put(duplicate.asset())
-  assertThrows(IllegalStateException::class.java){OmpRelease.parse(duplicate)}
+  assertThrows(IllegalStateException::class.java){OmpRelease.parse(duplicate,GuestArch.ARM64)}
  }
 
  @Test fun redirectsStayOnTheGithubAssetHost(){
@@ -68,7 +68,7 @@ class RuntimeUpdateTest{
   val json=manifest(version)
   val hash=MessageDigest.getInstance("SHA-256").digest(data).joinToString(""){"%02x".format(it)}
   json.asset().put("digest","sha256:$hash").put("size",data.size)
-  return OmpRelease.parse(json)
+  return OmpRelease.parse(json,GuestArch.ARM64)
  }
  private fun withInstallation(run:(File,File)->Unit){
   val root=Files.createTempDirectory("pocket-update").toFile()
@@ -78,6 +78,27 @@ class RuntimeUpdateTest{
    live.writeText("original")
    run(root,live)
   }finally{erase(root)}
+ }
+
+ @Test fun universalUsesThePreferredAbiAndChecksItsElfHeader()=withInstallation{root,_->
+  val abis=arrayOf("x86_64","arm64-v8a")
+  val arch=GuestArch.select("universal",abis)
+  assertEquals(GuestArch.X64,arch)
+  assertEquals(GuestArch.ARM64,GuestArch.select("universal",abis.reversedArray()))
+  assertEquals(GuestArch.ARM64,GuestArch.select("arm64-v8a",abis))
+  val data=arm64(1).apply{this[18]=62}
+  val json=manifest()
+  assertThrows(IllegalStateException::class.java){OmpRelease.parse(json,arch)}
+  val x64=JSONObject(json.asset().toString().replace("musl-arm64","musl-x64"))
+  json.getJSONArray("assets").put(x64)
+  fun download(bytes:ByteArray){
+   val hash=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
+   x64.put("size",bytes.size).put("digest","sha256:$hash")
+   OmpRelease.parse(json,arch).save(bytes.inputStream(),File(root,"image")){}
+  }
+  download(data)
+  assertArrayEquals(data,File(root,"image").readBytes())
+  assertThrows(IllegalStateException::class.java){download(arm64(1))}
  }
 
  @Test fun corruptShortLongOrNonArm64DownloadsNeverLaunch()=withInstallation{root,live->

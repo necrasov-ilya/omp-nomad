@@ -145,7 +145,11 @@ class AgentFeatures(ctx:Context){
   store.edit().remove("book.$workspaceId").apply()
   bookRevision++
  }
- fun prepare(user:File,workspaceId:String,allowEdit:Boolean):AgentOptions=
-  prefs.prepare(user,allowEdit,book(GlobalBook),book(workspaceId))
+ internal fun optionsFor(workspaceId:String,allowEdit:Boolean):(File)->AgentOptions{
+  val settings=prefs
+  val global=book(GlobalBook)
+  val local=book(workspaceId)
+  return {home->settings.prepare(home,allowEdit,global,local)}
+ }
  fun request(text:String,files:List<Attachment>,prompt:JSONObject):JSONObject=agentRequest(text,files,prompt)
 }

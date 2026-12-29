@@ -44,7 +44,7 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
   vm.scope.launch{
    try{
     if(release==null){
-     val latest=withContext(Dispatchers.IO){OmpRelease.latest()}
+     val latest=withContext(Dispatchers.IO){OmpRelease.latest(vm.engine.arch)}
      val current=vm.engine.ompVersion
      if(latest.newerThan(current))offer=latest
      else message="Для OMP $current нет обновлений."

@@ -1,25 +1,21 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package dev.nksv.omp
 
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import kotlin.math.roundToInt
 
 private const val GoId="opencode-go"
 private const val ZenId="opencode-zen"
@@ -325,8 +321,10 @@ private fun LoginRoute.description()=when(providerId){
  var favorites by remember{mutableStateOf(false)}
  val accountList=remember(vm.accounts){providerOrder.filter{it.id in vm.accounts}}
  val current=remember(vm.models,vm.chosen){vm.current}
- var choice by remember { mutableStateOf(current?.takeIf{it.source in vm.accounts&&(source==""||source==it.source)}?:vm.models.firstOrNull{it.source in vm.accounts&&(source==""||it.source==source)}) }
- var level by remember{mutableStateOf(if(choice==current)vm.effort else "inherit")}
+ var choice by remember(vm.models,vm.accounts,current,vm.pickerSource){
+  fun available(m:Model)=m.source in vm.accounts&&(source.isEmpty()||source==m.source)
+  mutableStateOf(current?.takeIf(::available)?:vm.models.firstOrNull(::available))
+ }
  val rows=remember(search,vm.models,vm.accounts,source,favorites,vm.favourites,vm.recent){
   val word=search.trim()
   val matches=if(word.isEmpty())emptySet() else accountList.filter{it.matchesProvider(word)}.mapTo(mutableSetOf()){it.id}
@@ -335,7 +333,9 @@ private fun LoginRoute.description()=when(providerId){
    .sortedBy{m->when{m.key in vm.favourites->-1;m.key in vm.recent->vm.recent.indexOf(m.key);else->20}}
  }
  val list=rememberLazyListState()
- LaunchedEffect(search,source,favorites){list.scrollToItem(0)}
+ LaunchedEffect(search,source,favorites){
+  list.scrollToItem(if(search.isBlank())rows.indexOfFirst{it==choice}.coerceAtLeast(0) else 0)
+ }
  Sheet(vm,"Выбрать модель"){
   if(accountList.isEmpty()){
    Message("Нет подключений","Добавьте провайдера, чтобы выбрать модель")
@@ -347,13 +347,13 @@ private fun LoginRoute.description()=when(providerId){
     item{Tag("Избранное",favorites,R.drawable.ic_star){favorites=!favorites;source=""}}
     items(accountList){v-> Tag(v.name,v.id==source,v.icon){source=v.id;favorites=false}}
    }
-   LazyColumn(Modifier.fillMaxWidth().heightIn(min=70.dp,max=(LocalConfiguration.current.screenHeightDp*.42f).dp).weight(1f,fill=false),state=list){
+   LazyColumn(Modifier.fillMaxWidth().heightIn(min=70.dp,max=(LocalConfiguration.current.screenHeightDp*.54f).dp).weight(1f,fill=false).selectableGroup(),state=list){
     if(rows.isEmpty())item{Message(if(favorites)"Нет избранных моделей" else "Модели не найдены",if(favorites)"Нажмите звезду рядом с моделью" else "Измените запрос")}
     items(rows,key={it.key}){m->
      val v=vendor(m.source)
-     val checked=choice?.key==m.key
+     val checked=choice==m
      Row(Modifier.fillMaxWidth().padding(vertical=2.dp).clip(rounded(17)).background(if(checked)Surface2 else Color.Transparent)
-      .semantics{selected=checked}.clickable(onClick=touch{choice=m; level=if(m==current)vm.effort else "inherit"})
+      .selectable(checked,role=Role.RadioButton,onClick=touch{choice=m})
       .padding(start=10.dp,end=3.dp,top=7.dp,bottom=7.dp),
       verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
        Glyph(v.icon,Ink,23)
@@ -368,54 +368,12 @@ private fun LoginRoute.description()=when(providerId){
      }
     }
    }
-   val c=choice?.takeIf{it.source in vm.accounts&&(source.isEmpty()||source==it.source)}
-   if(c!=null){
-    if(c.efforts.size>1)Effort(c,level){level=it}
-    else Text(c.name+"  ·  Авто",modifier=Modifier.padding(vertical=16.dp),fontSize=14.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
-   }else if(rows.isNotEmpty())Text("Выберите модель",modifier=Modifier.padding(vertical=16.dp),fontSize=14.sp,color=Muted)
-   Primary("Готово",c!=null&&!vm.busy){c?.let{vm.select(it,level)}}
-  }
- }
-}
-
-@Composable fun Effort(m:Model,level:String,change:(String)->Unit){
- val values=m.efforts
- val n=values.size
- val idx=values.indexOf(level).coerceAtLeast(0)
- val value=if(LocalMotion.current)animateFloatAsState(idx.toFloat(),spring(stiffness=650f),label="effort").value else idx.toFloat()
- val large=LocalDensity.current.fontScale>1.3f
- if(large)Text(m.name,Modifier.padding(start=6.dp,top=8.dp),color=Ink,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
- Row(Modifier.fillMaxWidth().padding(start=6.dp,top=6.dp),verticalAlignment=Alignment.CenterVertically){
-  Glyph(R.drawable.ic_zap,Sky,18);Spacer(Modifier.width(8.dp))
-  if(!large)Text(m.name,color=Ink,fontSize=14.sp,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-  Text(levels[level]?:"Авто",color=Sky,fontWeight=Medium,fontSize=14.sp,modifier=if(large)Modifier.weight(1f) else Modifier.padding(start=8.dp))
-  Round(R.drawable.ic_rotate_ccw,"Автоматически",Color.Transparent,Muted,48,18){change("inherit")}
- }
- val track=Surface2
- val fill=Blue
- val thumb=OnBlue
- val tick=Quiet
- val h=LocalHapticFeedback.current
- val enabled=LocalTouch.current
- val callback by rememberUpdatedState(change)
- Canvas(Modifier.fillMaxWidth().padding(bottom=14.dp,top=4.dp).height(48.dp)
-  .semantics{contentDescription="Уровень рассуждения";stateDescription=levels[level].orEmpty()
-    progressBarRangeInfo=androidx.compose.ui.semantics.ProgressBarRangeInfo(idx.toFloat(),0f..(n-1).toFloat(),(n-2).coerceAtLeast(0))
-    setProgress{callback(values[it.roundToInt().coerceIn(0,n-1)]);true}}
-  .pointerInput(m.key,enabled){
-   awaitEachGesture{
-    val d=awaitFirstDown(); val pad=size.height/2f
-    var prev=-1
-    fun choose(x:Float){val i=(((x-pad)/(size.width-2*pad))*(n-1)).roundToInt().coerceIn(0,n-1)
-     if(i!=prev){if(enabled)h.performHapticFeedback(HapticFeedbackType.TextHandleMove);callback(values[i]);prev=i}}
-    choose(d.position.x);d.consume()
-    drag(d.id){p->choose(p.position.x);p.consume()}
+   val selected=choice?.takeIf{it in rows}
+   if(vm.activeBusy)Text("Дождитесь завершения задачи",modifier=Modifier.padding(top=10.dp),fontSize=14.sp,color=Muted)
+   Spacer(Modifier.height(12.dp))
+   Primary("Готово",selected!=null&&!vm.activeBusy){
+    selected?.let{m->vm.select(m,vm.effort.takeIf{m==current&&it in m.efforts}?:"inherit")}
    }
-  }){
-  val r=size.height/2;val gap=(size.width-2*r)/(n-1);val x=r+gap*value.coerceIn(0f,(n-1).toFloat())
-  drawRoundRect(track,cornerRadius=CornerRadius(r,r))
-  drawRoundRect(fill,Offset(4.dp.toPx(),4.dp.toPx()),Size(x+r-8.dp.toPx(),size.height-8.dp.toPx()),CornerRadius(r,r))
-  repeat(n){i->drawCircle(if(r+i*gap<=x)thumb else tick,3.7.dp.toPx(),Offset(r+i*gap,r))}
-  drawCircle(thumb,r-7.dp.toPx(),Offset(x,r))
+  }
  }
 }

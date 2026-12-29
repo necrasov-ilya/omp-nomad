@@ -43,7 +43,7 @@ class WebSearchTest{
    check(sessionKeys(vendor(chat.source),keyed,stored::getValue)==env)
    check(runCatching{sessionKeys(vendor(chat.source),keyed){""}}.isFailure)
    val both=sessionKeys(vendor(api.source),keyed,stored::getValue)
-   val line=Line("agent","exa-secret",listOf(Step("1","bash","model-secret","exa-secret")),note="model-secret",thinking="exa-secret")
+   val line=Line("agent","exa-secret",listOf(Step("1","bash","model-secret","exa-secret",plan=listOf(PlanPhase("model-secret",listOf(PlanTask("exa-secret","pending")))))),note="model-secret",thoughts=listOf(Thought("exa-secret",0)))
    val history=line.redact(both.values).asJson().toString()
    check("exa-secret" !in history&&"model-secret" !in history)
   }

@@ -23,6 +23,7 @@ private const val EVENTS="task_events"
 private const val ONGOING=29
 private const val ATTENTION=30
 private const val RESULT=31
+private const val ADDITIONAL=32
 
 class MainActivity:ComponentActivity(){
  private val vm get()=(application as PocketApp).vm
@@ -69,7 +70,8 @@ private fun Context.taskNotification(channel:String,chatId:String):NotificationC
   .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
 }
 
-private data class Progress(val label:String,val waiting:Boolean,val visible:Boolean,val revision:Int)
+private data class Progress(val run:LiveRun,val label:String,val waiting:Boolean)
+private data class Report(val tasks:List<Progress>,val visible:Boolean,val revision:Int)
 
 class RunService:Service(){
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
@@ -77,6 +79,7 @@ class RunService:Service(){
  private val wake by lazy{getSystemService(PowerManager::class.java)
   .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OMP:task").apply{setReferenceCounted(false)}}
  private var observer:Job?=null
+ private val displayed=mutableSetOf<String>()
  override fun onBind(intent:Intent?):IBinder?=null
  override fun onCreate(){
   super.onCreate()
@@ -88,38 +91,59 @@ class RunService:Service(){
   val vm=(application as PocketApp).vm
   if(!vm.busy){stopSelf(startId);return START_NOT_STICKY}
   if(intent?.action==STOP_TASK){
-   if(intent.data?.schemeSpecificPart==vm.runToken)vm.stop()
+   val token=intent.data?.schemeSpecificPart
+   vm.runs.values.firstOrNull{it.token==token}?.stop()
    return START_NOT_STICKY
   }
-  val chat=vm.runningId
-  val stop=PendingIntent.getService(this,0,Intent(this,RunService::class.java).setAction(STOP_TASK)
-   .setData(Uri.fromParts("turn",vm.runToken,null)),PendingIntent.FLAG_IMMUTABLE)
-  manager.cancel(chat,RESULT)
-  observer?.cancel()
-  observer=scope.launch{
-   snapshotFlow{Progress(vm.busyLabel,vm.pending!=null,vm.visible,vm.notificationRevision)}.collectLatest{progress->
-    if(!vm.busy||vm.runningId!=chat)return@collectLatest
-    val n=taskNotification(TASKS,chat)
-     .setContentTitle(if(progress.waiting)"OMP ждёт ответа" else "OMP выполняет задачу")
-     .setContentText(if(progress.waiting)"Нажмите, чтобы открыть запрос" else progress.label)
-     .setOngoing(true).setOnlyAlertOnce(true).setWhen(vm.startedAt).setUsesChronometer(true)
-     .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-     .addAction(R.drawable.ic_square,"Остановить",stop).build()
-    startForeground(ONGOING,n)
-    if(progress.waiting&&!progress.visible&&manager.areNotificationsEnabled()){
-     manager.notify(ATTENTION,taskNotification(EVENTS,chat).setContentTitle("Нужен ваш ответ")
-      .setContentText("Откройте чат, чтобы продолжить задачу").setOnlyAlertOnce(true).setAutoCancel(true).build())
-    }else manager.cancel(ATTENTION)
-    // While awaiting a person the process stays foreground but the phone can sleep.
-    if(!progress.waiting)try{
+  if(observer==null)observer=scope.launch{
+   snapshotFlow{
+    val tasks=vm.runs.values.sortedBy{it.startedAt}.map{Progress(it,it.label,it.pending!=null)}
+    Report(tasks,vm.visible,vm.notificationRevision)
+   }.collectLatest{report->
+    val tasks=report.tasks
+    displayed.removeAll{id->
+     val gone=tasks.none{it.run.id==id}
+     if(gone)clearTask(id)
+     gone
+    }
+    for((i,progress) in tasks.withIndex()){
+     val run=progress.run
+     if(vm.runs[run.id]!==run)continue
+     if(displayed.add(run.id))manager.cancel(run.id,RESULT)
+     val stop=PendingIntent.getService(this@RunService,0,Intent(this@RunService,RunService::class.java).setAction(STOP_TASK)
+      .setData(Uri.fromParts("turn",run.token,null)),PendingIntent.FLAG_IMMUTABLE)
+     val n=taskNotification(TASKS,run.id)
+      .setContentTitle(if(progress.waiting)"OMP ждёт ответа" else "OMP выполняет задачу")
+      .setSubText("Задача ${run.slot}")
+      .setContentText(if(progress.waiting)"Нажмите, чтобы открыть запрос" else progress.label)
+      .setOngoing(true).setOnlyAlertOnce(true).setWhen(run.startedAt).setUsesChronometer(true)
+      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+      .addAction(R.drawable.ic_square,"Остановить",stop).build()
+     if(i==0){
+      startForeground(ONGOING,n)
+      manager.cancel(run.id,ADDITIONAL)
+     }else if(manager.areNotificationsEnabled())manager.notify(run.id,ADDITIONAL,n)
+     if(progress.waiting&&!report.visible&&manager.areNotificationsEnabled()){
+      manager.notify(run.id,ATTENTION,taskNotification(EVENTS,run.id).setContentTitle("Нужен ваш ответ")
+       .setContentText("Задача ${run.slot} · Откройте чат, чтобы продолжить").setOnlyAlertOnce(true).setAutoCancel(true).build())
+     }else manager.cancel(run.id,ATTENTION)
+    }
+    // A single lease covers all processes. Sleep is safe only when all are waiting.
+    if(tasks.any{!it.waiting})try{
      while(isActive){wake.acquire(10*60_000L);delay(9*60_000L)}
     }finally{if(wake.isHeld)wake.release()}
    }
   }
   return START_NOT_STICKY
  }
+ private fun clearTask(chat:String){
+  manager.cancel(chat,ATTENTION)
+  manager.cancel(chat,ADDITIONAL)
+ }
  override fun onDestroy(){
-  scope.cancel();manager.cancel(ATTENTION);stopForeground(STOP_FOREGROUND_REMOVE)
+  scope.cancel()
+  displayed.forEach(::clearTask)
+  stopForeground(STOP_FOREGROUND_REMOVE)
   super.onDestroy()
  }
  companion object {

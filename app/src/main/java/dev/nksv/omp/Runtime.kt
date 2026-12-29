@@ -77,9 +77,11 @@ object Image {
 
 class PocketRuntime(val ctx:Context){
  private val parent=File(ctx.noBackupFilesDir,"runtime").apply{mkdirs()}
- private val version by lazy {ctx.assets.open("image.sha256").bufferedReader().use{it.readText().trim()}}
+ internal val arch by lazy{GuestArch.select(BuildConfig.POCKET_ABI,android.os.Build.SUPPORTED_64_BIT_ABIS)}
+ private val version by lazy {ctx.assets.open("image${arch.suffix}.sha256").bufferedReader().use{it.readText().trim()}}
  private val root get()=File(parent,"linux-"+version.take(12))
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
+ private val instances=File(parent,"instances").apply{mkdirs()}
  val workspace=File(ctx.filesDir,"projects").apply{mkdirs()}
  val user=File(ctx.noBackupFilesDir,"home").apply{mkdirs()}
  val updates=RuntimeUpdates(::installOmp)
@@ -88,6 +90,8 @@ class PocketRuntime(val ctx:Context){
  fun folder(id:String)=File(workspace,id).apply{mkdirs()}
  fun installed()=File(root,".installed").isFile&&File(root,"usr/local/bin/omp").length()>0
  @Synchronized fun prepare(force:Boolean,show:(Setup)->Unit){
+  // Preparation only runs with no active turns; remove scratch left by Android process death.
+  instances.listFiles()?.forEach(::erase)
   val stage=File(parent,"next")
   val old=File(parent,"previous")
   val marker=File(old,".installed")
@@ -102,7 +106,7 @@ class PocketRuntime(val ctx:Context){
   erase(stage)
   check(stage.mkdirs()){"Не удалось подготовить каталог Linux"}
   try {
-   ctx.assets.open("alpine.opm").use{stream->
+   ctx.assets.open("alpine${arch.suffix}.opm").use{stream->
     Image.unpack(stream,stage,version,{to,name->Os.symlink(to,name)}){show(Setup("Подготовка среды",it))}
    }
    show(Setup("Проверка OMP и Git",97))
@@ -160,7 +164,7 @@ class PocketRuntime(val ctx:Context){
   file.delete()
   file.writeText(addresses.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"})
  }
- private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user,login:LoginRoute?=null):Process{
+ private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user,login:LoginRoute?=null,binds:List<String> = emptyList()):Process{
   val lib=ctx.applicationInfo.nativeLibraryDir
   val cmd=mutableListOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
     "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")
@@ -169,6 +173,7 @@ class PocketRuntime(val ctx:Context){
    val agent=File(ctx.noBackupFilesDir,"accounts/${login.id}/agent").apply{mkdirs()}
    cmd.addAll(listOf("-b",agent.path+":/opt/pocket-agent"))
   }
+  for(bind in binds){cmd.add("-b");cmd.add(bind)}
   cmd.addAll(args)
   val pb=ProcessBuilder(cmd).directory(ctx.filesDir).redirectErrorStream(merge)
   pb.environment().apply{
@@ -193,24 +198,38 @@ class PocketRuntime(val ctx:Context){
   // selector. This ephemeral process handles only login, logout and inventory, never prompts.
   return launch(root,work,rpc+listOf("--offline","--no-tools","--no-session","--model","openai/gpt-4o"),emptyMap(),home=home,login=route)
  }
- fun session(c:Connection,chatId:String,workspaceId:String):Process {
+ internal fun withRunHome(block:(File)->Unit){
+  val dir=Files.createTempDirectory(instances.toPath(),"turn-").toFile()
+  try{block(File(dir,"home").apply{mkdirs()})}finally{erase(dir)}
+ }
+ internal fun session(c:Connection,chatId:String,workspaceId:String,home:File):Process {
   check(installed()){"Среда ещё не готова"}
-  writeDNS(root)
-  val agent=File(user,".omp/agent").apply{mkdirs()}
-  val config=File(agent,"models.yml")
-  config.delete()
+  val dir=home.parentFile!!
+  val binds=mutableListOf<String>()
+  fun persist(relative:String){
+   val saved=File(user,relative).apply{mkdirs()}
+   File(home,relative).mkdirs()
+   binds.add("${saved.path}:/home/pocket/$relative")
+  }
+  // Match existing session paths inside Linux, without sharing policy, custom
+  // endpoints, temporary files or resolv.conf between concurrent processes.
+  File(dir,"etc").mkdirs()
+  writeDNS(dir)
+  binds.add("${dir.path}/etc/resolv.conf:/etc/resolv.conf")
+  binds.add(File(dir,"tmp").apply{mkdirs()}.path+":/tmp")
+  persist("chats/$chatId")
+  if(c.access.enableMemory)persist("memory/$workspaceId")
   if(c.vendor==customVendor){
+   val config=File(home,".omp/agent/models.yml")
+   config.parentFile!!.mkdirs()
    // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
    val provider=json("api" to "openai-completions","baseUrl" to c.base,
     "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to 65536,"maxTokens" to 8192)}))
    if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
   }
-  File(user,"chats/"+chatId).mkdirs()
   val access=c.access
-  if(access.enableMemory)File(user,"memory/$workspaceId").mkdirs()
-  val policy=File(user,"approval.yml")
-  policy.delete()
+  val policy=File(home,"approval.yml")
   val model=c.model.runtimeKey
   policy.writeText(access.overlay(workspaceId,model).toString())
   val args=rpc.toMutableList()
@@ -224,7 +243,7 @@ class PocketRuntime(val ctx:Context){
   if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
   val login=loginBySource[c.model.source]
-  return launch(root,folder(workspaceId),args,c.keys,login=login)
+  return launch(root,folder(workspaceId),args,c.keys,home=home,login=login,binds=binds)
  }
 }
 
@@ -312,7 +331,7 @@ class Pipe {
    }
   } finally{
    timer.interrupt();output=null
-   if(p.isAlive)p.destroyForcibly()
+   if(p.isAlive)p.destroyForcibly().waitFor()
    process=null
   }
  }
