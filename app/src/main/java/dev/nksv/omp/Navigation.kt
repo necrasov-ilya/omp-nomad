@@ -14,133 +14,318 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import kotlin.math.*
 
 internal data class Destination(val tab:Int,val icon:Int,val title:String)
 internal val destinations=listOf(
  Destination(0,R.drawable.ic_messages_square,"Чат"),Destination(3,R.drawable.ic_folder,"Проекты"),
  Destination(1,R.drawable.ic_layers,"Провайдеры"),Destination(2,R.drawable.ic_grid_2x2,"Ещё"))
 
-private fun Pocket.selectTab(target:Int){
- if(target==3)projectPage=null
- tab=target;panel=""
-}
-
 @Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,body:@Composable (String,Int)->Unit){
  val motion=LocalMotion.current
  var preview by remember(showNav){mutableIntStateOf(-1)}
  var recent by remember(showNav,vm.tab,vm.sheet){mutableStateOf(false)}
- val dim by animateFloatAsState(if(preview>=0).36f else 1f,tween(if(motion)120 else 0),label="focus")
+ val dim=animateFloatAsState(if(recent).38f else if(preview>=0).26f else 1f,
+  if(motion)tween(if(preview>=0||recent)195 else 235,easing=LinearOutSlowInEasing) else snap(),label="focus")
  val slot=destinations.indexOfFirst{it.tab==vm.tab}
- val current=if(preview>=0)preview else slot
- val haptic=LocalHapticFeedback.current
- val tactile=LocalTouch.current
- fun tick(){if(tactile)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)}
- fun choose(index:Int){
-  val target=destinations[index].tab
-  recent=false
-  vm.selectTab(target)
- }
  BackHandler(recent){recent=false}
  Box(Modifier.fillMaxSize()){
   val route=vm.panel to vm.tab
-  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)66.dp else 0.dp).graphicsLayer{alpha=dim}
+  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)66.dp else 0.dp).graphicsLayer{alpha=dim.value}
   if(motion)AnimatedContent(route,modifier=area,transitionSpec={
-   val direction=when{
-    targetState.first!=initialState.first->if(targetState.first.isEmpty())-1 else 1
-    else->if(destinations.indexOfFirst{it.tab==targetState.second}>destinations.indexOfFirst{it.tab==initialState.second})1 else -1
-   }
-   (fadeIn(tween(160,45))+slideInHorizontally(tween(220,easing=LinearOutSlowInEasing)){direction*it/10}) togetherWith
-    (fadeOut(tween(100))+slideOutHorizontally(tween(130)){-direction*it/14})
+   val panelChange=targetState.first!=initialState.first
+   val forward=if(panelChange)targetState.first.isNotEmpty() else
+    destinations.indexOfFirst{it.tab==targetState.second}>destinations.indexOfFirst{it.tab==initialState.second}
+   val direction=if(forward)1 else -1
+   val divisor=if(panelChange)10 else 30
+   (fadeIn(tween(190,42,easing=LinearOutSlowInEasing))+slideInHorizontally(tween(285,easing=LinearOutSlowInEasing)){direction*it/divisor}) togetherWith
+    (fadeOut(tween(110))+slideOutHorizontally(tween(155)){-direction*it/(divisor*2)})
   },label="page"){(panel,tab)->body(panel,tab)}
   else Box(area){body(route.first,route.second)}
   if(showNav){
+   if(motion)TabEcho(if(recent)-1 else preview,Modifier.matchParentSize().padding(bottom=66.dp))
    if(recent)Box(Modifier.matchParentSize().clickable(remember{MutableInteractionSource()},indication=null){recent=false})
-   BoxWithConstraints(Modifier.align(Alignment.BottomCenter).widthIn(max=384.dp).fillMaxWidth().padding(horizontal=20.dp,vertical=9.dp)){
-    val barWidth=maxWidth
-    val cell=barWidth/destinations.size
-    val offset by animateDpAsState(cell*current,tween(if(motion)165 else 0,easing=FastOutSlowInEasing),label="destination")
-    Column(Modifier.fillMaxWidth()){
-     AnimatedVisibility(recent,enter=fadeIn(tween(if(motion)130 else 0))+expandVertically(tween(if(motion)180 else 0),expandFrom=Alignment.Bottom),
-      exit=fadeOut(tween(if(motion)85 else 0))+shrinkVertically(tween(if(motion)115 else 0),shrinkTowards=Alignment.Bottom)){
-      Column(Modifier.padding(bottom=10.dp).widthIn(max=300.dp).fillMaxWidth().shadow(10.dp,rounded(24)).background(Panel).padding(10.dp)){
-       Text("Недавние чаты",fontSize=13.sp,color=Muted,modifier=Modifier.padding(12.dp,7.dp))
-       for(chat in vm.chats.take(4))Row(Modifier.fillMaxWidth().clip(rounded(14)).clickable(onClick=touch{recent=false;vm.open(chat)})
-        .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        Glyph(if(chat.projectId==null)R.drawable.ic_message_square else R.drawable.ic_folder,Muted,18)
-        Text(chat.pretty,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=384.dp).fillMaxWidth().padding(horizontal=20.dp,vertical=9.dp)){
+    val origin=TransformOrigin(.15f,1f)
+    androidx.compose.animation.AnimatedVisibility(recent,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=57.dp),
+     enter=if(motion)fadeIn(tween(125))+scaleIn(spring(.84f,520f),.78f,origin)+slideInVertically(tween(185,easing=LinearOutSlowInEasing)){it/8} else EnterTransition.None,
+     exit=if(motion)fadeOut(tween(105))+scaleOut(tween(145),.92f,origin) else ExitTransition.None){
+     RecentMenu(vm){recent=false}
+    }
+    Dock(slot,preview,recent,Modifier.align(Alignment.BottomCenter),{preview=it},{recent=it}){i->
+     recent=false
+     val target=destinations[i].tab
+     if(target==3)vm.projectPage=null
+     vm.tab=target;vm.panel=""
+    }
+   }
+  }
+ }
+}
+
+// A quiet ripple crosses the centre of the page, behind the finger label. Each tile
+// leaves in place, so reversing a swipe continues from the opacity already on screen.
+@Composable private fun TabEcho(preview:Int,modifier:Modifier){
+ val tint=Ink
+ Box(modifier,contentAlignment=Alignment.Center){
+  destinations.forEachIndexed{index,destination->
+   val amount=animateFloatAsState(if(index==preview)1f else 0f,
+    if(index==preview)tween(250,easing=LinearOutSlowInEasing) else tween(175),label="echo")
+   val showing by remember{derivedStateOf{amount.value>0f}}
+   if(showing){
+    val icon=painterResource(destination.icon)
+    val color=remember(tint){ColorFilter.tint(tint)}
+    Canvas(Modifier.widthIn(max=428.dp).fillMaxWidth().aspectRatio(.89f)){
+     val pitch=min(size.width/7.2f,size.height/8.2f)
+     val side=Size(pitch*.46f,pitch*.46f)
+     val phase=amount.value
+     for(row in -4..4)for(col in -3..3){
+      val x=col+if(row%2==0)0f else .5f
+      val radius=sqrt(x*x+row*row*.72f)/3.7f
+      if(radius>=1f)continue
+      val visible=((phase-.31f*radius)/.69f).coerceIn(0f,1f)
+      if(visible<=0f)continue
+      val alpha=visible*(1f-radius*radius)*.15f
+      val px=center.x+pitch*x-side.width/2
+      val py=center.y+pitch*(row+.13f*(1f-visible))-side.height/2
+      translate(px,py){with(icon){draw(side,alpha,color)}}
+     }
+    }
+   }
+  }
+ }
+}
+
+@Composable private fun RecentMenu(vm:Pocket,close:()->Unit){
+ Column(Modifier.widthIn(max=300.dp).fillMaxWidth().shadow(10.dp,rounded(24)).background(Panel).padding(10.dp)){
+  Text("Недавние чаты",fontSize=13.sp,color=Muted,modifier=Modifier.padding(12.dp,7.dp))
+  for(chat in vm.chats.take(4))Row(Modifier.fillMaxWidth().clip(rounded(14)).clickable(onClick=touch{close();vm.open(chat)})
+   .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    Glyph(if(chat.projectId==null)R.drawable.ic_message_square else R.drawable.ic_folder,Muted,18)
+    Text(chat.pretty,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+   }
+  Item(R.drawable.ic_plus,"Новый чат",arrow=false){close();vm.newChat()}
+ }
+}
+
+// Positions are in tab widths. Ease into each detent without jumping when a boundary is crossed.
+private fun magnetic(x:Float):Float{
+ val edge=x.coerceIn(0f,destinations.lastIndex.toFloat())
+ return edge-.052f*sin(2f*PI.toFloat()*edge)+(x-edge)*.19f
+}
+
+@Composable private fun Dock(slot:Int,preview:Int,recent:Boolean,modifier:Modifier,
+ onPreview:(Int)->Unit,onRecent:(Boolean)->Unit,choose:(Int)->Unit){
+ val motion=LocalMotion.current
+ val tactile=LocalTouch.current
+ val haptic=LocalHapticFeedback.current
+ val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+ var pressed by remember{mutableIntStateOf(-1)}
+ var finger by remember{mutableFloatStateOf(Float.NaN)}
+ var caption by remember{mutableIntStateOf(slot)}
+ val intent=when{recent->0;pressed>=0->pressed;else->slot}
+ val target=if(finger.isNaN()||!motion)intent.toFloat() else magnetic(finger)
+ // The two edges retain their own velocities through reversals and when the finger lifts.
+ val lead=animateFloatAsState(target,if(!motion)snap() else if(finger.isNaN())spring(.82f,410f,.001f) else spring(.90f,2100f,.001f),label="leading edge")
+ val tail=animateFloatAsState(target,if(!motion)snap() else if(finger.isNaN())spring(.86f,246f,.001f) else spring(.9f,780f,.001f),label="trailing edge")
+ val contact=animateFloatAsState(if(pressed>=0&&motion)1f else 0f,if(!motion)snap() else spring(.82f,640f),label="contact")
+ val lift=animateFloatAsState(if(preview>=0&&motion)1f else 0f,if(!motion)snap() else spring(.83f,480f),label="lift")
+ fun tick(){if(tactile)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)}
+ BoxWithConstraints(modifier.fillMaxWidth().height(48.dp)){
+  val width=constraints.maxWidth.toFloat()
+  val step=width/destinations.size
+  val cell=maxWidth/destinations.size
+  val pill=minOf(cell-8.dp,66.dp)
+  val surface=Surface2
+  val ink=Ink
+  val track=if(Ground.luminance()<.5f)ink.copy(alpha=.107f) else ink.copy(alpha=.079f)
+  val highlight=if(Ground.luminance()<.5f)ink.copy(alpha=.062f) else ink.copy(alpha=.045f)
+  Box(Modifier.align(Alignment.CenterStart).size(pill,39.dp).graphicsLayer{
+   val gap=lead.value-tail.value
+   val center=lead.value-.38f*gap
+   val stretch=abs(gap).coerceAtMost(.56f)
+   translationX=(if(rtl)-1 else 1)*((step-size.width)/2+step*center)
+   translationY=-1.2.dp.toPx()*lift.value
+   scaleX=1f+stretch*.65f-contact.value*.045f+lift.value*.09f
+   scaleY=1f-stretch*.09f-contact.value*.055f+lift.value*.13f
+  }.clip(CircleShape).drawBehind{
+   drawRect(track.compositeOver(surface.copy(alpha=.25f)))
+   if(contact.value>0f)drawRect(highlight,alpha=contact.value)
+  })
+  Row(Modifier.fillMaxSize().selectableGroup().pointerInput(tactile,rtl,slot){
+   awaitEachGesture{
+    val first=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+    first.consume()
+    fun pos(x:Float)=((if(rtl)size.width-x else x)/size.width*destinations.size-.5f).coerceIn(-.5f,destinations.size-.5f)
+    val start=pos(first.position.x).roundToInt().coerceIn(destinations.indices)
+    var hit=start
+    pressed=start
+    var drag=false
+    var hint=false
+    var menu=false
+    var elapsed=0L
+    val hold=viewConfiguration.longPressTimeoutMillis
+    fun reveal(){caption=hit;onPreview(hit);hint=true}
+    try{
+     while(true){
+      val deadline=if(!hint)minOf(210L,hold) else hold
+      val event=if(drag||menu||hint&&start!=0)awaitPointerEvent(PointerEventPass.Initial)
+       else withTimeoutOrNull((deadline-elapsed).coerceAtLeast(1L)){awaitPointerEvent(PointerEventPass.Initial)}
+      if(event==null){
+       elapsed=deadline
+       if(!hint){reveal();if(start!=0)tick()}
+       else{menu=true;onRecent(true);tick()}
+       continue
+      }
+      if(event.changes.size!=1)break
+      val p=event.changes.single()
+      if(p.id!=first.id)break
+      p.consume()
+      elapsed=p.uptimeMillis-first.uptimeMillis
+      val x=pos(p.position.x)
+      if(!drag&&abs(p.position.x-first.position.x)>viewConfiguration.touchSlop){
+       drag=true;menu=false;onRecent(false);reveal()
+      }
+      if(drag){
+       finger=x
+       if(abs(x-hit)>.55f){
+        val next=x.roundToInt().coerceIn(destinations.indices)
+        if(hit!=next){hit=next;pressed=hit;reveal();tick()}
        }
-       Item(R.drawable.ic_plus,"Новый чат",arrow=false){recent=false;vm.newChat()}
+      }
+      if(!p.pressed){
+       if(p.position.y in -size.height.toFloat()..size.height*2f){
+        if(!hint)tick()
+        if(!menu)choose(hit)
+       }else onRecent(false)
+       break
       }
      }
-     if(preview>=0&&!recent){
-      Box(Modifier.fillMaxWidth().height(46.dp)){
-       val captionWidth=minOf(160.dp,cell*2)
-       Box(Modifier.offset(x=(offset+(cell-captionWidth)/2).coerceIn(0.dp,barWidth-captionWidth)).width(captionWidth),contentAlignment=Alignment.Center){
-        Text(destinations[preview].title,Modifier.background(Ink,CircleShape).padding(13.dp,8.dp),fontSize=13.sp,color=Ground,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
-       }
-      }
+    }finally{pressed=-1;finger=Float.NaN;onPreview(-1)}
+   }
+  }){
+   destinations.forEachIndexed{i,dest->
+    Box(Modifier.weight(1f).fillMaxHeight().semantics(mergeDescendants=true){
+     role=Role.Tab;selected=i==slot;contentDescription=dest.title
+     onClick{choose(i);true}
+     if(i==0)onLongClick("Недавние чаты"){onRecent(true);true}
+    },contentAlignment=Alignment.Center){DockIcon(i,i==intent,i==pressed,lead,lift)}
+   }
+  }
+  // Keep the bubble alive during exit. Its spring trails the finger a little further than the pill.
+  val anchor=animateFloatAsState(if(preview>=0)caption+(target-caption)*.28f else if(pressed>=0)pressed.toFloat() else caption.toFloat(),
+   if(!motion)snap() else spring(.86f,720f,.001f),label="tooltip anchor")
+  androidx.compose.animation.AnimatedVisibility(preview>=0&&!recent,
+   modifier=Modifier.align(Alignment.BottomStart).offset(y=(-59).dp).graphicsLayer{
+    val x=((anchor.value+.5f)*step-size.width/2).coerceIn(0f,(width-size.width).coerceAtLeast(0f))
+    translationX=if(rtl)-x else x
+    transformOrigin=TransformOrigin(.5f,1f)
+   },enter=if(motion)fadeIn(tween(125))+scaleIn(spring(.8f,580f),.72f,TransformOrigin(.5f,1f))+slideInVertically(tween(190,easing=LinearOutSlowInEasing)){it/3} else EnterTransition.None,
+   exit=if(motion)fadeOut(tween(118))+scaleOut(tween(145),.86f,TransformOrigin(.5f,1f))+slideOutVertically(tween(135)){it/5} else ExitTransition.None){
+   Box(Modifier.shadow(8.dp,CircleShape).background(Ink)){
+    AnimatedContent(caption,transitionSpec={
+     val dir=if(targetState>initialState)1 else -1
+     if(!motion)EnterTransition.None togetherWith ExitTransition.None using SizeTransform{_,_->snap()}
+     else ((fadeIn(tween(120,40))+slideInHorizontally(tween(185,easing=LinearOutSlowInEasing)){dir*it/7}) togetherWith
+      (fadeOut(tween(75))+slideOutHorizontally(tween(105)){-dir*it/7})) using SizeTransform{_,_->spring(.9f,580f)}
+    },contentAlignment=Alignment.Center,label="tab label"){index->
+     Text(destinations[index].title,Modifier.padding(horizontal=15.dp,vertical=8.dp),fontSize=14.sp,lineHeight=18.sp,
+      color=Ground,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+   }
+  }
+ }
+}
+
+// Draw both states from the same paths so the stroke, fill and small internal shifts never pop.
+@Composable private fun DockIcon(index:Int,selected:Boolean,pressed:Boolean,position:State<Float>,lift:State<Float>){
+ val motion=LocalMotion.current
+ val fill=animateFloatAsState(if(selected)1f else 0f,if(motion)spring(.91f,495f,.002f) else snap(),label="glyph ink")
+ val touch=animateFloatAsState(if(pressed&&motion)1f else 0f,if(motion)spring(.77f,810f) else snap(),label="glyph press")
+ val ink=Ink
+ val muted=lerp(Muted,Ink,.22f)
+ Spacer(Modifier.size(24.dp).graphicsLayer{
+  val near=1f-abs(position.value-index).coerceIn(0f,1f)
+  val amount=lift.value*near
+  val scale=1f+amount*.095f-touch.value*.052f
+  scaleX=scale;scaleY=scale
+  translationY=-2.dp.toPx()*amount
+  translationX=(position.value-index).coerceIn(-1f,1f)*near*lift.value*3.dp.toPx()
+ }.drawWithCache{
+  val outline=Stroke(width=1.72f,cap=StrokeCap.Round,join=StrokeJoin.Round)
+  val shape=Path()
+  val detail=Path()
+  when(index){
+   0->{
+    shape.apply{
+     moveTo(2.4f,15.6f);lineTo(2.4f,5.3f);quadraticBezierTo(2.4f,2.7f,5.1f,2.7f)
+     lineTo(13.9f,2.7f);quadraticBezierTo(16.6f,2.7f,16.6f,5.3f)
+     lineTo(16.6f,10.4f);quadraticBezierTo(16.6f,13f,13.9f,13f);lineTo(6f,13f);close()
+    }
+    detail.apply{
+     moveTo(19.8f,8.6f);quadraticBezierTo(21.6f,9f,21.6f,11.1f);lineTo(21.6f,21.2f)
+     lineTo(18.1f,18.7f);lineTo(10.3f,18.7f);quadraticBezierTo(7.7f,18.7f,7.7f,16.2f)
+    }
+   }
+   1->{
+    shape.apply{
+     moveTo(4.5f,20.2f);quadraticBezierTo(2.2f,20.2f,2.2f,17.9f);lineTo(2.2f,6f)
+     quadraticBezierTo(2.2f,3.8f,4.5f,3.8f);lineTo(8f,3.8f);cubicTo(10f,3.8f,10f,6.6f,12.2f,6.6f)
+     lineTo(19.3f,6.6f);quadraticBezierTo(21.8f,6.6f,21.8f,9f);lineTo(21.8f,17.9f)
+     quadraticBezierTo(21.8f,20.2f,19.5f,20.2f);close()
+    }
+    detail.addRoundRect(RoundRect(2.2f,9.3f,21.8f,20.2f,2.1f,2.1f))
+   }
+   2->{
+    shape.apply{moveTo(2f,7.1f);lineTo(12f,2.5f);lineTo(22f,7.1f);lineTo(12f,11.7f);close()}
+    detail.apply{moveTo(2f,12f);lineTo(12f,16.6f);lineTo(22f,12f)}
+   }
+   else->shape.addRoundRect(RoundRect(-3.35f,-3.35f,3.35f,3.35f,1.66f,1.66f))
+  }
+  onDrawBehind{
+   val k=fill.value
+   val color=androidx.compose.ui.graphics.lerp(muted,ink,k)
+   val unit=size.width/24f
+   fun DrawScope.paint(path:Path,opacity:Float=k){
+    if(opacity>0f)drawPath(path,color,alpha=opacity)
+    drawPath(path,color,style=outline)
+   }
+   scale(unit,unit,Offset.Zero){
+    when(index){
+     0->{
+      translate(.45f*k,.35f*k){drawPath(detail,color,style=outline)}
+      translate(-.24f*k,-.42f*k){paint(shape)}
      }
-     Box(Modifier.fillMaxWidth().height(48.dp)){
-      val pillWidth=minOf(cell-6.dp,68.dp)
-      Box(Modifier.offset(x=offset+(cell-pillWidth)/2).size(pillWidth,48.dp).background(if(preview>=0)Blue else Surface2,CircleShape))
-      Row(Modifier.fillMaxSize().selectableGroup().pointerInput(tactile,vm.tab){
-       awaitEachGesture{
-        val first=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
-        first.consume()
-        fun index(x:Float)=(x*destinations.size/size.width).toInt().coerceIn(destinations.indices)
-        val initial=index(first.position.x)
-        var moved=false
-        var held=false
-        val timeout=viewConfiguration.longPressTimeoutMillis
-        var remaining=timeout
-        try{
-         while(true){
-          val event=if(held||moved)awaitPointerEvent(PointerEventPass.Initial)
-           else withTimeoutOrNull(remaining){awaitPointerEvent(PointerEventPass.Initial)}
-          if(event==null){
-           held=true;preview=initial;recent=initial==0;tick();continue
-          }
-          val point=event.changes.firstOrNull{it.id==first.id}?:break
-          if(event.changes.size>1)break
-          point.consume()
-          remaining=(timeout-(point.uptimeMillis-first.uptimeMillis)).coerceAtLeast(1L)
-          val hit=index(point.position.x)
-          if(!point.pressed){
-           if(point.position.y in -size.height.toFloat()..size.height*2f){
-            if(!held&&!moved)tick()
-            if(!recent||!held||moved)choose(hit)
-           }else recent=false
-           break
-          }
-          if(!moved&&(point.position-first.position).getDistance()>viewConfiguration.touchSlop){moved=true;recent=false}
-          if(moved&&preview!=hit){preview=hit;tick()}
-         }
-        }finally{preview=-1}
-       }
-      }){
-       destinations.forEachIndexed{i,dest->
-        val selectedNow=i==current
-        val scale by animateFloatAsState(if(selectedNow&&preview>=0)1.14f else 1f,tween(if(motion)120 else 0),label="press")
-        Box(Modifier.weight(1f).fillMaxHeight().semantics(mergeDescendants=true){
-         role=Role.Tab;selected=i==slot;contentDescription=dest.title
-         onClick{choose(i);true}
-         if(i==0)onLongClick("Недавние чаты"){recent=true;true}
-        }.graphicsLayer{scaleX=scale;scaleY=scale},contentAlignment=Alignment.Center){
-         Glyph(dest.icon,if(selectedNow&&preview>=0)OnBlue else if(selectedNow)Ink else Muted,23)
-         if(dest.tab==1&&vm.accounts.isEmpty())Box(Modifier.offset(11.dp,(-10).dp)){Dot(Sky,6)}
-        }
+     1->{
+      paint(shape,.23f*k)
+      if(k>0f)translate(0f,-.5f*k){drawPath(detail,color,alpha=k)}
+     }
+     2->{
+      translate(0f,-.45f*k){paint(shape)}
+      drawPath(detail,color,style=outline)
+      translate(0f,4.85f+.35f*k){drawPath(detail,color,style=outline)}
+     }
+     else->{
+      for(n in 0..3){
+       val gap=5f-.25f*k
+       translate(12f+if(n%2==0)-gap else gap,12f+if(n<2)-gap else gap){
+        if(n==1)rotate(10f*k,Offset.Zero){paint(shape)} else paint(shape)
        }
       }
      }
     }
    }
   }
- }
+ })
 }
