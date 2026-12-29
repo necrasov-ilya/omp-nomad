@@ -2,7 +2,6 @@
 package dev.nksv.omp
 
 import android.content.*
-import android.graphics.Bitmap
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -30,7 +29,6 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.core.view.WindowCompat
 import kotlin.math.*
-import kotlin.random.Random
 
 val Ground:Color @Composable get()=MaterialTheme.colorScheme.background
 val Ink:Color @Composable get()=MaterialTheme.colorScheme.onSurface
@@ -79,7 +77,7 @@ private fun Color.readableOn(bg:Color,dark:Boolean):Color{
 
 internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
  val accent=look.accent.color(dark,pack.accent)
- val contrast=look.contrast
+ val contrast=look.highContrast
  fun shade(day:Long,night:Long)=Color(if(dark)night else day)
  val edge=if(dark)Color.White else Color.Black
  fun tone(base:Color,amount:Float)=when(look.finish){
@@ -89,16 +87,26 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
   Finish.BRUTAL->edge.copy(alpha=.045f*amount).compositeOver(base)
   Finish.PAPER->shade(0xFFFFECC8,0xFF3B2918).copy(alpha=.41f).compositeOver(base)
   Finish.SIGNAL->accent.copy(alpha=.094f*amount).compositeOver(base)
+  Finish.LINEN->shade(0xFFDCE6F3,0xFF2C3B52).copy(alpha=.34f*amount).compositeOver(base)
+  Finish.TERRAZZO->shade(0xFFD8E7DD,0xFF244039).copy(alpha=.36f*amount).compositeOver(base)
+  Finish.PRISM->lerp(accent,pack.partner,.52f).copy(alpha=.11f*amount).compositeOver(base)
  }
  val ground=if(look.black)Color.Black else tone(pack.ground,.62f)
  val surface=tone(if(look.black&&look.pack==ThemePack.GRAPHITE)Color(0xFF19191C) else pack.panel,1f)
  val raised=tone(pack.surface,1.08f)
- val targets=listOf(ground,surface,raised)
- val backdrop=if(dark)targets.maxBy{it.luminance()} else targets.minBy{it.luminance()}
+ fun limiting(a:Color,b:Color)=if((a.luminance()>b.luminance())==dark)a else b
+ val baseTone=limiting(ground,limiting(surface,raised))
+ // Allow for highlights in the finish, not just the unpainted swatch.
+ val lift=when(look.finish){
+  Finish.SOLID,Finish.SIGNAL,Finish.BRUTAL->0f
+  Finish.SOFT,Finish.GLASS->if(dark).05f else 0f
+  Finish.PAPER,Finish.LINEN,Finish.TERRAZZO,Finish.PRISM->.065f
+ }
+ val backdrop=if(lift==0f)baseTone else edge.copy(alpha=lift).compositeOver(baseTone)
  val primary=accent.readableOn(backdrop,dark)
- val ink=if(contrast||look.finish==Finish.BRUTAL)edge else pack.ink.readableOn(backdrop,dark)
  val onAccent=if(dark)Color.Black else Color.White
  val bubble=primary.copy(alpha=if(dark).24f else .14f).compositeOver(surface)
+ val ink=if(contrast||look.finish==Finish.BRUTAL)edge else pack.ink.readableOn(limiting(bubble,backdrop),dark)
  val base=if(dark)darkColorScheme() else lightColorScheme()
  fun label(opacity:Float)=ink.copy(alpha=opacity).compositeOver(surface).readableOn(backdrop,dark)
  val partner=pack.partner.readableOn(backdrop,dark)
@@ -163,23 +171,6 @@ private fun typography(family:FontFamily):Typography{
  ){
   MaterialTheme(colorScheme=colors,typography=type,shapes=shapes,content=content)
  }
-}
-
-// One small repeatable fibre tile. Apply it under content, never over type, icons or the OLED ground.
-internal val fibres by lazy {
- val edge=144
- val random=Random(72)
- val pixels=IntArray(edge*edge){
-  val a=random.nextInt(13) shl 24
-  if(random.nextBoolean())a or 0x00FFE8C5 else a or 0x0041260F
- }
- repeat(120){
-  val start=random.nextInt(pixels.size-5)
-  val color=if(random.nextBoolean())0x10FFF1D8 else 0x10361E0A
-  repeat(random.nextInt(2,6)){pixels[start+it]=color}
- }
- val image=Bitmap.createBitmap(pixels,edge,edge,Bitmap.Config.ARGB_8888).asImageBitmap()
- ShaderBrush(ImageShader(image,TileMode.Repeated,TileMode.Repeated))
 }
 
 @Composable fun touch(onClick:()->Unit):()->Unit{
@@ -293,14 +284,16 @@ internal val fibres by lazy {
 @Composable fun Item(icon:Int,title:String,detail:String="",tint:Color=Ink,extra:String="",arrow:Boolean=true,toggle:Boolean?=null,action:()->Unit){
  val click=touch(action)
  val hit=if(toggle==null)Modifier.clickable(onClick=click) else Modifier.toggleable(toggle,role=Role.Switch){click()}
+ val stackExtra=extra.isNotEmpty()&&(LocalDensity.current.fontScale>1.25f||LocalConfiguration.current.screenWidthDp<360)
  Row(Modifier.fillMaxWidth().then(hit).heightIn(min=56.dp+RowGap*2).padding(horizontal=15.dp,vertical=(if(toggle==null)13.dp else 5.dp)+RowGap),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
   Glyph(icon,tint,21)
   Column(Modifier.weight(1f)){
    Text(title,color=tint,fontSize=15.5.sp,lineHeight=20.sp,overflow=TextOverflow.Ellipsis)
    if(detail.isNotBlank())Text(detail,fontSize=13.sp,lineHeight=18.sp,color=Muted,modifier=Modifier.padding(top=3.dp))
+   if(stackExtra)Text(extra,fontSize=13.sp,lineHeight=18.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
   }
-  if(extra.isNotEmpty())Text(extra,fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=125.dp))
+  if(extra.isNotEmpty()&&!stackExtra)Text(extra,fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=125.dp))
   if(toggle!=null)Switch(toggle,null,colors=SwitchDefaults.colors(
    checkedThumbColor=OnBlue,checkedTrackColor=Blue,checkedBorderColor=Color.Transparent,
    uncheckedThumbColor=Ink,uncheckedTrackColor=Ink.copy(alpha=.19f).compositeOver(Surface2),uncheckedBorderColor=Color.Transparent))
@@ -324,17 +317,35 @@ internal val fibres by lazy {
 @Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=""},content:@Composable ColumnScope.()->Unit){
  val state=rememberModalBottomSheetState(skipPartiallyExpanded=true)
  val corner=(30*LocalRadius.current).dp
- ModalBottomSheet(onDismissRequest=close,sheetState=state,containerColor=Panel,contentColor=Ink,
-  scrimColor=Color.Black.copy(.58f),shape=RoundedCornerShape(topStart=corner,topEnd=corner),dragHandle=null){
-   Column(Modifier.fillMaxWidth().then(if(LocalLook.current.finish==Finish.PAPER)Modifier.background(fibres) else Modifier).padding(horizontal=18.dp).padding(bottom=15.dp)){
-    Box(Modifier.fillMaxWidth().padding(top=10.dp,bottom=10.dp),contentAlignment=Alignment.Center){Box(Modifier.size(39.dp,4.dp).background(Ink.copy(.28f),CircleShape))}
-    if(title.isNotEmpty())Box(Modifier.fillMaxWidth().height(48.dp),contentAlignment=Alignment.Center){
-     Text(title,fontSize=17.sp,fontWeight=Bold,color=Ink,modifier=Modifier.padding(horizontal=37.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
-     Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,"Закрыть",Surface2,Ink,37,18,close)}
+ val gap=if(LocalConfiguration.current.screenHeightDp<600)16.dp else 20.dp
+ // Outside both the surface and Material's drag anchors. The dialog already removes the IME.
+ val bounds=Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=gap)
+ ModalBottomSheet(onDismissRequest=close,modifier=bounds,sheetState=state,containerColor=Panel,contentColor=Ink,
+  scrimColor=Color.Black.copy(.58f),shape=RoundedCornerShape(topStart=corner,topEnd=corner),dragHandle=null,
+  contentWindowInsets={WindowInsets(0,0,0,0)}){
+  CompositionLocalProvider(LocalFrost provides null){
+   val insets=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom)
+   BoxWithConstraints(Modifier.fillMaxWidth().materialCoat(strength=.65f).windowInsetsPadding(insets).padding(horizontal=18.dp)){
+    val compact=maxHeight<520.dp
+    // Keep the header fixed. Short windows need room for forms and footers; lists must
+    // still receive finite constraints, even inside the overflow scroller.
+    val bodyHeight=(260+200*LocalDensity.current.fontScale).dp
+    val overflow=if(maxHeight<bodyHeight+100.dp)Modifier.verticalScroll(rememberScrollState()).heightIn(max=bodyHeight) else Modifier
+    Column(Modifier.fillMaxWidth().padding(bottom=if(compact)8.dp else 15.dp)){
+     Box(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 10.dp),contentAlignment=Alignment.Center){
+      Box(Modifier.size(39.dp,4.dp).background(Ink.copy(.28f),CircleShape))
+     }
+     if(title.isNotEmpty())Box(Modifier.fillMaxWidth().heightIn(min=48.dp),contentAlignment=Alignment.Center){
+      Text(title,fontSize=17.sp,lineHeight=22.sp,fontWeight=Bold,color=Ink,textAlign=TextAlign.Center,
+       modifier=Modifier.padding(horizontal=45.dp,vertical=4.dp).semantics{heading()},
+       maxLines=if(compact)1 else 2,overflow=TextOverflow.Ellipsis)
+      Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,"Закрыть",Surface2,Ink,40,18,close)}
+     }
+     Spacer(Modifier.height(if(compact)4.dp else 9.dp))
+     Column(Modifier.fillMaxWidth().then(overflow),content=content)
     }
-    Spacer(Modifier.height(9.dp))
-    content()
    }
+  }
  }
 }
 @Composable fun Brand(v:Vendor,size:Int=44){

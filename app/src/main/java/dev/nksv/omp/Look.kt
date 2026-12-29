@@ -29,7 +29,10 @@ internal enum class Finish(val title:String,val corners:Corners,val spacing:Spac
  SOFT("Мягкий",Corners.ROUND,Spacing.LOOSE),
  BRUTAL("Брутализм",Corners.SMALL,Spacing.NORMAL),
  PAPER("Бумага",Corners.MEDIUM,Spacing.LOOSE),
- SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT)
+ SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT),
+ LINEN("Лён",Corners.MEDIUM,Spacing.NORMAL),
+ TERRAZZO("Терраццо",Corners.ROUND,Spacing.LOOSE),
+ PRISM("Призма",Corners.SMALL,Spacing.NORMAL)
 }
 internal enum class Glass(val title:String){GLOSSY("Глянец"),CLEAR("Прозрачное"),FROSTED("Матовое")}
 internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
@@ -51,6 +54,7 @@ internal data class Look(
 ){
  fun styled(style:Finish)=copy(finish=style,corners=style.corners,spacing=style.spacing)
  val black get()=theme==ThemeMode.OLED||theme==ThemeMode.SAVER
+ val highContrast get()=contrast||pack==ThemePack.HIGH_CONTRAST
  // Power saving is a temporary rendering policy, never a rewrite of the user's choices.
  fun effective(systemMotion:Boolean):Look=when{
   theme==ThemeMode.SAVER->styled(Finish.SOLID).copy(backdrop=Backdrop.NONE,motion=Motion.OFF)

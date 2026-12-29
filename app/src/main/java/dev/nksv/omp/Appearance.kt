@@ -45,16 +45,18 @@ private val tileShape=RoundedCornerShape(14.dp)
    }
   }
   if(pin)ChatSample(sampleScale)
-  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=26.dp,topEnd=26.dp)).background(Panel)){
+  val corner=(26*LocalLook.current.corners.factor).dp
+  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=corner,topEnd=corner))
+   .background(Panel).materialCoat(strength=.5f)){
    ProvideTextStyle(LocalTextStyle.current.copy(fontFamily=FontFamily.Default,letterSpacing=0.sp)){
     Tabs(pager)
     HorizontalPager(pager,Modifier.fillMaxWidth().weight(1f),verticalAlignment=Alignment.Top){page->
-     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=18.dp,end=18.dp,bottom=28.dp)){
+     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp)){
       if(!pin)Box(Modifier.fillMaxWidth().padding(top=8.dp).clip(tileShape).background(Ground)){
        val effective=LocalLook.current
        if(effective.backdrop!=Backdrop.NONE)BackdropArt(effective.backdrop,Blue,LocalPartner.current,Ground.luminance()<.5f,
-        effective.strength.factor,false,Modifier.matchParentSize())
-       ChatSample(sampleScale)
+        effective.strength.factor*(if(effective.highContrast).55f else 1f),false,Modifier.matchParentSize())
+       CompositionLocalProvider(LocalFrost provides null){ChatSample(sampleScale)}
       }
       if(look.theme==ThemeMode.SAVER&&page in 1..2){
        Note("В режиме «Эко» используется чёрный фон без эффектов. Выбранные стиль и фон сохранены.")
@@ -65,6 +67,7 @@ private val tileShape=RoundedCornerShape(14.dp)
        2->Backgrounds(appearance)
        3->Reading(appearance,sampleScale,{sampleScale=it}){appearance.update{copy(scale=sampleScale)}}
       }
+      Spacer(Modifier.padding(top=12.dp).windowInsetsBottomHeight(WindowInsets.safeDrawing))
      }
     }
    }
@@ -78,19 +81,33 @@ private val tileShape=RoundedCornerShape(14.dp)
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
  val tint=Blue
- val compact=LocalDensity.current.fontScale>1.45f
- Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal=8.dp).drawBehind{
-  val step=size.width/tabs.size
-  val slot=pager.currentPage+pager.currentPageOffsetFraction
-  val x=if(layoutDirection==LayoutDirection.Rtl)size.width-(slot+.5f)*step else (slot+.5f)*step
-  drawRoundRect(tint,Offset(x-16.dp.toPx(),size.height-3.dp.toPx()),Size(32.dp.toPx(),3.dp.toPx()),CornerRadius(3.dp.toPx()))
- }){
-  tabs.forEachIndexed{i,title->
-   val selected=pager.currentPage==i
-   Box(Modifier.weight(1f).heightIn(min=54.dp).selectable(selected,role=Role.Tab,onClick=touch{
-    scope.launch{if(motion==Motion.FULL)pager.animateScrollToPage(i) else pager.scrollToPage(i)}
-   }).padding(vertical=10.dp),contentAlignment=Alignment.Center){
-    Text(title,color=if(selected)Sky else Muted,fontWeight=if(selected)Bold else Medium,fontSize=if(compact)13.sp else 15.sp,textAlign=TextAlign.Center)
+ val density=LocalDensity.current
+ val label=if(density.fontScale>1.45f)13.sp else 15.sp
+ BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp)){
+  val viewport=maxWidth
+  val cell=with(density){label.toDp()}*4
+  val track=if(cell*tabs.size<=viewport)Modifier.fillMaxWidth() else{
+   val scroll=rememberScrollState()
+   val page=pager.currentPage
+   LaunchedEffect(page,viewport,cell,motion){
+    val x=with(density){(cell*(page+.5f)-viewport/2).roundToPx()}.coerceIn(0,scroll.maxValue)
+    if(motion==Motion.FULL)scroll.animateScrollTo(x) else scroll.scrollTo(x)
+   }
+   Modifier.horizontalScroll(scroll).width(cell*tabs.size)
+  }
+  Row(track.selectableGroup().drawBehind{
+   val step=size.width/tabs.size
+   val slot=pager.currentPage+pager.currentPageOffsetFraction
+   val x=if(layoutDirection==LayoutDirection.Rtl)size.width-(slot+.5f)*step else (slot+.5f)*step
+   drawRoundRect(tint,Offset(x-16.dp.toPx(),size.height-3.dp.toPx()),Size(32.dp.toPx(),3.dp.toPx()),CornerRadius(3.dp.toPx()))
+  }){
+   tabs.forEachIndexed{i,title->
+    val selected=pager.currentPage==i
+    Box(Modifier.weight(1f).heightIn(min=54.dp).selectable(selected,role=Role.Tab,onClick=touch{
+     scope.launch{if(motion==Motion.FULL)pager.animateScrollToPage(i) else pager.scrollToPage(i)}
+    }).padding(vertical=10.dp),contentAlignment=Alignment.Center){
+     Text(title,color=if(selected)Sky else Muted,fontWeight=if(selected)Bold else Medium,fontSize=label,lineHeight=20.sp,textAlign=TextAlign.Center)
+    }
    }
   }
  }
@@ -143,7 +160,12 @@ private val tileShape=RoundedCornerShape(14.dp)
    Glyph(R.drawable.ic_chevron_down,Sky,16,mod=Modifier.rotate(if(all)180f else 0f))
   }
  }
- Grid(values,3,102.dp,10.dp){item->
+ Swatches(values,current,name,select,height,102.dp,10.dp,picture)
+}
+
+@Composable private fun <T> Swatches(items:List<T>,current:T,name:(T)->String,select:(T)->Unit,
+ height:Dp,minCell:Dp,gap:Dp,picture:@Composable BoxScope.(T)->Unit){
+ Grid(items,3,minCell,gap){item->
   val chosen=item==current
   Column(Modifier.fillMaxWidth().clip(tileShape).selectable(chosen,role=Role.RadioButton,onClick=touch{select(item)}),
    horizontalAlignment=Alignment.CenterHorizontally){
@@ -153,7 +175,7 @@ private val tileShape=RoundedCornerShape(14.dp)
      Glyph(R.drawable.ic_check,Ground,15)
     }
    }
-   Text(name(item),Modifier.padding(top=6.dp,bottom=4.dp),color=if(chosen)Sky else Ink,fontWeight=if(chosen)Bold else Medium,
+   Text(name(item),Modifier.padding(horizontal=4.dp,vertical=5.dp),color=if(chosen)Sky else Ink,fontWeight=if(chosen)Bold else Medium,
     fontSize=13.sp,lineHeight=17.sp,textAlign=TextAlign.Center)
   }
  }
@@ -249,16 +271,20 @@ private val tileShape=RoundedCornerShape(14.dp)
  val look=a.look
  val dark=Ground.luminance()<.5f
  val pack=look.pack.swatch(dark)
- Gallery("Материал",Finish.entries,look.finish,{it.title},{if(it!=look.finish)a.update{styled(it)}},78.dp){style->
+ Label("Материал")
+ Swatches(Finish.entries,look.finish,{it.title},{if(it!=look.finish)a.update{styled(it)}},60.dp,92.dp,8.dp){style->
   val scheme=remember(pack,dark,look.accent,style,look.contrast,look.theme){palette(pack,dark,look.styled(style))}
-  Box(Modifier.matchParentSize().background(scheme.background),contentAlignment=Alignment.Center){
-   val radius=if(style==Finish.SOFT)20 else 13
-   Box(Modifier.offset((-9).dp,(-6).dp).rotate(-13f).size(49.dp,34.dp).background(scheme.primary,RoundedCornerShape((radius*style.corners.factor).dp)))
-   Box(Modifier.offset(6.dp,5.dp).size(55.dp,37.dp).pane(scheme.surfaceVariant,radius,sample=style),contentAlignment=Alignment.Center){
-    when(style){
-     Finish.PAPER->Glyph(R.drawable.ic_file_text,scheme.onSurface,21)
-     Finish.SIGNAL->Glyph(R.drawable.ic_activity,scheme.primary,23)
-     else->Glyph(R.drawable.ic_code_xml,scheme.onSurface,22)
+  MaterialTheme(colorScheme=scheme){
+   Box(Modifier.matchParentSize().background(Ground),contentAlignment=Alignment.Center){
+    val radius=if(style==Finish.SOFT)20 else 13
+    Box(Modifier.offset((-9).dp,(-4).dp).rotate(-12f).size(55.dp,33.dp)
+     .background(Blue,RoundedCornerShape((radius*style.corners.factor).dp)))
+    Box(Modifier.offset(6.dp,4.dp).size(62.dp,38.dp).pane(Surface2,radius,sample=style),contentAlignment=Alignment.Center){
+     when(style){
+      Finish.PAPER->Glyph(R.drawable.ic_file_text,Ink,20)
+      Finish.SIGNAL->Glyph(R.drawable.ic_activity,Blue,22)
+      else->Glyph(R.drawable.ic_code_xml,Ink,20)
+     }
     }
    }
   }
@@ -333,9 +359,9 @@ private val tileShape=RoundedCornerShape(14.dp)
  Label(title)
  Grid(entries,3,104.dp,5.dp){item->
   val checked=current==item
-  Box(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(tileShape).background(if(checked)Bubble else Surface2)
-   .selectable(checked,role=Role.RadioButton,onClick=touch{select(item)}).padding(horizontal=4.dp,vertical=9.dp),contentAlignment=Alignment.Center){
-   Text(name(item),fontSize=13.sp,lineHeight=18.sp,color=Ink,fontWeight=if(checked)Bold else Medium,textAlign=TextAlign.Center)
+  Box(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(rounded(14)).background(if(checked)Blue else Surface2)
+   .selectable(checked,role=Role.RadioButton,onClick=touch{select(item)}).padding(horizontal=5.dp,vertical=9.dp),contentAlignment=Alignment.Center){
+   Text(name(item),fontSize=13.sp,lineHeight=18.sp,color=if(checked)OnBlue else Ink,fontWeight=if(checked)Bold else Medium,textAlign=TextAlign.Center)
   }
  }
 }

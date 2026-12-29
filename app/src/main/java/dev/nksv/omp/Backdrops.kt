@@ -16,36 +16,29 @@ internal enum class Backdrop(val title:String){
  NONE("Без фона"),AURORA("Сияние"),TOPO("Рельеф"),SILK("Шёлк"),STARS("Созвездия"),MESH("Переливы"),
  AURORA_IMAGE("Север"),DOT_RIPPLE("Рябь"),FLOW_THREADS("Нити"),GLOW_SPILL("Зарево"),
  LIGHT_RAYS("Лучи"),LIQUID_BLOBS("Капли"),MATRIX_RAIN("Матрица"),OSCILLOSCOPE("Сигнал"),
- RADAR("Радар"),CAUSTICS("Блики"),BOKEH("Боке")
+ RADAR("Радар"),CAUSTICS("Блики"),BOKEH("Боке"),ECLIPSE("Затмение"),TIDES("Прибой")
 }
 
 @Composable internal fun BackdropArt(look:Backdrop,accent:Color,partner:Color,dark:Boolean,
  strength:Float,animate:Boolean,modifier:Modifier=Modifier){
  if(look==Backdrop.NONE){Spacer(modifier);return}
- val clock=remember{BackdropClock()}
- if(animate||clock.speed>0f)LaunchedEffect(animate){clock.move(animate)}
- Spacer(modifier.fillMaxSize().drawWithCache{
-  if(size.isEmpty())return@drawWithCache onDrawBehind{}
-  val art=BackdropDrawing(size,density,accent,partner,strength*(if(dark).91f else 1f),look)
-  // Read time only in the draw pass: neither the composition nor the paths change per frame.
-  onDrawBehind{clipRect{art.draw(this,clock.phase)}}
- })
-}
-
-private class BackdropClock{
- var phase by mutableFloatStateOf(0f)
- var speed=0f
- suspend fun move(active:Boolean){
+ val phase=remember{mutableFloatStateOf(0f)}
+ if(animate)LaunchedEffect(Unit){
   var last=withFrameNanos{it}
-  do{
+  while(true){
    val now=withInfiniteAnimationFrameNanos{it}
    if(now-last<30_000_000L)continue
    val dt=min((now-last)*1e-9f,.06f)
    last=now
-   speed=(speed+dt*(if(active)2f else -4f)).coerceIn(0f,1f)
-   phase=(phase+speed*dt/26f)%1f
-  }while(active||speed>0f)
+   phase.floatValue=(phase.floatValue+dt/26f)%1f
+  }
  }
+ Spacer(modifier.fillMaxSize().drawWithCache{
+  if(size.isEmpty())return@drawWithCache onDrawBehind{}
+  val art=BackdropDrawing(size,density,accent,partner,strength*(if(dark).91f else 1f),look)
+  // Read time only in the draw pass: neither the composition nor the paths change per frame.
+  onDrawBehind{clipRect{art.draw(this,phase.floatValue)}}
+ })
 }
 
 private const val TURN=6.2831855f
@@ -90,6 +83,8 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
    Backdrop.RADAR->radar()
    Backdrop.CAUSTICS->water()
    Backdrop.BOKEH->bokeh()
+   Backdrop.ECLIPSE->eclipse()
+   Backdrop.TIDES->tides()
   }
  }
 
@@ -121,13 +116,18 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
   wash(.86f,.55f,.52f,.47f,a,.11f,-1f)
   val light=Brush.verticalGradient(0f to ink(b,0f),.51f to ink(b,.1f),.88f to ink(a,.27f),1f to ink(a,0f),
    startY=-.58f*h,endY=0f)
-  val strip=Size(w/104f+.4f,.58f*h)
+  val pitch=w/104f
+  val height=.58f*h
   val crest=FloatArray(114){i->h*(.58f+.14f*sin(i*.065f)+.05f*sin(i*.13f+1.2f))}
   val sway=FloatArray(crest.size){i->cos(i*.08f)}
   val glow=FloatArray(crest.size){i->.75f+.14f*cos(i*.39f)+.11f*sin(i*1.72f)}
   layer{
-   for(i in crest.indices)translate((i-5)*w/104f+dx,crest[i]+dy*sway[i]){
-    drawRect(light,Offset(0f,-strip.height),strip,alpha=glow[i])
+   // Snap adjoining edges together instead of overlapping translucent strips as they drift.
+   var left=round(-5*pitch+dx)
+   for(i in crest.indices){
+    val right=round((i-4)*pitch+dx)
+    translate(left,crest[i]+dy*sway[i]){drawRect(light,Offset(0f,-height),Size(right-left,height),alpha=glow[i])}
+    left=right
    }
   }
  }
@@ -332,6 +332,41 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
   }
   val foam=Brush.linearGradient(listOf(ink(a,.23f),ink(b,.08f),ink(a,.19f)),at(0f,0f),at(1f,.8f))
   layer{translate(dx,-dy){drawPath(glints,foam);drawPath(glints,foam,alpha=.67f,style=pen)}}
+ }
+
+ private fun eclipse(){
+  dust(1f)
+  val p=at(.65f,.34f)
+  val r=d*.25f
+  val halo=Brush.radialGradient(0f to ink(b,0f),.49f to ink(b,.025f),.59f to ink(a,.24f),1f to ink(b,0f),
+   center=p,radius=r*1.7f)
+  val disc=Path().apply{addOval(Rect(p,r))}
+  val moon=Path().apply{addOval(Rect(p+Offset(.23f*r,.13f*r),r*1.03f))}
+  val rim=Path.combine(PathOperation.Difference,disc,moon)
+  val light=Brush.linearGradient(listOf(ink(a,.36f),ink(b,.11f)),p-Offset(r,0f),p+Offset(r,0f))
+  layer{
+   translate(dx,dy){
+    drawCircle(halo,r*1.7f,p)
+    rotate(24f*sin(phase*TURN),p){drawPath(rim,light)}
+   }
+  }
+ }
+
+ private fun tides(){
+  repeat(4){i->
+   val y=.39f+i*.145f
+   val drift=if(i%2==0)1f else -1f
+   val wave=path(-.14f,y).apply{
+    bend(.13f,y-.19f*drift,.32f,y+.18f*drift,.55f,y-.03f)
+    bend(.83f,y-.22f*drift,.95f,y+.17f*drift,1.14f,y-.04f)
+    lineTo(w*1.14f,h*1.16f);lineTo(-w*.14f,h*1.16f);close()
+   }
+   val c=if(i%2==0)a else b
+   val tint=Brush.verticalGradient(listOf(ink(c,.22f),ink(c,0f)),startY=h*(y-.11f),endY=h*(y+.18f))
+   layer{translate(dx*drift*(1.4f+i*.45f),dy*drift){
+    drawPath(wave,tint);drawPath(wave,ink(c,.18f),style=pen)
+   }}
+  }
  }
 
  private fun bokeh(){
