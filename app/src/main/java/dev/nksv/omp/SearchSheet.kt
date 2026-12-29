@@ -17,18 +17,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.unit.*
 
-private val webLink=Regex("""https?://[^\s<>"]+""")
-
 @Composable internal fun SearchResults(text:String){
- val link=Sky
- val message=remember(text,link){buildAnnotatedString{
-  append(text)
-  for(match in webLink.findAll(text)){
-   val url=match.value.trimEnd('.',',',':',')',']')
-   addLink(LinkAnnotation.Url(url,TextLinkStyles(style=SpanStyle(color=link))),match.range.first,match.range.first+url.length)
-  }
- }}
- SelectionContainer{Text(message,Modifier.padding(vertical=8.dp),fontSize=14.sp,lineHeight=21.sp,color=Muted)}
+ SelectionContainer{Text(linkedText(text),Modifier.padding(vertical=8.dp),fontSize=14.sp,lineHeight=21.sp,color=Muted)}
 }
 
 @Composable internal fun SearchItem(vm:Pocket){
