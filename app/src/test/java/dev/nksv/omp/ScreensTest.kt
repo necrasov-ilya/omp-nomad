@@ -97,11 +97,12 @@ class ScreensTest {
   save("AppearanceBackground")
   tap("Стиль")
   for(style in Finish.entries){
-   tap(style.title)
+   ui.onNodeWithText(style.title).performScrollTo().performClick()
    ui.runOnIdle{check(vm.appearance.look.finish==style)}
+   if(style==Finish.PAPER)save("Paper")
   }
-  tap("Стекло")
-  tap("Матовое")
+  ui.onNodeWithText("Стекло").performScrollTo().performClick()
+  ui.onNodeWithText("Матовое").performScrollTo().performClick()
   save("AppearanceStyle")
   ui.onNodeWithText("Плотно").performScrollTo().performClick()
   val saved=ui.runOnIdle{Appearance(vm.prefs).look}
@@ -155,7 +156,10 @@ class ScreensTest {
   tap("Авто")
   ui.onNodeWithText("Авто · Exa").assertIsDisplayed()
   ui.runOnIdle{vm.panel="";vm.chosen=account.key}
-  ui.onNodeWithContentDescription("Поиск в интернете: Авто · ChatGPT").performClick()
+  ui.onNodeWithContentDescription("Поиск в интернете: Авто · ChatGPT").assertDoesNotExist()
+  ui.onNodeWithContentDescription("Добавить").performClick()
+  ui.onNodeWithText("Авто · ChatGPT").assertIsDisplayed()
+  tap("Поиск в интернете")
   save("Search",true)
   tap("Exa")
   tap("Ключ API")
@@ -175,6 +179,103 @@ class ScreensTest {
   tap("Выключен")
   ui.runOnIdle{check(vm.search.resolve(account)==null)}
   ui.onNodeWithContentDescription("Поиск в интернете: Exa").assertDoesNotExist()
+ }
+ @Test fun effortIsAdjustedBelowTheDraftWithoutChangingModel(){
+  val vm=Pocket(ui.activity)
+  val m=Model("openai","test","GPT 6.3 Astra",thinking=listOf("low","medium","high","xhigh"))
+  val plain=Model("openai","text","Текстовая модель")
+  vm.accounts=setOf(m.source);vm.models=listOf(m,plain)
+  vm.select(m,"medium");vm.updateDraft("Сверь размеры и сохрани результат")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val control=ui.onNodeWithContentDescription("Модель и уровень рассуждения")
+  val editor=ui.onNode(hasSetTextAction())
+  check(control.fetchSemanticsNode().boundsInRoot.top>=editor.fetchSemanticsNode().boundsInRoot.bottom)
+  save("Composer")
+  control.performClick()
+  val track=ui.onNodeWithContentDescription("Уровень рассуждения")
+  track.performTouchInput{swipeLeft()}
+  ui.runOnIdle{check(vm.effort=="inherit")}
+  track.performTouchInput{click(centerRight)}
+  ui.runOnIdle{check(vm.effort=="xhigh"&&vm.current==m)}
+  save("Effort")
+  ui.onNodeWithContentDescription("Автоматически").performClick()
+  ui.runOnIdle{check(vm.effort=="inherit")}
+  ui.onNodeWithContentDescription("Выбрать модель").performClick()
+  ui.onNodeWithText(plain.name).performClick()
+  ui.onNodeWithText("Готово").performClick()
+  ui.runOnIdle{check(vm.current==plain&&vm.draft=="Сверь размеры и сохрани результат")}
+  ui.onNodeWithContentDescription("Выбрать модель").performClick()
+  ui.onNodeWithText("Готово").assertIsDisplayed()
+ }
+ @Test fun switchThreeChatsPreservesDraftRequestAndLimit(){
+  val vm=Pocket(ui.activity)
+  val tasks=(1..3).map{n->ThreadData(title="Проект $n",lines=listOf(Line("user","Проверить папку"),Line("agent")),running=true)}
+  vm.chats=tasks
+  for((i,chat) in tasks.withIndex())vm.runs[chat.id]=LiveRun(chat,i+1)
+  val approval=json("id" to "same","method" to "confirm","title" to "Разрешить?")
+  val other=org.json.JSONObject(approval.toString())
+  vm.runs.getValue(tasks[0].id).receive(approval)
+  vm.runs.getValue(tasks[1].id).receive(other)
+  vm.updateDraft("Следующее задание")
+  vm.attachments=listOf(Attachment("text.md"))
+  val draft=vm.active
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Отправить").performClick()
+  ui.onNodeWithText("Все три места заняты.",substring=true).assertIsDisplayed()
+  save("Tasks",true)
+  ui.onNode(hasText("Проект 2") and hasText("Нужен ответ")).performClick()
+  ui.onNodeWithText("Ответить позже").performClick()
+  ui.runOnIdle{
+   vm.answer(json("confirmed" to true),approval)
+   check(vm.pending===other)
+   vm.remove(tasks[0]);check(tasks[0] in vm.chats)
+  }
+  ui.onNodeWithContentDescription("Активные задачи").performClick()
+  ui.onNodeWithContentDescription("Остановить задачу 3").performClick()
+  ui.runOnIdle{
+   check(vm.runs.getValue(tasks[2].id).stopping&&vm.runs.values.count{it.stopping}==1)
+   vm.open(draft)
+   check(vm.draft=="Следующее задание"&&vm.attachments.single().name=="text.md"&&!vm.activeBusy)
+  }
+ }
+ @Test fun streamingFollowsTheTailUnlessReadingHistory(){
+  val vm=Pocket(ui.activity)
+  val initial=Line("agent",body="Строка текста\n".repeat(48))
+  vm.active=ThreadData(lines=listOf(Line("user","Запрос"),initial),running=true)
+  vm.chats=listOf(vm.active)
+  val run=LiveRun(vm.active,1)
+  vm.runs[run.id]=run
+  vm.toggle("thinking",true)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val feed=ui.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Пишу ответ")))
+  val status=ui.onNodeWithText("Пишу ответ")
+  ui.runOnIdle{
+   run.progress="Пишу ответ"
+   vm.active=vm.active.withReply(initial.copy(body=initial.body+"Поступил текст\n".repeat(8),thoughts=listOf(Thought("Открываю файлы",0))))
+  }
+  status.assertIsDisplayed()
+  feed.performTouchInput{swipeDown()}
+  val end=ui.onNodeWithContentDescription("В конец")
+  end.assertIsDisplayed()
+  ui.runOnIdle{vm.active=vm.active.withReply(initial.copy(body=initial.body+"Новая строка\n".repeat(20)))}
+  end.assertIsDisplayed()
+  save("Reading")
+  end.performClick()
+  val plan=listOf(PlanPhase("Подготовка",listOf(PlanTask("Проверить папку","completed"),PlanTask("Прочитать конфигурацию","in_progress"))))
+  val steps=listOf(Step("a","todo","{\"op\":\"init\"}","План","done",plan=plan),Step("b","read","{\"path\":\"app/build.gradle\"}","versionName \"0.1.3\"","done"))
+  val line=Line("agent","Сверил версию в конфигурации.",steps=steps,thoughts=listOf(Thought("Проверю версию и файлы проекта.",0),Thought("В папке приложения есть файл сборки.",1),Thought("Сверяю номер версии.",2)))
+  ui.runOnIdle{vm.active=vm.active.withReply(line)}
+  status.assertIsDisplayed()
+  ui.onNodeWithText("Прочитать конфигурацию").assertIsDisplayed()
+  save("Progress")
+  ui.runOnIdle{vm.pickedLine=line;vm.sheet="steps"}
+  val journal=hasScrollToIndexAction() and hasAnyDescendant(hasText("Рассуждения"))
+  val thought=ui.onNode(hasText("В папке приложения есть файл сборки.") and hasAnyAncestor(journal))
+  thought.assertIsDisplayed()
+  check(ui.onNodeWithText("1  План").fetchSemanticsNode().boundsInRoot.bottom<=thought.fetchSemanticsNode().boundsInRoot.top)
+  ui.onNode(journal).performScrollToNode(hasText("Результат"))
+  ui.onNodeWithText("Результат").assertIsDisplayed()
+  save("Journal",true)
  }
  @Test fun tour(){
   val vm=Pocket(ui.activity)
@@ -262,10 +363,22 @@ class ScreensTest {
   ui.onNodeWithText("Готово").performClick()
   ui.waitForIdle()
   check(vm.current?.source==vm.picked.id)
-  ui.runOnIdle{vm.pending=json("id" to "test","method" to "select","title" to "Allow tool: write\nPath: hello.txt\nContent:\nHello world","approval" to true,"options" to org.json.JSONArray(listOf("Approve","Approve write for this session","Deny")))}
+  val run=LiveRun(vm.active,1)
+  val request=json("id" to "test","method" to "select","title" to "Allow tool: write\nPath: hello.txt\nContent:\nHello world","approval" to true,"options" to org.json.JSONArray(listOf("Approve","Approve write for this session","Deny")))
+  ui.runOnIdle{run.receive(request);vm.runs[run.id]=run}
   ui.onNodeWithText("Отклонить").assertIsDisplayed()
+  ui.onNodeWithText("Показать полностью").assertDoesNotExist()
   save("Approval",true)
-  ui.runOnIdle{vm.pending=null}
+  val command="Allow tool: bash\n"+"echo проверка\n".repeat(75)+"echo конец"
+  ui.runOnIdle{
+   run.advance()
+   run.receive(org.json.JSONObject(request.toString()).put("id","long").put("title",command))
+  }
+  ui.onNodeWithText("Отклонить").assertIsDisplayed()
+  ui.onNodeWithText("Показать полностью").assertIsDisplayed().performClick()
+  ui.onNodeWithText("Свернуть").assertIsDisplayed().performClick()
+  ui.onNodeWithText("Отклонить").assertIsDisplayed()
+  ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
   save("Drawer")
  }

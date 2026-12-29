@@ -85,7 +85,7 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
      else->LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
       items(files,key={it.path}){file->
        Group{Item(R.drawable.ic_file_code_2,file.name,listOf(file.relativeTo(home).parent,fileSize(file.length())).filterNotNull().joinToString("  ·  ")){
-        if(vm.busy)vm.toast("Дождитесь окончания работы с проектом") else{vm.file=file;vm.sheet="file"}
+        if(vm.workspaceBusy(home.name))vm.toast("Дождитесь окончания работы с проектом") else{vm.file=file;vm.sheet="file"}
        }}
       }
       item{Text("Локальная копия  ·  до 600 файлов без .git и node_modules",fontSize=12.sp,color=Quiet,modifier=Modifier.padding(vertical=10.dp))}
@@ -104,7 +104,7 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
  val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
   if(uri!=null)scope.launch{
    runCatching{withContext(Dispatchers.IO){
-    check(!vm.busy&&safeProjectEntry(dir,f))
+    check(!vm.workspaceBusy(dir.name)&&safeProjectEntry(dir,f))
     Files.newInputStream(f.toPath(),NOFOLLOW_LINKS).use{input->
      requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use{out->input.copyTo(out)}
     }
@@ -135,6 +135,26 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
  }
 }
 
+@Composable private fun CommandPreview(message:String){
+ var expanded by remember(message){mutableStateOf(false)}
+ var overflow by remember(message){mutableStateOf(false)}
+ val label=if(expanded)"Свернуть" else "Показать полностью"
+ val maxLines=if(LocalConfiguration.current.screenHeightDp<600)3 else 5
+ Column(Modifier.fillMaxWidth().pane(Surface2,17).then(
+  if(overflow)Modifier.clickable(role=Role.Button,onClickLabel=label,onClick=touch{expanded=!expanded}) else Modifier
+ ).padding(14.dp)){
+  if(overflow)Row(Modifier.fillMaxWidth().padding(bottom=9.dp),verticalAlignment=Alignment.CenterVertically){
+   Text(label,Modifier.weight(1f),color=Sky,fontWeight=Medium,fontSize=14.sp)
+   Glyph(R.drawable.ic_chevron_down,Sky,17,mod=Modifier.rotate(if(expanded)180f else 0f))
+  }
+  SelectionContainer{
+   Text(message,Modifier.fillMaxWidth(),color=Ink,fontFamily=Mono,fontSize=13.sp,lineHeight=19.sp,
+    maxLines=if(expanded)Int.MAX_VALUE else maxLines,overflow=if(expanded)TextOverflow.Clip else TextOverflow.Ellipsis,
+    onTextLayout={if(!expanded)overflow=it.hasVisualOverflow||it.isLineEllipsized(it.lineCount-1)})
+  }
+ }
+}
+
 @Composable fun RequestSheet(vm:Pocket,j:JSONObject){
  val method=j.optString("method")
  val approve=j.optBoolean("approval")||j.optString("title").startsWith("Allow tool")
@@ -145,9 +165,12 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
  LaunchedEffect(j){while(seconds>0){delay(1000);seconds--}}
  Sheet(vm,if(approve)"Запрос разрешения" else "Вопрос OMP",close){
   if(seconds>0)Text("До закрытия $seconds с",color=Muted,fontSize=13.sp)
-  Column(Modifier.heightIn(max=(LocalConfiguration.current.screenHeightDp*.69f).dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-   if(msg.isNotBlank())SelectionContainer{Text(msg,Modifier.fillMaxWidth().clip(rounded(15)).background(Surface2).padding(15.dp),fontSize=if(approve)13.sp else 15.sp,lineHeight=21.sp,fontFamily=if(approve)Mono else FontFamily.Default,color=Ink)}
-   if(approve)Text("Проверьте команду и пути. У процесса есть доступ к данным приложения и переменным окружения.",fontSize=13.sp,color=Muted,lineHeight=18.sp)
+  Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+   if(vm.runs.size>1)Text("Задача ${vm.activeRun?.slot} · ${vm.active.pretty}",color=Muted,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+   if(approve){
+    if(msg.isNotBlank())CommandPreview(msg)
+    Text("Проверьте команду целиком и пути. У процесса есть доступ к данным приложения и переменным окружения.",fontSize=13.sp,color=Muted,lineHeight=18.sp)
+   }else if(msg.isNotBlank())SelectionContainer{Text(msg,Modifier.fillMaxWidth().pane(Surface2,15).padding(15.dp),fontSize=15.sp,lineHeight=21.sp,color=Ink)}
    when(method){
     "select"->j.optJSONArray("options").texts().forEach{option->
      val title=when{option=="Approve"->"Разрешить один раз";option=="Deny"->"Отклонить";option.startsWith("Approve ")&&option.endsWith(" for this session")->"Разрешить "+option.removePrefix("Approve ").removeSuffix(" for this session")+" на сеанс";else->option}
@@ -162,7 +185,10 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
     "form"->AgentForm(j.optString("html")){respond(json("data" to it))}
    }
   }
-  TextButton(close,modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Отмена",color=Muted)}
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+   TextButton({if(vm.pending===j)vm.activeRun?.deferred=true}){Text("Ответить позже",color=Sky)}
+   TextButton(close){Text("Отмена",color=Muted)}
+  }
  }
 }
 

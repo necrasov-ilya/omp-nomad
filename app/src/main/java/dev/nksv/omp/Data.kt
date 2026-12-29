@@ -104,13 +104,30 @@ class Vault(ctx:Context){
  fun has(id:String)=sp.contains(id)
 }
 
-data class Step(val id:String,val name:String,val args:String,val output:String="",val phase:String="run",val provider:String=""){
- fun asJson()=json("id" to id,"n" to name,"a" to args,"o" to output,"p" to phase,"provider" to provider.ifEmpty{null})
- companion object {fun read(j:JSONObject)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run")"interrupted" else it},j.optString("provider"))}
+data class PlanTask(val text:String,val status:String)
+data class PlanPhase(val name:String,val tasks:List<PlanTask>){
+ fun asJson()=json("name" to name,"tasks" to JSONArray(tasks.map{json("content" to it.text,"status" to it.status)}))
+ companion object{
+  fun read(j:JSONObject)=PlanPhase(j.optString("name"),j.optJSONArray("tasks").objects{PlanTask(it.optString("content"),it.optString("status"))})
+ }
 }
-data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thinking:String=""){
- fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id,"thinking" to thinking.ifBlank{null})
- companion object {fun read(j:JSONObject)=Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()),j.optString("thinking"))}
+data class Step(val id:String,val name:String,val args:String,val output:String="",val phase:String="run",val provider:String="",val plan:List<PlanPhase> = emptyList()){
+ fun asJson()=json("id" to id,"n" to name,"a" to args,"o" to output,"p" to phase,"provider" to provider.ifEmpty{null},
+  "plan" to if(plan.isEmpty())null else JSONArray(plan.map{it.asJson()}))
+ companion object {fun read(j:JSONObject)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run")"interrupted" else it},j.optString("provider"),j.optJSONArray("plan").objects(PlanPhase::read))}
+}
+// Number of tool starts before this provider block. Older archives have no ordering information.
+data class Thought(val text:String,val after:Int)
+data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thoughts:List<Thought> = emptyList()){
+ fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id,
+  "thoughts" to if(thoughts.isEmpty())null else JSONArray(thoughts.map{json("text" to it.text,"after" to it.after)}))
+ companion object {
+  fun read(j:JSONObject):Line{
+   val thoughts=if(j.has("thoughts"))j.optJSONArray("thoughts").objects{Thought(it.optString("text"),it.optInt("after",-1))}
+    else listOfNotNull(j.optString("thinking").takeIf{it.isNotBlank()}?.let{Thought(it,-1)})
+   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()),thoughts)
+  }
+ }
 }
 data class Project(val name:String,val id:String=uuid()){
  fun asJson()=json("name" to name,"id" to id)

@@ -81,6 +81,7 @@ class PocketRuntime(val ctx:Context){
  private val version by lazy {ctx.assets.open("image${arch.suffix}.sha256").bufferedReader().use{it.readText().trim()}}
  private val root get()=File(parent,"linux-"+version.take(12))
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
+ private val instances=File(parent,"instances").apply{mkdirs()}
  val workspace=File(ctx.filesDir,"projects").apply{mkdirs()}
  val user=File(ctx.noBackupFilesDir,"home").apply{mkdirs()}
  val updates=RuntimeUpdates(::installOmp)
@@ -89,6 +90,8 @@ class PocketRuntime(val ctx:Context){
  fun folder(id:String)=File(workspace,id).apply{mkdirs()}
  fun installed()=File(root,".installed").isFile&&File(root,"usr/local/bin/omp").length()>0
  @Synchronized fun prepare(force:Boolean,show:(Setup)->Unit){
+  // Preparation only runs with no active turns; remove scratch left by Android process death.
+  instances.listFiles()?.forEach(::erase)
   val stage=File(parent,"next")
   val old=File(parent,"previous")
   val marker=File(old,".installed")
@@ -161,7 +164,7 @@ class PocketRuntime(val ctx:Context){
   file.delete()
   file.writeText(addresses.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"})
  }
- private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user,login:LoginRoute?=null):Process{
+ private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user,login:LoginRoute?=null,binds:List<String> = emptyList()):Process{
   val lib=ctx.applicationInfo.nativeLibraryDir
   val cmd=mutableListOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
     "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")
@@ -170,6 +173,7 @@ class PocketRuntime(val ctx:Context){
    val agent=File(ctx.noBackupFilesDir,"accounts/${login.id}/agent").apply{mkdirs()}
    cmd.addAll(listOf("-b",agent.path+":/opt/pocket-agent"))
   }
+  for(bind in binds){cmd.add("-b");cmd.add(bind)}
   cmd.addAll(args)
   val pb=ProcessBuilder(cmd).directory(ctx.filesDir).redirectErrorStream(merge)
   pb.environment().apply{
@@ -201,6 +205,8 @@ class PocketRuntime(val ctx:Context){
   val config=File(agent,"models.yml")
   config.delete()
   if(c.vendor==customVendor){
+   val config=File(home,".omp/agent/models.yml")
+   config.parentFile!!.mkdirs()
    // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
    val provider=json("api" to "openai-completions","baseUrl" to c.base,
     "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to 65536,"maxTokens" to 8192)}))
@@ -225,7 +231,7 @@ class PocketRuntime(val ctx:Context){
   if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
   val login=loginBySource[c.model.source]
-  return launch(root,folder(workspaceId),args,c.keys,login=login)
+  return launch(root,folder(workspaceId),args,c.keys,home=home,login=login,binds=binds)
  }
 }
 
@@ -313,7 +319,7 @@ class Pipe {
    }
   } finally{
    timer.interrupt();output=null
-   if(p.isAlive)p.destroyForcibly()
+   if(p.isAlive)p.destroyForcibly().waitFor()
    process=null
   }
  }
