@@ -179,10 +179,7 @@ private fun Vendor.keyHint()=when(id){
  val count=remember(vm.models,v.id){vm.models.count{it.source==v.id}}
  var saving by remember{mutableStateOf(false)}
  Sheet(vm,if(has)"Подключение" else "Новый провайдер",close={
-  if(!saving){
-   if(route!=null&&vm.oauth.route==route)vm.oauth.cancel()
-   vm.sheet=""
-  }
+  if(!saving)vm.sheet=""
  }){
   val keyboard=LocalSoftwareKeyboardController.current
   val focus=LocalFocusManager.current

@@ -21,7 +21,7 @@ class AgentFeaturesTest {
   check("Общий факт" in extra&&"Скрытый факт" !in extra)
   check("yolo" !in File(home,"pocket-features.yml").readText())
   val next=AgentPrefs().prepare(home,false,general.copy(useNotes=false,useRules=false),AgentBook())
-  check("--append-system-prompt" !in next.args&&next.args.none{project.rules in it})
+  check(next.args.none{project.rules in it||general.rules in it||"Общий факт" in it})
  }
 
  @Test fun removingWriteAccessAlsoDisablesNotebookAndLeavesLinkedFileAlone(){

@@ -301,6 +301,76 @@ class ScreensTest {
   ui.onNodeWithText("Результат").assertIsDisplayed()
   save("Journal",true)
  }
+ @Test fun eventsShareOneCollapsibleChainAndOpenTheirOwnDetails(){
+  val vm=Pocket(ui.activity)
+  val row=Line("agent","Сверено.",steps=listOf(
+   Step("a","read","{\"path\":\"one.kt\"}","первый раздел\n".repeat(90),"done"),
+   Step("b","write","{\"path\":\"two.kt\"}","Файл сохранён","done")),
+   thoughts=listOf(Thought("Ищу исходник",0),Thought("Обновляю пример",1),Thought("Проверяю итог",2)))
+  vm.active=ThreadData(lines=listOf(row))
+  vm.toggle("thinking",true)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val header=ui.onNodeWithText("Ход решения")
+  header.performClick()
+  val order=listOf("Ищу исходник","Чтение  one.kt","Обновляю пример","Запись  two.kt","Проверяю итог")
+  val positions=order.map{ui.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top}
+  check(positions.zipWithNext().all{(a,b)->a<b})
+  header.performClick()
+  order.forEach{ui.onNodeWithText(it).assertDoesNotExist()}
+  header.performClick()
+  ui.onNodeWithText("Запись  two.kt").performClick()
+  ui.onNodeWithText("Файл сохранён").assertIsDisplayed()
+  ui.onNodeWithContentDescription("Закрыть").performClick()
+  ui.runOnIdle{vm.toggle("thinking",false)}
+  ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
+  ui.onNodeWithText("Запись  two.kt").assertIsDisplayed()
+ }
+ @Test fun chartAndSourceLinksSurviveTheFinalMessage(){
+  val vm=Pocket(ui.activity)
+  val source="```chart\n{\"type\":\"line\",\"title\":\"Минуты\",\"unit\":\"м\",\"labels\":[\"Пн\",\"Вт\"],\"values\":[3,7]}"
+  val initial=Line("agent",source)
+  vm.active=ThreadData(lines=listOf(initial),running=true)
+  vm.runs[vm.active.id]=LiveRun(vm.active,1)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Строю график").assertIsDisplayed()
+  ui.runOnIdle{
+   vm.runs.clear()
+   vm.active=vm.active.withReply(initial.copy(body="$source\n```\n[MIT Media Lab](https://media.mit.edu/about)"))
+  }
+  ui.onNodeWithText("7 м").assertIsDisplayed()
+  ui.onNodeWithContentDescription("Развернуть график").performClick()
+  ui.onNodeWithText("3 м").performClick()
+  ui.onNode(hasContentDescription("Пн: 3 м") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithContentDescription("Пн: 3 м").assertIsDisplayed()
+  ui.onNodeWithText("MIT Media Lab").performTouchInput{click()}
+  ui.onNodeWithText("https://media.mit.edu/about").assertIsDisplayed()
+  ui.onNodeWithText("Скопировать адрес").performClick()
+  val clipboard=ui.activity.getSystemService(android.content.ClipboardManager::class.java)
+  check(clipboard.primaryClip?.getItemAt(0)?.text.toString()=="https://media.mit.edu/about")
+ }
+ @Test fun openingAttachmentIsDifferentFromRemovingItAndDoesNotLoseTheDraft(){
+  val vm=Pocket(ui.activity)
+  val csv=File(vm.home,"Замеры.csv").apply{writeText("Номер,Время\n2,17")}
+  vm.updateDraft("Сверь время")
+  vm.attachments=listOf(Attachment(csv.name))
+  vm.setAccess(Approval.Full)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Полный доступ").assertDoesNotExist()
+  ui.onNodeWithText(csv.name).performClick()
+  ui.waitUntil(5000){ui.onAllNodesWithText("17",useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()||
+   ui.onAllNodesWithText("Не удалось открыть файл").fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("17",useUnmergedTree=true).assertIsDisplayed()
+  ui.onNodeWithText("К сообщению").performClick()
+  ui.runOnIdle{check(vm.draft=="Сверь время"&&vm.attachments.single().name==csv.name)}
+  ui.onNodeWithContentDescription("Убрать Замеры.csv").performClick()
+  ui.runOnIdle{check(vm.attachments.isEmpty()&&csv.isFile)}
+  ui.onNodeWithContentDescription("Добавить · полный доступ").performClick()
+  ui.onNodeWithText("Полный доступ").performClick()
+  ui.onNodeWithText("Вручную").performClick()
+  ui.runOnIdle{check(vm.approval==Approval.Manual)}
+ }
+
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)

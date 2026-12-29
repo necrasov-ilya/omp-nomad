@@ -3,6 +3,7 @@ package dev.nksv.omp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -21,59 +22,112 @@ import androidx.compose.ui.unit.*
 import org.json.JSONObject
 
 private val paragraphs=Regex("""\n\s*\n+""")
-private val emphasis=Regex("""\*\*([^*\n]+)\*\*""")
 
-@Composable internal fun ThoughtChain(row:Line,running:Boolean){
- var open by rememberSaveable(row.id){mutableStateOf(running)}
- val parts=remember(row.thoughts){row.thoughts.flatMap{it.text.split(paragraphs)}.filter{it.isNotBlank()}}
- if(parts.isEmpty())return
+// Both surfaces use the number of tool starts seen when the explanation arrived.
+// A completion updates its own row; it must not move past a more recent event.
+private sealed interface Event {
+ data class Reason(val thought:Thought):Event
+ data class Action(val index:Int,val step:Step):Event
+}
+
+@Composable private fun events(line:Line,showThoughts:Boolean):List<Event>{
+ val thoughts=if(showThoughts)line.thoughts else emptyList()
+ return remember(line.steps,thoughts){
+  val groups=thoughts.groupBy{it.after}
+  buildList{
+   for(i in -1..line.steps.size){
+    groups[i]?.forEach{add(Event.Reason(it))}
+    if(i in line.steps.indices)add(Event.Action(i,line.steps[i]))
+   }
+  }
+ }
+}
+
+@Composable internal fun ThoughtChain(vm:Pocket,row:Line,running:Boolean){
+ val chain=events(row,vm.showThinking)
+ var open by rememberSaveable(row.id,vm.showSteps){mutableStateOf(running||vm.showSteps)}
+ val lastPlan=remember(row.steps){row.steps.indexOfLast{it.name=="todo"&&it.phase=="done"}}
  Column(Modifier.fillMaxWidth()){
-  Row(Modifier.clip(rounded(12)).clickable(role=Role.Button,onClick=touch{open=!open}).padding(top=10.dp,bottom=10.dp,end=9.dp),
-   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+  Row(Modifier.clip(rounded(12)).clickable(role=Role.Button,onClick=touch{open=!open})
+   .heightIn(min=44.dp).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
    Glyph(R.drawable.ic_brain,Sky,19)
-   Text("Ход решения",color=Ink,fontSize=14.sp,fontWeight=Medium)
-   Text(parts.size.toString(),color=Muted,fontSize=13.sp)
+   Text("Ход решения",Modifier.weight(1f,false),color=Ink,fontSize=14.sp,fontWeight=Medium)
+   Text(if(row.took>=1000)"${row.took/1000} с" else chain.size.toString(),color=Muted,fontSize=13.sp)
    Glyph(R.drawable.ic_chevron_down,Muted,17,mod=Modifier.rotate(if(open)180f else 0f))
   }
-  if(open)parts.forEachIndexed{i,part->ThoughtNode(part,i==0,i==parts.lastIndex,running&&i==parts.lastIndex)}
+  if(open)chain.forEachIndexed{i,event->
+   val first=i==0
+   val last=i==chain.lastIndex
+   when(event){
+    is Event.Reason->{
+     val parts=remember(event.thought.text){event.thought.text.split(paragraphs).filter(String::isNotBlank)}
+     parts.forEachIndexed{j,text->
+      val end=last&&j==parts.lastIndex
+      ThoughtNode(text,first&&j==0,end,running&&end)
+     }
+    }
+    is Event.Action->ActionNode(event.step,first,last,event.index==lastPlan){vm.openJournal(row,event.index)}
+   }
+  }
+ }
+}
+
+@Composable private fun rail(first:Boolean,last:Boolean,center:Dp,gap:Dp):Modifier{
+ val line=Quiet.copy(alpha=.32f)
+ return Modifier.fillMaxWidth().drawBehind{
+  val x=9.5.dp.toPx();val y=center.toPx()
+  if(!first)drawLine(line,Offset(x,0f),Offset(x,y-gap.toPx()),1.25.dp.toPx())
+  if(!last)drawLine(line,Offset(x,y+gap.toPx()),Offset(x,size.height),1.25.dp.toPx())
+ }
+}
+
+@Composable private fun ActionNode(step:Step,first:Boolean,last:Boolean,showPlan:Boolean,onDetails:()->Unit){
+ val tint=when{
+  step.phase=="error"->Alarm
+  !LocalLook.current.colorSteps->Muted
+  step.phase=="done"->Mint
+  step.phase=="run"->Sky
+  else->Quiet
+ }
+ val plan=if(showPlan)remember(step){step.tasks()} else emptyList()
+ Column(rail(first,last,24.dp,13.dp)){
+  Row(Modifier.fillMaxWidth().clip(rounded(10)).clickable(role=Role.Button,onClickLabel="Открыть в журнале",onClick=touch(onDetails))
+   .heightIn(min=48.dp).padding(end=4.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)){
+   Box(Modifier.size(19.dp,48.dp),contentAlignment=Alignment.Center){Glyph(symbol(step),tint,17)}
+   Text(remember(step){summary(step)},Modifier.weight(1f).align(Alignment.CenterVertically),
+    color=if(step.phase=="error")Alarm else Ink,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+   Glyph(R.drawable.ic_chevron_right,Quiet,15,mod=Modifier.align(Alignment.CenterVertically))
+  }
+  if(plan.isNotEmpty())Box(Modifier.padding(start=28.dp,bottom=8.dp)){PlanCard(plan)}
  }
 }
 
 @Composable private fun ThoughtNode(text:String,first:Boolean,last:Boolean,live:Boolean){
- val ink=Ink
- val line=Quiet.copy(alpha=.32f)
  val dot=if(live)Sky else Muted
- val body=remember(text,ink){buildAnnotatedString{
-  var cursor=0
-  for(m in emphasis.findAll(text)){
-   append(text.substring(cursor,m.range.first))
-   withStyle(SpanStyle(fontWeight=Medium,color=ink)){append(m.groupValues[1])}
-   cursor=m.range.last+1
-  }
-  append(text.substring(cursor))
- }}
- Box(Modifier.fillMaxWidth().drawBehind{
-  val x=9.5.dp.toPx();val y=6.dp.toPx()+10.sp.toPx()
-  val r=if(live)4.dp.toPx() else 3.dp.toPx()
-  if(!first)drawLine(line,Offset(x,0f),Offset(x,y-r*1.6f),1.25.dp.toPx())
-  if(!last)drawLine(line,Offset(x,y+r*1.6f),Offset(x,size.height),1.25.dp.toPx())
-  drawCircle(dot,r,Offset(x,y))
+ val body=linkedText(text)
+ val center=with(androidx.compose.ui.platform.LocalDensity.current){6.dp+10.sp.toDp()}
+ Box(rail(first,last,center,6.dp).drawBehind{
+  drawCircle(dot,if(live)4.dp.toPx() else 3.dp.toPx(),Offset(9.5.dp.toPx(),center.toPx()))
  }.padding(start=28.dp,top=6.dp,bottom=8.dp)){
   SelectionContainer{StreamText(body,live,Muted,14.sp,21.sp)}
  }
 }
 
-@Composable internal fun Journal(line:Line,showThoughts:Boolean){
- val groups=remember(line.thoughts,showThoughts){if(showThoughts)line.thoughts.groupBy{it.after} else emptyMap()}
- LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  for(i in -1..line.steps.size){
-   groups[i]?.let{thoughts->item("thought:$i"){
-    Column{
-     Text(if(i<0)"Из истории · время не указано" else "Рассуждения",color=Sky,fontWeight=Medium,fontSize=13.sp)
-     thoughts.forEachIndexed{idx,part->ThoughtNode(part.text,idx==0,idx==thoughts.lastIndex,false)}
+@Composable internal fun Journal(line:Line,showThoughts:Boolean,step:Int){
+ val chain=events(line,showThoughts)
+ val start=if(step<0)0 else chain.indexOfFirst{it is Event.Action&&it.index==step}.coerceAtLeast(0)
+ val state=rememberLazyListState(initialFirstVisibleItemIndex=start)
+ LazyColumn(Modifier.fillMaxWidth(),state,contentPadding=PaddingValues(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  chain.forEachIndexed{i,event->
+   when(event){
+    is Event.Reason->item("thought:$i"){
+     Column{
+      Text(if(event.thought.after<0)"Из истории · время не указано" else "Рассуждения",color=Sky,fontWeight=Medium,fontSize=13.sp)
+      ThoughtNode(event.thought.text,true,true,false)
+     }
     }
-   }}
-   if(i in line.steps.indices)item("step:$i"){ActionPanel(i,line.steps[i])}
+    is Event.Action->item("step:${event.index}"){ActionPanel(event.index,event.step)}
+   }
   }
  }
 }

@@ -110,36 +110,9 @@ import kotlin.math.*
 }
 @Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean){
  val ctx=LocalContext.current
- var expanded by remember{mutableStateOf(vm.showSteps)}
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  if(vm.showThinking&&row.thoughts.isNotEmpty())ThoughtChain(row,running)
-  val plan=remember(row.steps){row.steps.lastOrNull{it.name=="todo"&&it.phase=="done"}?.tasks().orEmpty()}
-  if(plan.isNotEmpty())PlanCard(plan)
-  if(row.steps.isNotEmpty()){
-   val n=row.steps.size
-   Row(Modifier.clip(rounded(9)).clickable{expanded=!expanded}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-    val onlySearch=row.steps.singleOrNull()?.takeIf{it.name=="web_search"}
-    val label=if(onlySearch!=null)onlySearch.searchLabel() else "$n "+when{n%100 in 11..14->"действий";n%10==1->"действие";n%10 in 2..4->"действия";else->"действий"}
-    if(onlySearch!=null){Glyph(R.drawable.ic_globe,if(onlySearch.phase=="error")Alarm else Muted,16);Spacer(Modifier.width(6.dp))}
-    Text(label+if(row.took>=1000)" за "+(row.took/1000).toString()+" с" else "",fontSize=14.sp,color=Muted)
-    Glyph(R.drawable.ic_chevron_down,Muted,17,mod=Modifier.rotate(if(expanded)180f else 0f))
-   }
-   if(expanded||running)for(step in if(expanded)row.steps else row.steps.takeLast(1)){
-    if(step.name=="todo"&&plan.isNotEmpty()&&!expanded&&step.phase=="done")continue
-    Row(Modifier.fillMaxWidth().clip(rounded(10)).clickable{vm.pickedLine=row;vm.sheet="steps"}.padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
-     val status=when{
-      step.phase=="error"->Alarm
-      !LocalLook.current.colorSteps->Muted
-      step.phase=="done"->Mint
-      else->Sky
-     }
-     Glyph(symbol(step),status,17);Spacer(Modifier.width(10.dp))
-     Text(summary(step),Modifier.weight(1f),color=Muted,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-     Glyph(R.drawable.ic_chevron_right,Quiet,15)
-    }
-   }
-  }
-  if(row.body.isNotBlank())Markdown(row.body,running)
+  if(row.steps.isNotEmpty()||vm.showThinking&&row.thoughts.isNotEmpty())ThoughtChain(vm,row,running)
+  if(row.body.isNotBlank())Markdown(row.body,running){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
@@ -157,7 +130,7 @@ import kotlin.math.*
      Round(R.drawable.ic_copy,"Скопировать",Color.Transparent,Muted,39,18){copy(ctx,row.body)}
      Round(R.drawable.ic_share_2,"Поделиться",Color.Transparent,Muted,39,18){share(ctx,row.body)}
     }
-    if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,"Журнал действий",Color.Transparent,Muted,39,19){vm.pickedLine=row;vm.sheet="steps"}
+    if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,"Журнал действий",Color.Transparent,Muted,39,19){vm.openJournal(row)}
     Round(R.drawable.ic_rotate_ccw,"Вставить запрос в поле ввода",Color.Transparent,Muted,39,18){
      vm.active.lines.takeWhile{it.id!=row.id}.lastOrNull{it.who=="user"}?.let{vm.updateDraft(it.body.substringBefore("\n⌁ "))}
     }
@@ -189,33 +162,44 @@ fun summary(s:Step):String{
   SelectionContainer{StreamText(remember(text){AnnotatedString(text)},running,Ink,13.sp,20.sp,Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp),Mono)}
  }
 }
-private val inlineFormat=Regex("\\*\\*[^*\\n]+\\*\\*|\\x60[^\\x60\\n]+\\x60")
-@Composable fun Markdown(s:String,running:Boolean=false){
- val parts=remember(s){s.split("```")}
- parts.forEachIndexed{i,p->
-  val live=running&&i==parts.lastIndex
-  if(i%2==1)CodeBox(p.substringAfter("\n",p).trimEnd(),p.substringBefore("\n","код").take(22),live)
-  else if(p.isNotBlank()){
-   val accent=Sky;val surface=Panel
-   val txt=remember(p,accent,surface){buildAnnotatedString{
-    p.trim().lines().forEachIndexed{idx,l->
-     if(idx>0)append("\n")
-     val head=l.startsWith("#")
-     if(head)pushStyle(SpanStyle(fontWeight=Bold,fontSize=19.sp))
-     val line=if(head)l.trimStart('#',' ') else if(l.startsWith("- "))"• "+l.drop(2) else l
-     var k=0
-     for(m in inlineFormat.findAll(line)){
-      append(line.substring(k,m.range.first))
-      val b=m.value.startsWith("*");val d=if(b)2 else 1
-      withStyle(if(b)SpanStyle(fontWeight=Bold) else SpanStyle(fontFamily=Mono,color=accent,background=surface,fontSize=14.sp)){append(m.value.drop(d).dropLast(d))}
-      k=m.range.last+1
-     }
-     append(line.drop(k))
-     if(head)pop()
+@Composable internal fun Markdown(s:String,running:Boolean,open:(String)->Unit){
+ val parts=remember(s){replyBlocks(s)}
+ var web=0
+ parts.forEachIndexed{i,part->
+  val auto=if(part is ReplyBlock.Fence&&part.isWeb())web++<2 else false
+  ReplyPart(part,running&&i==parts.lastIndex,auto,open)
+ }
+}
+
+@Composable internal fun MarkdownDocument(text:String){
+ val parts=remember(text){replyBlocks(text)}
+ LazyColumn(Modifier.widthIn(max=920.dp).fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  items(parts.size){i->ReplyPart(parts[i],false,true,null)}
+ }
+}
+
+private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equals("svg",true)
+
+@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,auto:Boolean,open:((String)->Unit)?){
+ when(part){
+  is ReplyBlock.Fence->{
+   val chart=part.language.equals("chart",true)
+   val data=if(chart&&part.closed)remember(part.source){readChart(part.source)} else null
+   when{
+    live&&!part.closed&&(chart||part.isWeb())->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+     Glyph(R.drawable.ic_activity,Sky,18)
+     Text(if(chart)"Строю график" else "Готовлю предпросмотр",Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
     }
-   }}
-   SelectionContainer{StreamText(txt,live,Ink,16.sp,24.sp)}
+    data!=null->ChartView(data)
+    part.closed&&part.isWeb()&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),auto)
+    else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
+   }
   }
+  is ReplyBlock.Table->InlineTable(part.rows)
+  is ReplyBlock.FileLink->if(open!=null)Group{
+   Item(fileIcon(part.path.substringAfterLast('.',"")),part.title,part.path.takeUnless{it==part.title}.orEmpty()){open(part.path)}
+  }else Text("${part.title} (${part.path})",color=Ink)
+  is ReplyBlock.Prose->SelectionContainer{StreamText(linkedText(part.text,true),live,Ink,16.sp,24.sp)}
  }
 }
 
@@ -260,6 +244,6 @@ private val inlineFormat=Regex("\\*\\*[^*\\n]+\\*\\*|\\x60[^\\x60\\n]+\\x60")
 @Composable fun Steps(vm:Pocket){
  val r=vm.pickedLine?:return
  val latest=vm.active.lines.find{it.id==r.id}?:r
- Sheet(vm,"Журнал действий"){Journal(latest,vm.showThinking)}
+ Sheet(vm,"Журнал действий"){Journal(latest,vm.showThinking,vm.journalStep)}
 }
 

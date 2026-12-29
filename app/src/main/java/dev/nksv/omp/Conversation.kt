@@ -1,5 +1,6 @@
 package dev.nksv.omp
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -13,6 +14,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
 import kotlin.math.*
@@ -44,6 +47,27 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  onDrawWithContent{
   drawContent()
   drawRect(mask,blendMode=BlendMode.DstIn)
+ }
+}
+
+@Composable private fun UserBubble(vm:Pocket,body:String){
+ // Older chats store attachments as a tail of ⌁ lines. Never treat arbitrary prose as a path.
+ val (message,files)=remember(body){
+  val tail=body.lines().takeLastWhile{line->
+   line.startsWith("⌁ ")&&line.length>2&&line.drop(2).let{it!="."&&it!=".."&&'/' !in it&&'\\' !in it}
+  }
+  body.dropLast(tail.sumOf{it.length+1}.coerceAtMost(body.length)) to tail.map{it.drop(2)}
+ }
+ Column(Modifier.fillMaxWidth(.87f),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)){
+  files.forEach{name->
+   Row(Modifier.pane(Panel,18).clickable(role=Role.Button,onClickLabel="Открыть файл"){vm.openFile(name)}
+    .heightIn(min=48.dp).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+    Glyph(fileIcon(name.substringAfterLast('.',"")),Sky,18)
+    Text(name,Modifier.weight(1f,false),maxLines=2,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=14.sp)
+    Glyph(R.drawable.ic_chevron_right,Muted,16)
+   }
+  }
+  if(message.isNotEmpty())SelectionContainer{Text(message,Modifier.pane(Bubble,22).padding(horizontal=16.dp,vertical=12.dp+RowGap),color=Ink,fontSize=16.sp,lineHeight=23.sp)}
  }
 }
 
@@ -97,9 +121,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
    Column(Modifier.fillMaxWidth()){
     if(index>0)Spacer(Modifier.height(19.dp+RowGap))
     if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
-     Box(Modifier.fillMaxWidth(.87f),contentAlignment=Alignment.CenterEnd){
-      SelectionContainer{Text(r.body,Modifier.pane(Bubble,22).padding(horizontal=16.dp,vertical=12.dp+RowGap),color=Ink,fontSize=16.sp,lineHeight=23.sp)}
-     }
+     UserBubble(vm,r.body)
     }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy)
    }
   }
