@@ -16,7 +16,9 @@ from tempfile import TemporaryDirectory
 PROJECT = Path(__file__).resolve().parents[1]
 MAIN = PROJECT / 'app/src/main'
 CACHE = Path(os.environ.get('OMP_CACHE', PROJECT / '.runtime-cache'))
-ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v3.24'
+RUNTIME = json.loads((PROJECT / 'tools/runtime.json').read_text(encoding='utf-8'))
+ALPINE_VERSION = RUNTIME['alpine']['version']
+ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v' + ALPINE_VERSION.rsplit('.', 1)[0]
 NATIVE = ('https://raw.githubusercontent.com/JulianCodespoti/omp-pulse/'
           '3e5946d7f1851484f1d9928ee88c8efedb17a85f/mobile/android/vendor/proot/arm64-v8a')
 LIBRARIES = {
@@ -132,16 +134,12 @@ def prepare_runtime(abi, offline):
     x64 = abi == 'x86_64'
     arch = 'x86_64' if x64 else 'aarch64'
     binary = 'omp-linux-musl-x64' if x64 else 'omp-linux-musl-arm64'
-    rootfs = f'alpine-minirootfs-3.24.2-{arch}.tar.gz'
+    rootfs = f'alpine-minirootfs-{ALPINE_VERSION}-{arch}.tar.gz'
+    omp = RUNTIME['omp']
     files = {
-        binary: (
-            f'https://github.com/can1357/oh-my-pi/releases/download/v19.8.9/{binary}',
-            'fdec2830049043309c3d3a9ae7942f7e5bb404945834390c7bfc0ff5b4463703' if x64 else
-            '5f932e1f86bcdc42945a37419fe5ad691d510bce813e909c6ff252a9145f63bc'),
-        rootfs: (
-            f'{ALPINE}/releases/{arch}/{rootfs}',
-            'c5ca053cfe1d85c5b96dff8b9bc57045f7f184a30ffb6b65776409ca90388677' if x64 else
-            '9bf70a7f18ea44094cbb5f70c58f9af129c8214745743db0e68e5502cc2ce773'),
+        binary: (f"https://github.com/{omp['repo']}/releases/download/v{omp['version']}/{binary}",
+                 omp['sha256'][abi]),
+        rootfs: (f'{ALPINE}/releases/{arch}/{rootfs}', RUNTIME['alpine']['sha256'][abi]),
     }
     packages = {}
     for entry in json.loads((PROJECT / 'tools/packages.json').read_text(encoding='utf-8')):

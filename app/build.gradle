@@ -2,6 +2,8 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
+def runtimeFile = rootProject.file('tools/runtime.json')
+def runtimePins = new groovy.json.JsonSlurper().parse(runtimeFile)
 def pocketAbi = providers.gradleProperty('pocketAbi').getOrElse('arm64-v8a')
 def supported = ['arm64-v8a', 'x86_64']
 if (pocketAbi != 'universal' && !supported.contains(pocketAbi)) {
@@ -12,7 +14,7 @@ def targets = pocketAbi == 'universal' ? supported : [pocketAbi]
 def configurePacker = { Exec task ->
     def python = System.getProperty('os.name').startsWith('Windows') ? ['py', '-3'] : ['python3']
     task.workingDir(rootProject.projectDir)
-    task.inputs.file(rootProject.file('tools/pack.py'))
+    task.inputs.files(rootProject.file('tools/pack.py'), runtimeFile)
     task.commandLine(python + ['tools/pack.py'])
     // Network access changes how inputs are obtained, not the contents of the image.
     task.environment('OMP_POCKET_OFFLINE', gradle.startParameter.offline.toString())
@@ -61,6 +63,9 @@ android {
         targetSdk 35
         versionCode 6
         versionName "0.1.5"
+        buildConfigField 'String', 'BUNDLED_OMP', groovy.json.JsonOutput.toJson(runtimePins.omp.version)
+        buildConfigField 'String', 'OMP_REPO', groovy.json.JsonOutput.toJson(runtimePins.omp.repo)
+        buildConfigField 'String', 'ALPINE_VERSION', groovy.json.JsonOutput.toJson(runtimePins.alpine.version)
         buildConfigField 'String', 'POCKET_ABI', "\"${pocketAbi}\""
         ndk { abiFilters.addAll(targets) }
     }

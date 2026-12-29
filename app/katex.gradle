@@ -6,7 +6,7 @@ def prepareKaTeX = tasks.register('prepareKaTeX', Exec) {
     description = 'Package the pinned KaTeX renderer and fonts for offline use.'
     def python = System.getProperty('os.name').startsWith('Windows') ? ['py', '-3'] : ['python3']
     workingDir(rootProject.projectDir)
-    inputs.files(rootProject.file('tools/katex.py'), rootProject.file('tools/pack.py'))
+    inputs.files(rootProject.file('tools/katex.py'), rootProject.file('tools/pack.py'), rootProject.file('tools/runtime.json'))
     outputs.dir(mathAssets)
     commandLine(python + ['-B', 'tools/katex.py', mathAssets.get().asFile.absolutePath])
     environment('OMP_POCKET_OFFLINE', gradle.startParameter.offline.toString())
