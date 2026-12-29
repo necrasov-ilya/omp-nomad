@@ -124,7 +124,6 @@ class Pocket(val ctx:Context){
  internal val runs=mutableStateMapOf<String,LiveRun>()
  internal val activeRun get()=runs[active.id]
  val activeBusy get()=activeRun!=null
- val activeLabel get()=activeRun?.label.orEmpty()
  val pending get()=activeRun?.pending
  val busy get()=runs.isNotEmpty()
  val busyLabel get()=if(runs.size==1)runs.values.first().label else "Активные задачи: ${runs.size} из $RunLimit"
@@ -452,11 +451,12 @@ class Pocket(val ctx:Context){
        }
        state.take(frame)
        val now=android.os.SystemClock.uptimeMillis()
-       if(now-last>=55||type=="tool_execution_start"||type=="tool_execution_end"||type=="message_end"||type=="agent_start"){
+       if(now-last>=55||type=="tool_execution_start"||type=="tool_execution_end"||type=="message_end"||
+        type=="agent_start"||type=="auto_retry_start"||type=="response"){
         last=now
         val reply=state.line.redact(keys.values)
-        val thinking=state.thinking
-        scope.launch{publish(run,reply,thinking)}
+        val progress=state.progress
+        scope.launch{publish(run,reply,progress)}
        }
       }
      }
@@ -465,7 +465,7 @@ class Pocket(val ctx:Context){
    finally{
     val stopped=run.pipe.stopped.get()
     val line=state.line
-    val info=when{stopped->"Остановлено";err.isNotBlank()->err;else->line.note}
+    val info=when{stopped->"Остановлено";err.isNotBlank()->err;else->state.failure}
     val result=line.copy(note=info,took=System.currentTimeMillis()-run.startedAt,
      steps=line.steps.map{if(it.phase=="run")it.copy(phase="interrupted")else it}).redact(keys.values)
     runs.remove(chat.id)
@@ -479,14 +479,9 @@ class Pocket(val ctx:Context){
    }
   }
  }
- private fun publish(run:LiveRun,reply:Line,thinking:Boolean){
+ private fun publish(run:LiveRun,reply:Line,progress:String){
   if(runs[run.id]!==run||run.stopping)return
-  run.progress=when{
-   reply.steps.lastOrNull()?.phase=="run"->if(reply.steps.last().name=="web_search")"Ищу в интернете" else "Выполняю действие"
-   thinking->"Рассуждаю"
-   reply.body.isNotEmpty()->"Пишу ответ"
-   else->"В работе"
-  }
+  run.progress=progress
   if(run.reply==reply)return
   run.reply=reply
   if(active.id==run.id)active=active.withReply(reply)
@@ -529,107 +524,4 @@ internal fun Line.redact(secrets:Collection<String>):Line{
   steps=steps.map{step->step.copy(args=step.args.clean(),output=step.output.clean(),plan=step.plan.map{phase->
    PlanPhase(phase.name.clean(),phase.tasks.map{PlanTask(it.text.clean(),it.status.clean())})
   })})
-}
-
-class Collector(initial:Line,private val showThinking:Boolean=false){
- private var result=initial
- private val body=StringBuilder(initial.body)
- private var past=""
- private val thoughts=mutableListOf<Thought>()
- private var roundStart=0
- private var roundOffset=0
- private var remaining=100_000
- private var blockOffset=0
- private val block=StringBuilder()
- var thinking=false;private set
- val line:Line get(){
-  val parts=if(block.isEmpty())thoughts.toList() else thoughts+Thought(block.toString(),blockOffset)
-  return result.copy(body=body.toString(),thoughts=parts)
- }
- private fun commitBlock(text:String=block.toString(),after:Int=blockOffset){
-  if(text.isNotBlank()&&remaining>0){
-   val part=text.trim().take(remaining)
-   thoughts.add(Thought(part,after))
-   remaining-=part.length
-  }
-  block.clear()
-  thinking=false
- }
- fun take(j:JSONObject){
-  val msg=j.optJSONObject("message")
-  when(j.optString("type")){
-   "message_start"->if(msg?.optString("role")=="assistant"){
-    past=if(body.isBlank())"" else body.toString().trimEnd()+"\n\n"
-    if(thinking)commitBlock()
-    roundStart=thoughts.size
-    roundOffset=result.steps.size
-   }
-   "message_update"->{
-    val d=j.optJSONObject("assistantMessageEvent")?:return
-    when(d.optString("type")){
-     "text_delta"->{
-      if(thinking)commitBlock()
-      if(body.length<400000)body.append(d.optString("delta").take(400000-body.length))
-     }
-     "thinking_start","thinking_delta","thinking_end"->if(showThinking){
-      val type=d.optString("type")
-      if(type=="thinking_start"&&thinking)commitBlock()
-      if(!thinking){blockOffset=result.steps.size;thinking=true}
-      if(type=="thinking_delta")block.append(d.optString("delta").take(remaining-block.length))
-      if(type=="thinking_end")commitBlock(d.optString("content").ifBlank{block.toString()})
-     }
-    }
-   }
-   "message_end"->if(msg?.optString("role")=="assistant"){
-    val blocks=msg.optJSONArray("content").objects{it}
-    val content=blocks.mapNotNull{when{
-     it.optString("type")=="text"->it.optString("text")
-     it.optString("type")=="thinking"&&it.optBoolean("narration")->it.optString("thinking")
-     else->null
-    }}.joinToString("\n")
-    if(content.isNotBlank())body.clear().append((past+content).take(400000))
-    if(thinking)commitBlock()
-    // The final message replaces, rather than duplicates, this round's deltas.
-    // Preserve positions observed before the final (possibly delayed) envelope.
-    if(showThinking&&blocks.any{it.optString("type")=="thinking"||it.optString("type")=="redactedThinking"}){
-     val streamed=thoughts.subList(roundStart,thoughts.size)
-     val offsets=streamed.map{it.after}
-     remaining+=streamed.sumOf{it.text.length}
-     streamed.clear()
-     var i=0
-     for(b in blocks)if(b.optString("type")=="thinking"&&!b.optBoolean("narration")){
-      commitBlock(b.optString("thinking"),offsets.getOrNull(i++)?:roundOffset)
-     }
-    }
-    roundStart=thoughts.size
-    result=result.copy(tokens=result.tokens+(msg.optJSONObject("usage")?.optInt("totalTokens")?:0),
-     note=if(msg.optString("stopReason")=="error")msg.optString("errorMessage","Ошибка провайдера") else result.note)
-   }
-   "tool_execution_start"->{
-    if(thinking)commitBlock()
-    result=result.copy(steps=result.steps+Step(j.optString("toolCallId"),j.optString("toolName"),j.optJSONObject("args")?.toString(2)?.take(10000)?:""))
-    roundOffset=result.steps.size
-   }
-   "tool_execution_end"->{
-    val payload=j.optJSONObject("result")
-    val text=payload?.optJSONArray("content").objects{it.optString("text")}.joinToString("\n").take(20000)
-    result=result.copy(steps=result.steps.map{step->
-     if(step.id!=j.optString("toolCallId"))return@map step
-     val plan=if(step.name=="todo")payload?.optJSONObject("details")?.optJSONArray("phases").objects(PlanPhase::read) else emptyList()
-     val details=if(step.name=="web_search")payload?.optJSONObject("details") else null
-     val provider=details?.optJSONObject("response")?.optString("provider").orEmpty()
-     // OMP returns failed searches as a normal tool result with details.error.
-     val failed=j.optBoolean("isError")||!details?.optString("error").isNullOrBlank()
-     step.copy(output=text,phase=if(failed)"error" else "done",provider=provider,plan=plan)
-    })
-   }
-   "command_output"->body.append(j.optString("text").take(400000-body.length))
-   "response"->if(body.isBlank()){
-    val data=j.optJSONObject("data")
-    val message=if(j.optString("command")=="compact")data?.optString("summary").orEmpty().ifBlank{"Контекст сжат"}
-     else data?.optString("message").orEmpty().ifBlank{"Команда выполнена"}
-    body.clear().append(message.take(400000))
-   }
-  }
- }
 }

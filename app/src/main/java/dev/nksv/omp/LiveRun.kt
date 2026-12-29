@@ -14,7 +14,7 @@ internal class LiveRun(chat:ThreadData,val slot:Int){
  val token=uuid()
  val pipe=Pipe()
  var reply:Line?=null
- var progress by mutableStateOf("Запускаю OMP")
+ var progress by mutableStateOf("Запускаю")
  private val queue=ArrayDeque<JSONObject>()
  var pending by mutableStateOf<JSONObject?>(null);private set
  var deferred by mutableStateOf(false)

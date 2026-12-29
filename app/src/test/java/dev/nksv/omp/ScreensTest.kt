@@ -271,20 +271,40 @@ class ScreensTest {
   vm.runs[run.id]=run
   vm.toggle("thinking",true)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
-  val feed=ui.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Пишу ответ")))
-  val status=ui.onNodeWithText("Пишу ответ")
+  val feed=ui.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Строка текста",substring=true)))
+  val status=ui.onNodeWithContentDescription("Активные задачи")
+  val header=status.getUnclippedBoundsInRoot()
   ui.runOnIdle{
    run.progress="Пишу ответ"
    vm.active=vm.active.withReply(initial.copy(body=initial.body+"Поступил текст\n".repeat(8),thoughts=listOf(Thought("Открываю файлы",0))))
   }
-  status.assertIsDisplayed()
+  status.assertTextContains("Пишу ответ").assertIsDisplayed()
+  val text=ui.onNodeWithText("Поступил текст",substring=true)
+  check(text.getUnclippedBoundsInRoot().bottom<feed.getUnclippedBoundsInRoot().bottom)
+  ui.runOnIdle{
+   vm.updateDraft("Следующий вопрос\nс продолжением")
+   run.progress="Рассуждаю"
+  }
+  status.assertTextContains("Рассуждаю")
+  check(header==status.getUnclippedBoundsInRoot())
+  ui.runOnIdle{vm.updateDraft("")}
   feed.performTouchInput{swipeDown()}
   val end=ui.onNodeWithContentDescription("В конец")
   end.assertIsDisplayed()
   ui.runOnIdle{vm.active=vm.active.withReply(initial.copy(body=initial.body+"Новая строка\n".repeat(20)))}
   end.assertIsDisplayed()
   save("Reading")
+  val tail=ui.onNodeWithText("Новая строка",substring=true)
+  val before=tail.getUnclippedBoundsInRoot().top
+  ui.mainClock.autoAdvance=false
   end.performClick()
+  ui.mainClock.advanceTimeBy(80)
+  val moving=tail.getUnclippedBoundsInRoot().top
+  ui.mainClock.autoAdvance=true
+  val after=tail.getUnclippedBoundsInRoot().top
+  check(before>moving&&moving>after){"Смещения: $before, $moving, $after"}
+  end.assertDoesNotExist()
+  check(tail.getUnclippedBoundsInRoot().bottom<feed.getUnclippedBoundsInRoot().bottom)
   val plan=listOf(PlanPhase("Подготовка",listOf(PlanTask("Проверить папку","completed"),PlanTask("Прочитать конфигурацию","in_progress"))))
   val steps=listOf(Step("a","todo","{\"op\":\"init\"}","План","done",plan=plan),Step("b","read","{\"path\":\"app/build.gradle\"}","versionName \"0.1.3\"","done"))
   val line=Line("agent","Сверил версию в конфигурации.",steps=steps,thoughts=listOf(Thought("Проверю версию и файлы проекта.",0),Thought("В папке приложения есть файл сборки.",1),Thought("Сверяю номер версии.",2)))
@@ -301,18 +321,38 @@ class ScreensTest {
   ui.onNodeWithText("Результат").assertIsDisplayed()
   save("Journal",true)
  }
+ @Test fun headerMeterTracksOnlyTheSelectedChatAndNeverShowsAnInFlightFailure(){
+  val vm=Pocket(ui.activity)
+  val row=Line("agent","Ответ",tokens=95000,note="ECONNRESET",usage=ContextUsage(12480,65536))
+  val first=ThreadData(lines=listOf(row),running=true)
+  val other=ThreadData(lines=listOf(Line("agent","Ещё один чат",usage=ContextUsage(700,32768))))
+  vm.active=first;vm.chats=listOf(first,other)
+  vm.runs[first.id]=LiveRun(first,1)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val meter=ui.onNodeWithContentDescription("Заполнение контекста")
+  ui.onNodeWithText("ECONNRESET").assertDoesNotExist()
+  meter.performClick()
+  ui.onNodeWithText("12 480 из 65 536 токенов").assertIsDisplayed()
+  ui.runOnIdle{vm.open(other)}
+  ui.onNodeWithText("12 480 из 65 536 токенов").assertDoesNotExist()
+  meter.performClick()
+  ui.onNodeWithText("700 из 32 768 токенов").assertIsDisplayed()
+  ui.runOnIdle{vm.runs.clear();vm.open(first)}
+  ui.onNodeWithText("ECONNRESET").assertIsDisplayed()
+  ui.onNodeWithText("Контекст 19%").assertIsDisplayed()
+ }
  @Test fun eventsShareOneCollapsibleChainAndOpenTheirOwnDetails(){
   val vm=Pocket(ui.activity)
   val row=Line("agent","Сверено.",steps=listOf(
    Step("a","read","{\"path\":\"one.kt\"}","первый раздел\n".repeat(90),"done"),
    Step("b","write","{\"path\":\"two.kt\"}","Файл сохранён","done")),
-   thoughts=listOf(Thought("Ищу исходник",0),Thought("Обновляю пример",1),Thought("Проверяю итог",2)))
+   thoughts=listOf(Thought("Ищу исходник",0),Thought("Сейчас добавлю пример.",1,true),Thought("Обновляю пример",1),Thought("Проверяю итог",2)))
   vm.active=ThreadData(lines=listOf(row))
   vm.toggle("thinking",true)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   val header=ui.onNodeWithText("Ход решения")
   header.performClick()
-  val order=listOf("Ищу исходник","Чтение  one.kt","Обновляю пример","Запись  two.kt","Проверяю итог")
+  val order=listOf("Ищу исходник","Чтение  one.kt","Сейчас добавлю пример.","Обновляю пример","Запись  two.kt","Проверяю итог")
   val positions=order.map{ui.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top}
   check(positions.zipWithNext().all{(a,b)->a<b})
   header.performClick()
@@ -323,6 +363,7 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Закрыть").performClick()
   ui.runOnIdle{vm.toggle("thinking",false)}
   ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
+  ui.onNodeWithText("Сейчас добавлю пример.").assertIsDisplayed()
   ui.onNodeWithText("Запись  two.kt").assertIsDisplayed()
  }
  @Test fun chartAndSourceLinksSurviveTheFinalMessage(){

@@ -75,7 +75,8 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  val rows=if(vm.filter.isBlank())vm.active.lines else vm.active.lines.filter{it.body.contains(vm.filter,true)}
  val list=rememberLazyListState()
  val scope=rememberCoroutineScope()
- val smooth=LocalLook.current.motion==Motion.FULL
+ val motion=LocalLook.current.motion
+ val smooth=motion==Motion.FULL
  val gesture=remember{object:NestedScrollConnection{
   override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset{
    if(source==NestedScrollSource.UserInput&&available.y>0f&&list.canScrollBackward)setFollow(false)
@@ -130,7 +131,10 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  }
  if(!follow&&list.canScrollForward)Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
   Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
-   scope.launch{list.scrollToItem(rows.size);setFollow(true)}
+   scope.launch{
+    if(motion==Motion.OFF)list.scrollToItem(rows.size) else list.animateScrollToItem(rows.size)
+    setFollow(true)
+   }
   }
  }
 }

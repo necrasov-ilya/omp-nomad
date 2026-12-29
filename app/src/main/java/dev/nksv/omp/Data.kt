@@ -117,15 +117,27 @@ data class Step(val id:String,val name:String,val args:String,val output:String=
  companion object {fun read(j:JSONObject)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run")"interrupted" else it},j.optString("provider"),j.optJSONArray("plan").objects(PlanPhase::read))}
 }
 // Number of tool starts before this provider block. Older archives have no ordering information.
-data class Thought(val text:String,val after:Int)
-data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thoughts:List<Thought> = emptyList()){
+data class Thought(val text:String,val after:Int,val narration:Boolean=false)
+
+// Usage is a snapshot of the session, not the sum of each assistant turn's billable tokens.
+data class ContextUsage(val tokens:Int,val contextWindow:Int){
+ companion object {
+  fun read(j:JSONObject):ContextUsage?{
+   val tokens=j.optInt("tokens",-1)
+   val window=j.optInt("contextWindow")
+   return if(tokens>=0&&window>0)ContextUsage(tokens,window) else null
+  }
+ }
+}
+data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thoughts:List<Thought> = emptyList(),val usage:ContextUsage?=null){
  fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id,
-  "thoughts" to if(thoughts.isEmpty())null else JSONArray(thoughts.map{json("text" to it.text,"after" to it.after)}))
+  "contextUsage" to usage?.let{json("tokens" to it.tokens,"contextWindow" to it.contextWindow)},
+  "thoughts" to if(thoughts.isEmpty())null else JSONArray(thoughts.map{json("text" to it.text,"after" to it.after,"narration" to it.narration.takeIf{v->v})}))
  companion object {
   fun read(j:JSONObject):Line{
-   val thoughts=if(j.has("thoughts"))j.optJSONArray("thoughts").objects{Thought(it.optString("text"),it.optInt("after",-1))}
+   val thoughts=if(j.has("thoughts"))j.optJSONArray("thoughts").objects{Thought(it.optString("text"),it.optInt("after",-1),it.optBoolean("narration"))}
     else listOfNotNull(j.optString("thinking").takeIf{it.isNotBlank()}?.let{Thought(it,-1)})
-   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()),thoughts)
+   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()),thoughts,j.optJSONObject("contextUsage")?.let(ContextUsage::read))
   }
  }
 }

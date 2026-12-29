@@ -111,20 +111,15 @@ import kotlin.math.*
 @Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean){
  val ctx=LocalContext.current
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  if(row.steps.isNotEmpty()||vm.showThinking&&row.thoughts.isNotEmpty())ThoughtChain(vm,row,running)
+  if(row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking})ThoughtChain(vm,row,running)
   if(row.body.isNotBlank())Markdown(row.body,running){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
     TextButton(onClick=touch{run.deferred=false}){Text("Ответить OMP",color=Sky)}
-   }else Row(Modifier.heightIn(min=24.dp),verticalAlignment=Alignment.CenterVertically){
-    CircularProgressIndicator(modifier=Modifier.size(14.dp),color=Sky,strokeWidth=1.7.dp)
-    Spacer(Modifier.width(9.dp))
-    Text(vm.activeLabel,fontSize=14.sp,color=Muted)
    }
-  }
-  if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
-  if(!running){
+  }else{
+   if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
     if(row.body.isNotBlank()){
      Round(R.drawable.ic_copy,"Скопировать",Color.Transparent,Muted,39,18){copy(ctx,row.body)}
