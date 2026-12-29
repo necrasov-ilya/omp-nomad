@@ -166,7 +166,8 @@ def prepare_runtime(offline):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--offline', action='store_true', help='Use verified cached files only')
+    parser.add_argument('--offline', action='store_true', help='Use verified cached files only',
+                        default=os.environ.get('OMP_POCKET_OFFLINE') == 'true')
     parser.add_argument('--sources', action='store_true', help='Only prepare source archives for distribution')
     args = parser.parse_args()
     if args.sources:
