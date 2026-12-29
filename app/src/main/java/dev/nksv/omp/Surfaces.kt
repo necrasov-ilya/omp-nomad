@@ -70,7 +70,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
    val shade=if(Ground.luminance()<.5f&&!solidInk)Blue else Ink
    depth(curve,shade,3.dp,3.dp).clip(shape).background(color)
   }
-  Finish.PAPER,Finish.LINEN,Finish.NACRE,Finish.PRISM->
+  Finish.PAPER,Finish.NACRE->
    clip(shape).background(color).materialCoat(style,if(solidInk).42f else 1f)
   Finish.SIGNAL->{
    val mark=if(solidInk)OnBlue else Blue

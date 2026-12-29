@@ -1,6 +1,5 @@
 package dev.nksv.omp
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -15,9 +14,8 @@ import androidx.compose.ui.unit.*
 
 @Composable fun AgentSettings(vm:Pocket){
  var tab by rememberSaveable{mutableIntStateOf(0)}
- BackHandler{vm.panel="settings"}
  Column(Modifier.fillMaxSize()){
-  Head("Агент OMP",onBack={vm.panel="settings"})
+  Head("Агент OMP",onBack={vm.panel=""})
   Box(Modifier.padding(horizontal=18.dp)){
    ChoiceBar(listOf("Память","Слова","Контекст"),tab){tab=it}
   }

@@ -12,17 +12,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.unit.dp
 import kotlin.math.*
 import kotlin.random.Random
-
-// One transparent raster per material, independent of the selected palette and the size of
-// the view. Hardware and software draws use the same repeating shader below the content.
-private fun tile(side:Int,paint:(Bitmap,Int)->Unit):ShaderBrush{
- val image=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888)
- paint(image,side)
- return ShaderBrush(ImageShader(image.asImageBitmap(),TileMode.Repeated,TileMode.Repeated))
-}
 
 // A stamp crossing either edge continues on the opposite side, including at the four corners.
 private fun Canvas.stamp(path:Stamp,paint:Paint,x:Float,y:Float,reach:Float){
@@ -36,7 +27,9 @@ private fun Canvas.stamp(path:Stamp,paint:Paint,x:Float,y:Float,reach:Float){
  }
 }
 
-private val paper by lazy{tile(384){image,side->
+private val paper by lazy{
+ val side=384
+ val image=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888)
  val rng=Random(72)
  val grain=rng.nextBytes(side*side)
  val pixels=IntArray(grain.size)
@@ -72,23 +65,8 @@ private val paper by lazy{tile(384){image,side->
   paint.color=if(rng.nextBoolean())0x32FFF4DB else 0x38231608
   canvas.stamp(fiber,paint,x,y,half+3f)
  }
-}}
-
-private val linen by lazy{tile(256){image,side->
- val rng=Random(48)
- val warp=IntArray(side/4){rng.nextInt(-8,9)}
- val weft=IntArray(side/4){rng.nextInt(-8,9)}
- val yarn=intArrayOf(-34,29,17,-15)
- val pixels=IntArray(side*side){i->
-  val x=i%side
-  val y=i/side
-  // Two over, two under, with the crossover advancing one thread per row.
-  val thread=if((x/4+y/4)%4<2)yarn[x%4]+warp[x/4] else yarn[y%4]+weft[y/4]
-  val n=thread+rng.nextInt(-7,8)
-  (abs(n) shl 24) or (if(n>0)0x00EBF6FF else 0x00080E1D)
- }
- image.setPixels(pixels,0,side,0,0,side,side)
-}}
+ ShaderBrush(ImageShader(image.asImageBitmap(),TileMode.Repeated,TileMode.Repeated))
+}
 
 private fun Modifier.nacre(dark:Boolean,strength:Float)=drawWithCache{
  val tilt=Offset(size.width*.72f,-size.height*.58f)
@@ -105,40 +83,12 @@ private fun Modifier.nacre(dark:Boolean,strength:Float)=drawWithCache{
 
 @Composable internal fun Modifier.materialCoat(style:Finish=LocalLook.current.finish,strength:Float=1f):Modifier{
  val opacity=if(LocalLook.current.highContrast)strength*.36f else strength
- val texture=when(style){
-  Finish.PAPER->paper
-  Finish.LINEN->linen
-  Finish.NACRE->return nacre(Ground.luminance()<.5f,opacity)
-  Finish.PRISM->return facets(Blue,Violet,Ground.luminance()<.5f,opacity)
-  else->return this
- }
- return drawBehind{
-  val zoom=density/2.5f
-  scale(zoom,pivot=Offset.Zero){drawRect(texture,size=Size(size.width/zoom,size.height/zoom),alpha=opacity)}
- }
-}
-
-private fun Modifier.facets(accent:Color,partner:Color,dark:Boolean,strength:Float)=drawWithCache{
- val w=size.width
- val h=size.height
- val depth=minOf(h,160.dp.toPx())
- val span=minOf(w*.6f,depth*2.6f)
- val crown=Path().apply{
-  moveTo(0f,0f);lineTo(span,0f);lineTo(span*.31f,depth*.69f);lineTo(0f,depth*.44f);close()
- }
- val cut=Path().apply{
-  moveTo(0f,0f);lineTo(span*.31f,depth*.69f);lineTo(0f,depth);close()
- }
- val bevel=Path().apply{
-  moveTo(w,h-depth);lineTo(w,h);lineTo(w-span,h);lineTo(w-span*.38f,h-depth*.6f);close()
- }
- val flash=Path().apply{
-  moveTo(w,h-depth);lineTo(w-span*.38f,h-depth*.6f);lineTo(w,h-depth*.2f);close()
- }
- onDrawBehind{
-  drawPath(crown,Color.White,(if(dark).085f else .38f)*strength)
-  drawPath(cut,accent,.15f*strength)
-  drawPath(bevel,partner,.14f*strength)
-  drawPath(flash,Color.White,(if(dark).09f else .44f)*strength)
+ return when(style){
+  Finish.PAPER->drawBehind{
+   val zoom=density/2.5f
+   scale(zoom,pivot=Offset.Zero){drawRect(paper,size=Size(size.width/zoom,size.height/zoom),alpha=opacity)}
+  }
+  Finish.NACRE->nacre(Ground.luminance()<.5f,opacity)
+  else->this
  }
 }

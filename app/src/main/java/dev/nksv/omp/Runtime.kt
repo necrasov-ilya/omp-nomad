@@ -289,6 +289,11 @@ class Pipe {
      if(line.length>1_100_000)error("Слишком большой ответ OMP")
      val a=runCatching{JSONObject(line)}.getOrNull()?:continue
      val t=a.optString("type")
+     // The last stats response may arrive after session_settled, while stdout drains.
+     if(t=="response"&&a.optString("id")=="usage"){
+      if(a.optBoolean("success"))handler(a)
+      continue
+     }
      if(finished)continue
      when(t){
       "ready"->if(!sent){
@@ -311,10 +316,16 @@ class Pipe {
       }
       "session_settled"->if(sent&&!compact&&!slashCompact)finished=true
       "prompt_result"->if(!compact&&!slashCompact){
-       if(a.optString("status")=="error")error=a.optJSONObject("error")?.optString("message")?:"Ошибка модели"
+       // A yield can precede OMP's automatic recovery. Settle the attempt with the collector.
+       handler(a)
        if(a.optBoolean("sessionSettled"))finished=true
       }
       else->handler(a)
+     }
+     if(!stopped.get()&&(t=="agent_start"||t=="auto_compaction_end"||
+       t=="message_end"&&a.optJSONObject("message")?.optString("role")=="assistant"||
+       finished&&localAck)){
+      write(json("type" to "get_session_stats","id" to "usage"))
      }
      if(finished){
       output=null

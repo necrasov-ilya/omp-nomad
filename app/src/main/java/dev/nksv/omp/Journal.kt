@@ -31,9 +31,8 @@ private sealed interface Event {
 }
 
 @Composable private fun events(line:Line,showThoughts:Boolean):List<Event>{
- val thoughts=if(showThoughts)line.thoughts else emptyList()
- return remember(line.steps,thoughts){
-  val groups=thoughts.groupBy{it.after}
+ return remember(line.steps,line.thoughts,showThoughts){
+  val groups=line.thoughts.filter{it.narration||showThoughts}.groupBy{it.after}
   buildList{
    for(i in -1..line.steps.size){
     groups[i]?.forEach{add(Event.Reason(it))}
@@ -63,7 +62,7 @@ private sealed interface Event {
      val parts=remember(event.thought.text){event.thought.text.split(paragraphs).filter(String::isNotBlank)}
      parts.forEachIndexed{j,text->
       val end=last&&j==parts.lastIndex
-      ThoughtNode(text,first&&j==0,end,running&&end)
+      ThoughtNode(text,first&&j==0,end,running&&end&&row.body.isEmpty(),event.thought.narration)
      }
     }
     is Event.Action->ActionNode(event.step,first,last,event.index==lastPlan){vm.openJournal(row,event.index)}
@@ -102,14 +101,14 @@ private sealed interface Event {
  }
 }
 
-@Composable private fun ThoughtNode(text:String,first:Boolean,last:Boolean,live:Boolean){
- val dot=if(live)Sky else Muted
+@Composable private fun ThoughtNode(text:String,first:Boolean,last:Boolean,live:Boolean,narration:Boolean){
+ val dot=if(live||narration)Sky else Muted
  val body=linkedText(text)
  val center=with(androidx.compose.ui.platform.LocalDensity.current){6.dp+10.sp.toDp()}
  Box(rail(first,last,center,6.dp).drawBehind{
   drawCircle(dot,if(live)4.dp.toPx() else 3.dp.toPx(),Offset(9.5.dp.toPx(),center.toPx()))
  }.padding(start=28.dp,top=6.dp,bottom=8.dp)){
-  SelectionContainer{StreamText(body,live,Muted,14.sp,21.sp)}
+  SelectionContainer{StreamText(body,live,if(narration)Ink else Muted,14.sp,21.sp)}
  }
 }
 
@@ -122,8 +121,8 @@ private sealed interface Event {
    when(event){
     is Event.Reason->item("thought:$i"){
      Column{
-      Text(if(event.thought.after<0)"Из истории · время не указано" else "Рассуждения",color=Sky,fontWeight=Medium,fontSize=13.sp)
-      ThoughtNode(event.thought.text,true,true,false)
+      Text(when{event.thought.narration->"Комментарий";event.thought.after<0->"Из истории · время не указано";else->"Рассуждения"},color=Sky,fontWeight=Medium,fontSize=13.sp)
+      ThoughtNode(event.thought.text,true,true,false,event.thought.narration)
      }
     }
     is Event.Action->item("step:${event.index}"){ActionPanel(event.index,event.step)}

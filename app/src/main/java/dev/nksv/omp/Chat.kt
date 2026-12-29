@@ -111,20 +111,15 @@ import kotlin.math.*
 @Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean){
  val ctx=LocalContext.current
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  if(row.steps.isNotEmpty()||vm.showThinking&&row.thoughts.isNotEmpty())ThoughtChain(vm,row,running)
+  if(row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking})ThoughtChain(vm,row,running)
   if(row.body.isNotBlank())Markdown(row.body,running){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
     TextButton(onClick=touch{run.deferred=false}){Text("Ответить OMP",color=Sky)}
-   }else Row(Modifier.heightIn(min=24.dp),verticalAlignment=Alignment.CenterVertically){
-    CircularProgressIndicator(modifier=Modifier.size(14.dp),color=Sky,strokeWidth=1.7.dp)
-    Spacer(Modifier.width(9.dp))
-    Text(vm.activeLabel,fontSize=14.sp,color=Muted)
    }
-  }
-  if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
-  if(!running){
+  }else{
+   if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
     if(row.body.isNotBlank()){
      Round(R.drawable.ic_copy,"Скопировать",Color.Transparent,Muted,39,18){copy(ctx,row.body)}
@@ -183,13 +178,17 @@ private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equa
 @Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,auto:Boolean,open:((String)->Unit)?){
  when(part){
   is ReplyBlock.Fence->{
+   val interactive=open!=null&&part.language.equals("interactive",true)
+   val math=part.language.equals("math",true)||part.language.equals("latex",true)
    val chart=part.language.equals("chart",true)
    val data=if(chart&&part.closed)remember(part.source){readChart(part.source)} else null
    when{
-    live&&!part.closed&&(chart||part.isWeb())->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+    live&&!part.closed&&(interactive||math||chart||part.isWeb())->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      Glyph(R.drawable.ic_activity,Sky,18)
-     Text(if(chart)"Строю график" else "Готовлю предпросмотр",Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
+     Text(when{math->"Набираю формулу";chart->"Строю график";else->"Готовлю предпросмотр"},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
     }
+    part.closed&&interactive&&part.source.isNotBlank()->InteractiveFigure(part.source)
+    part.closed&&math&&part.source.isNotBlank()->MathBlock(part.source)
     data!=null->ChartView(data)
     part.closed&&part.isWeb()&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),auto)
     else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
@@ -199,7 +198,7 @@ private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equa
   is ReplyBlock.FileLink->if(open!=null)Group{
    Item(fileIcon(part.path.substringAfterLast('.',"")),part.title,part.path.takeUnless{it==part.title}.orEmpty()){open(part.path)}
   }else Text("${part.title} (${part.path})",color=Ink)
-  is ReplyBlock.Prose->SelectionContainer{StreamText(linkedText(part.text,true),live,Ink,16.sp,24.sp)}
+  is ReplyBlock.Prose->MathProse(part.text,live)
  }
 }
 
@@ -225,7 +224,7 @@ private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equa
    Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
    Item(R.drawable.ic_brain,"Рассуждения",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
    Item(R.drawable.ic_layers,"Провайдеры"){vm.tab=1;vm.sheet=""}
-   Item(R.drawable.ic_settings,"Настройки"){vm.panel="settings";vm.sheet=""}
+   Item(R.drawable.ic_settings,"Настройки"){vm.tab=2;vm.sheet=""}
    if(!vm.activeBusy&&vm.chats.any{it.id==a.id}){
     Rule()
     Item(R.drawable.ic_trash_2,"Удалить чат",tint=Alarm,arrow=false){vm.pendingDelete=a;vm.sheet=""}

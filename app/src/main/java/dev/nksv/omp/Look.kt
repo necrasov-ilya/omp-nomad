@@ -30,9 +30,7 @@ internal enum class Finish(val title:String,val corners:Corners,val spacing:Spac
  BRUTAL("Брутализм",Corners.SMALL,Spacing.NORMAL),
  PAPER("Бумага",Corners.MEDIUM,Spacing.LOOSE),
  SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT),
- LINEN("Лён",Corners.MEDIUM,Spacing.NORMAL),
- NACRE("Перламутр",Corners.ROUND,Spacing.NORMAL),
- PRISM("Призма",Corners.SMALL,Spacing.NORMAL)
+ NACRE("Перламутр",Corners.ROUND,Spacing.NORMAL)
 }
 internal enum class Glass(val title:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
 internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
