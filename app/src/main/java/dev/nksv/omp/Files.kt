@@ -67,15 +67,11 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
  var rows by remember(home){mutableStateOf<List<File>?>(null)}
  LaunchedEffect(home,vm.filesKey){rows=withContext(Dispatchers.IO){projectEntries(home)}}
  Column(Modifier.fillMaxSize()){
-  Head("Файлы проекта",onBack={vm.panel=""}){Round(R.drawable.ic_plus,"Добавить файл"){if(vm.active.demo)vm.newChat();importer()}}
+  Head("Файлы проекта",onBack={vm.panel=""}){Round(R.drawable.ic_plus,"Добавить файл",onTap=importer)}
   Column(Modifier.padding(horizontal=18.dp)){
-   if(vm.active.demo){
-    Message("Это локальный пример","У примера нет рабочей папки. Начните новый чат и добавьте собственные файлы.")
-    Primary("Новый чат"){vm.newChat()}
-   }else{
     Field(q,"Поиск в проекте",R.drawable.ic_search){q=it}
     Row(Modifier.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-     Text(vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
+     Text(vm.project?.name?:vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
      Round(R.drawable.ic_refresh_cw,"Обновить список",Color.Transparent,Muted,40,18){vm.filesKey++}
     }
     val files=rows?.filter{it.relativeTo(home).path.contains(q.trim(),true)}
@@ -83,7 +79,7 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
      files==null->CircularProgressIndicator(color=Sky)
      files.isEmpty()&&q.isNotBlank()->Message("Ничего не найдено","Проверьте название файла")
      files.isEmpty()->{
-      Message("Здесь будут файлы чата","Добавьте файл с телефона или попросите OMP создать его. Исходные файлы на телефоне сохранятся.")
+      Message("Пока нет файлов","Добавьте файл с телефона или попросите OMP создать его. Исходные файлы на телефоне сохранятся.")
       Primary("Добавить файл",icon=R.drawable.ic_paperclip){importer()}
      }
      else->LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -95,7 +91,6 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
       item{Text("Локальная копия  ·  до 600 файлов без .git и node_modules",fontSize=12.sp,color=Quiet,modifier=Modifier.padding(vertical=10.dp))}
      }
     }
-   }
   }
  }
 }

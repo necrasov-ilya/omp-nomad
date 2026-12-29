@@ -45,7 +45,6 @@ import java.util.Locale
 import kotlin.math.*
 
 @Composable fun Chat(vm:Pocket,drawer:()->Unit,dictate:()->Unit){
- val demo=vm.active.demo
  fun models(){if(vm.accounts.isEmpty())vm.tab=1 else vm.pickModels()}
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  Column(Modifier.fillMaxSize()){
@@ -55,8 +54,8 @@ import kotlin.math.*
     Row(Modifier.clip(CircleShape).clickable(onClick=touch{models()}).padding(8.dp,6.dp),verticalAlignment=Alignment.CenterVertically){
      val m=vm.current
      Column(Modifier.weight(1f,false),horizontalAlignment=Alignment.CenterHorizontally){
-      Text(when{demo->"Пример";m==null->"Выбрать модель";else->shortModel(m.name)},maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=15.sp,fontWeight=Medium)
-      if(!demo&&m!=null)Text(vendor(m.source).name+if(vm.effort!="inherit")"  ·  "+levels[vm.effort] else "",color=Muted,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+      Text(if(m==null)"Выбрать модель" else shortModel(m.name),maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=15.sp,fontWeight=Medium)
+      if(m!=null)Text(vendor(m.source).name+if(vm.effort!="inherit")"  ·  "+levels[vm.effort] else "",color=Muted,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      }
      Spacer(Modifier.width(4.dp));Glyph(R.drawable.ic_chevron_down,Muted,15)
     }
@@ -64,6 +63,14 @@ import kotlin.math.*
    Row(Modifier.clip(CircleShape).background(Surface2).border(1.dp,LineColor,CircleShape)){
     Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,46,20){vm.newChat()}
     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,46,21){vm.sheet="menu"}
+   }
+  }
+  vm.project?.let{project->
+   Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.projectPage=project.id;vm.tab=3})
+    .padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+    Glyph(R.drawable.ic_folder,Sky,16)
+    Text(project.name,color=Sky,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
+    Glyph(R.drawable.ic_chevron_right,Muted,15)
    }
   }
   if(vm.filtering)Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
@@ -83,9 +90,9 @@ import kotlin.math.*
       if(!down)follow=true else if(moving)follow=false
      }
     }
-    LaunchedEffect(vm.goBottom,vm.filter){follow=!demo&&vm.filter.isBlank();if(follow)list.scrollToItem(rows.size)else list.scrollToItem(0)}
+    LaunchedEffect(vm.goBottom,vm.filter){follow=vm.filter.isBlank();if(follow)list.scrollToItem(rows.size)else list.scrollToItem(0)}
     LaunchedEffect(rows.lastOrNull(),vm.replyId){
-     if(follow&&!dragging&&!demo&&vm.filter.isEmpty()&&rows.isNotEmpty())list.scrollToItem(rows.size)
+     if(follow&&!dragging&&vm.filter.isEmpty()&&rows.isNotEmpty())list.scrollToItem(rows.size)
     }
     LazyColumn(Modifier.fillMaxSize(),list,contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(19.dp)){
      items(rows,key={it.id}){r->
@@ -103,7 +110,7 @@ import kotlin.math.*
     }
    }
   }
-  if(!vm.setup.ready&&!demo){
+  if(!vm.setup.ready){
    val s=vm.setup
    Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().clip(rounded(18)).clickable{vm.sheet="runtime"}.padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
     if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
@@ -114,9 +121,7 @@ import kotlin.math.*
     Glyph(R.drawable.ic_chevron_right,Quiet,15)
    }
   }
-  if(demo) Box(Modifier.padding(horizontal=17.dp,vertical=4.dp)){
-   Primary("Начать свой чат",icon=R.drawable.ic_square_pen){vm.newChat()}
-  } else Composer(vm,dictate)
+  Composer(vm,dictate)
  }
 }
 @Composable fun Welcome(vm:Pocket){
@@ -135,7 +140,7 @@ import kotlin.math.*
   }
   Text("Что соберём?",fontSize=28.sp,color=Ink,fontWeight=Medium,letterSpacing=(-.8).sp,textAlign=TextAlign.Center)
   Spacer(Modifier.height(10.dp))
-  Text(when{vm.accounts.isEmpty()->"Подключи любимую модель или начни\nс готового примера.";chosen==null->"Выбери модель для первого сообщения.";else->"Опиши задачу или добавь файлы проекта."},
+  Text(when{vm.accounts.isEmpty()->"Подключи модель, чтобы начать диалог.";chosen==null->"Выбери модель для первого сообщения.";else->"Опиши задачу или добавь файлы проекта."},
     textAlign=TextAlign.Center,color=Muted,fontSize=15.sp,lineHeight=21.sp)
   Spacer(Modifier.height(26.dp))
   if(chosen==null||vm.accounts.isEmpty()){
@@ -144,10 +149,11 @@ import kotlin.math.*
      if(vm.accounts.isEmpty())vm.tab=1 else vm.pickModels()
     }
    }
-   TextButton({vm.sample()},modifier=Modifier.padding(top=6.dp)){Text("Открыть пример",fontSize=15.sp,color=Sky)}
   }else{
    Tag("Открыть файлы",icon=R.drawable.ic_folder){vm.panel="files"}
-   Spacer(Modifier.height(9.dp));Tag("Посмотреть пример",icon=R.drawable.ic_code_2){vm.sample()}
+  }
+  if(vm.project==null)TextButton({vm.projectPage=null;vm.tab=3},modifier=Modifier.padding(top=6.dp)){
+   Text("Мои проекты",fontSize=15.sp,color=Sky)
   }
   Spacer(Modifier.height(46.dp))
  }
@@ -197,7 +203,6 @@ import kotlin.math.*
    }
   }
   if(row.body.isNotBlank())Markdown(row.body)
-  if(vm.active.demo)DemoResult()
   if(running)Row(verticalAlignment=Alignment.CenterVertically){
    CircularProgressIndicator(modifier=Modifier.size(14.dp),color=Sky,strokeWidth=1.7.dp);Spacer(Modifier.width(9.dp));Text(vm.busyLabel,fontSize=14.sp,color=Muted)
   }
@@ -209,10 +214,10 @@ import kotlin.math.*
      Round(R.drawable.ic_share_2,"Поделиться",Color.Transparent,Muted,39,18){share(ctx,row.body)}
     }
     if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,"Журнал действий",Color.Transparent,Muted,39,19){vm.pickedLine=row;vm.sheet="steps"}
-    if(!vm.active.demo)Round(R.drawable.ic_rotate_ccw,"Вставить запрос в поле ввода",Color.Transparent,Muted,39,18){
+    Round(R.drawable.ic_rotate_ccw,"Вставить запрос в поле ввода",Color.Transparent,Muted,39,18){
      vm.active.lines.takeWhile{it.id!=row.id}.lastOrNull{it.who=="user"}?.let{vm.updateDraft(it.body.substringBefore("\n⌁ "))}
     }
-    if(vm.showStats)Text(when{vm.active.demo->"Без сети";row.tokens>0->row.tokens.toString()+" ток.";else->row.model},Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+    if(vm.showStats)Text(if(row.tokens>0)row.tokens.toString()+" ток." else row.model,Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
    }
   }
  }
@@ -278,7 +283,9 @@ fun summary(s:Step):String{
     Item(R.drawable.ic_pencil,"Переименовать",arrow=false){vm.sheet="rename"}
     Item(R.drawable.ic_search,"Найти в чате",arrow=false){vm.filtering=true;vm.sheet=""}
    }
-   if(!a.demo)Item(R.drawable.ic_folder_open,"Файлы проекта"){vm.panel="files";vm.sheet=""}
+   if(a.projectId!=null)Item(R.drawable.ic_message_square,"Чат вне проекта",arrow=false){vm.newChat(null)}
+   Item(R.drawable.ic_folder,"Проекты"){vm.projectPage=a.projectId;vm.tab=3;vm.sheet=""}
+   Item(R.drawable.ic_folder_open,"Файлы проекта"){vm.panel="files";vm.sheet=""}
    Item(R.drawable.ic_layers,"Провайдеры"){vm.tab=1;vm.sheet=""}
    Item(R.drawable.ic_settings,"Настройки"){vm.panel="settings";vm.sheet=""}
    if(!vm.busy&&vm.chats.any{it.id==a.id}){
@@ -311,63 +318,6 @@ fun summary(s:Step):String{
     CodeBox(s.args,"Входные данные")
     if(s.output.isNotBlank()){Spacer(Modifier.height(6.dp));CodeBox(s.output,"Результат")}
    }
-  }
- }
-}
-@Composable fun DemoResult(){
- var mode by remember{mutableIntStateOf(1)}
- var focus by remember{mutableStateOf<Offset?>(null)}
- var note by remember{mutableStateOf("")}
- var sent by remember{mutableStateOf("")}
- Column(Modifier.fillMaxWidth().clip(rounded(24)).background(Panel).border(1.dp,LineColor,rounded(24)).padding(12.dp)){
-  Row(Modifier.fillMaxWidth().padding(4.dp,3.dp,2.dp,12.dp),verticalAlignment=Alignment.CenterVertically){
-   Glyph(R.drawable.ic_calculator,Violet,18);Spacer(Modifier.width(8.dp))
-   Text("DropCalc",color=Ink,fontWeight=Bold,fontSize=15.sp,modifier=Modifier.weight(1f))
-   Text("ДЕМО",fontFamily=Mono,color=Muted,fontSize=11.sp,letterSpacing=1.sp)
-  }
-  Row(Modifier.fillMaxWidth().clip(CircleShape).background(Color.Black.copy(.5f)).padding(3.dp)){
-   listOf("Было","Стало","Код").forEachIndexed{i,t->
-    Box(Modifier.weight(1f).height(34.dp).clip(CircleShape).background(if(mode==i)Color(0xFF404044)else Color.Transparent).clickable(onClick=touch{mode=i;focus=null;sent=""}),contentAlignment=Alignment.Center){
-     Text(t,fontSize=14.sp,color=if(mode==i)Ink else Muted)
-    }
-   }
-  }
-  Spacer(Modifier.height(10.dp))
-  if(mode==2)CodeBox("− fontSize = 48.sp\n+ maxLines = 1,\n+ autoSize = TextAutoSize.StepBased(\n+     minFontSize = 18.sp,\n+     maxFontSize = 48.sp)","ui/Result.kt")
-  else {
-   BoxWithConstraints(Modifier.fillMaxWidth().height(169.dp).clip(rounded(16)).background(Brush.linearGradient(listOf(Color(0xFF1F1734),Color(0xFF090910))))
-    .pointerInput(mode){detectTapGestures{pt->focus=Offset(pt.x/size.width,pt.y/size.height);sent=""}}){
-    val width=maxWidth
-    Canvas(Modifier.matchParentSize()){
-     for(i in 0..88){
-      val x=(i+.5f)*size.width/89f;val y=size.height*.625f
-      val t=abs(sin(i*.23f)*sin(i*.157f))*size.height*.08f
-      drawLine(lerp(Sky,Violet,i/89f).copy(alpha=.75f),Offset(x,y-t),Offset(x,y+t),1.6.dp.toPx(),StrokeCap.Round)
-     }
-    }
-    Column(Modifier.fillMaxSize().padding(13.dp,9.dp),horizontalAlignment=Alignment.End){
-     Text("987654321 × 123456789",color=Violet,fontFamily=Mono,fontSize=13.sp)
-     Box(Modifier.fillMaxWidth().height(61.dp).clipToBounds(),contentAlignment=Alignment.CenterEnd){
-      Text("121932631112635269",Modifier.wrapContentWidth(Alignment.End,unbounded=true),fontSize=if(mode==1)with(LocalDensity.current){((width-28.dp)/11.1f).toSp()}else 43.sp,letterSpacing=0.sp,maxLines=1,fontFamily=Mono,color=Color.White)
-     }
-     Spacer(Modifier.weight(1f))
-     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-      listOf("AC","±","%","÷").forEachIndexed{i,t->Box(Modifier.weight(1f).height(34.dp).background(if(i==3)Violet else Color(0xFF302B3F),CircleShape),contentAlignment=Alignment.Center){Text(t,color=if(i==3)Color.Black else Ink,fontSize=15.sp)}}
-     }
-    }
-    focus?.let{p->Canvas(Modifier.matchParentSize()){
-     val pt=Offset(p.x*size.width,p.y*size.height)
-     drawCircle(Blue.copy(.38f),21.dp.toPx(),pt);drawCircle(Blue,9.dp.toPx(),pt);drawCircle(Ink,9.dp.toPx(),pt,style=Stroke(2.dp.toPx()))
-    }}
-   }
-   if(focus!=null){
-    Spacer(Modifier.height(8.dp))
-    Text("Метка  ·  "+(if(mode==1)"Стало" else "Было")+"  ·  "+(focus!!.x*100).roundToInt()+"%, "+(focus!!.y*100).roundToInt()+"%",color=Sky,fontSize=12.sp,modifier=Modifier.padding(4.dp))
-    Row(verticalAlignment=Alignment.CenterVertically){
-     Box(Modifier.weight(1f)){Field(note,"Что поправить?",lines=2){note=it}}
-     Round(R.drawable.ic_check,"Оставить пометку",Color.Transparent,Sky){if(note.isNotBlank()){sent=note;note="";focus=null}}
-    }
-   }else Text(if(sent.isEmpty())"Коснись результата, чтобы оставить пометку" else "Пометка в примере  ·  "+sent,fontSize=12.sp,lineHeight=16.sp,color=if(sent.isEmpty())Muted else Sky,modifier=Modifier.padding(start=5.dp,end=3.dp,top=10.dp))
   }
  }
 }

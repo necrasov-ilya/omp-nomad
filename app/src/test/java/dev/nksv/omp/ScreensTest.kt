@@ -43,7 +43,7 @@ class ScreensTest {
   vm.models=catalog(ui.activity)
   check(vm.models.size>700)
   ui.setContent { PocketTheme{ Root(vm) } }
-  ui.onNodeWithText("Открыть пример").assertIsDisplayed()
+  ui.onNodeWithText("Мои проекты").assertIsDisplayed()
   save("Home")
   ui.onNodeWithText("Подключить провайдера").performClick()
   ui.onNodeWithText("OpenCode Go").assertIsDisplayed()
@@ -53,12 +53,23 @@ class ScreensTest {
   save("Connection",true)
   check(vm.picked.name=="OpenCode Go"&&vm.sheet=="connection")
   ui.runOnIdle {vm.sheet="";vm.tab=0}
-  ui.onNodeWithText("Открыть пример").performClick()
-  ui.onNodeWithText("Стало").assertIsDisplayed()
-  save("Example")
-  ui.onNodeWithText("Было").performClick()
-  ui.onNodeWithText("Код").performClick()
-  ui.onNodeWithText("ui/Result.kt").assertExists()
+  ui.onNodeWithText("Мои проекты").performClick()
+  ui.onNodeWithText("Новый проект").performClick()
+  ui.onNodeWithText("Название проекта").performTextInput("Атлас")
+  ui.onNodeWithText("Создать проект").performClick()
+  ui.onNodeWithText("Атлас").assertIsDisplayed()
+  ui.runOnIdle{
+   val first=vm.active
+   val folder=vm.home
+   val file=File(folder,"one.txt").apply{writeText("one")}
+   vm.updateDraft("Первый")
+   vm.newChat()
+   check(vm.home==folder && vm.active.id!=first.id && vm.draft.isEmpty())
+   vm.remove(first)
+   check(vm.home==folder && file.readText()=="one")
+   vm.newChat(null)
+   check(vm.home!=folder)
+  }
   ui.runOnIdle{vm.panel="settings"}
   save("Settings")
   ui.runOnIdle{vm.panel="";vm.newChat();vm.accounts=setOf(vm.picked.id)

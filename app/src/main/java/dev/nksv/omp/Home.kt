@@ -75,7 +75,7 @@ import kotlin.math.*
  val importer:()->Unit={pick.launch(arrayOf("*/*"))}
  val visibleIme=WindowInsets.ime.getBottom(LocalDensity.current)>0
  BackHandler(vm.panel!=""||vm.tab!=0||vm.filter.isNotEmpty()||drawer.isOpen){
-  when{drawer.isOpen->close();vm.panel!=""->vm.panel="";vm.filter.isNotEmpty()->vm.filter="";else->vm.tab=0}
+  when{drawer.isOpen->close();vm.panel!=""->vm.panel="";vm.tab==3&&vm.projectPage!=null->vm.projectPage=null;vm.filter.isNotEmpty()->vm.filter="";else->vm.tab=0}
  }
  Surface(Modifier.fillMaxSize(),color=Color.Black){
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet.isEmpty(),scrimColor=Color.Black.copy(.58f),drawerContent={Drawer(vm,close)}){
@@ -86,6 +86,7 @@ import kotlin.math.*
      vm.panel=="files"->FilesPage(vm,importer)
      vm.tab==1->Providers(vm,open)
      vm.tab==2->Hub(vm,open)
+     vm.tab==3->Projects(vm,open)
      else->Chat(vm,open,dictate)
     }
    }
@@ -96,6 +97,7 @@ import kotlin.math.*
  key(vm.sheet){
  when(vm.sheet){
   "models"->Models(vm)
+  "project"->ProjectEditor(vm)
   "connection"->ConnectionSheet(vm)
   "runtime"->RuntimeSheet(vm)
   "add"->Sheet(vm,""){
@@ -113,14 +115,15 @@ import kotlin.math.*
  }
  }
  vm.pendingDelete?.let{d->
-  Confirm("Удалить чат?","«"+d.pretty+"» и его локальные файлы будут удалены с телефона.","Удалить",{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
+  val details=if(d.projectId==null)"История и локальные файлы будут удалены." else "Общие файлы проекта сохранятся."
+  Confirm("Удалить чат?","«${d.pretty}». $details","Удалить",{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
  }
  vm.pending?.let{j->key(j.optString("id")){RequestSheet(vm,j)}}
  }
 }
 @Composable private fun Navigation(vm:Pocket){
  Row(Modifier.fillMaxWidth().padding(vertical=9.dp,horizontal=42.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
-  val routes=listOf(R.drawable.ic_house to "Чат",R.drawable.ic_layers to "Провайдеры",R.drawable.ic_grid_2x2 to "Ещё")
+  val routes=listOf(R.drawable.ic_house to "Чат",R.drawable.ic_layers to "Провайдеры",R.drawable.ic_grid_2x2 to "Ещё",R.drawable.ic_folder to "Проекты")
   routes.forEachIndexed{i,p->
    val chosen=vm.tab==i
    val col by animateColorAsState(if(chosen)Surface2 else Color.Transparent,label="tab")
@@ -138,7 +141,7 @@ import kotlin.math.*
  ModalDrawerSheet(Modifier.fillMaxWidth(.83f).widthIn(max=386.dp),drawerContainerColor=Color(0xFF202022),drawerShape=RoundedCornerShape(topEnd=26.dp,bottomEnd=26.dp)){
   Column(Modifier.padding(horizontal=14.dp).fillMaxSize()){
    Spacer(Modifier.height(13.dp))
-   listOf("Главная" to R.drawable.ic_house,"Провайдеры" to R.drawable.ic_layers,"Ещё" to R.drawable.ic_grid_2x2).forEachIndexed{i,p->
+   listOf("Главная" to R.drawable.ic_house,"Провайдеры" to R.drawable.ic_layers,"Ещё" to R.drawable.ic_grid_2x2,"Проекты" to R.drawable.ic_folder).forEachIndexed{i,p->
     Row(Modifier.fillMaxWidth().padding(vertical=1.dp).clip(rounded(25)).background(if(vm.tab==i&&vm.panel=="")Color.White.copy(.082f) else Color.Transparent)
      .clickable(onClick=touch{vm.tab=i;vm.panel="";close()}).padding(horizontal=14.dp).height(46.dp),
       verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(17.dp)){
@@ -157,8 +160,11 @@ import kotlin.math.*
        Row(Modifier.fillMaxWidth().clip(rounded(16)).background(if(vm.active.id==chat.id)Color.White.copy(.075f)else Color.Transparent)
         .combinedClickable(onClick={vm.open(chat);close()},onLongClick={if(!vm.busy){vm.open(chat);close();vm.sheet="menu"}})
         .height(46.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         if(chat.pinned||chat.demo)Glyph(if(chat.pinned)R.drawable.ic_pin else R.drawable.ic_calculator,Muted,17)
-         Text(chat.pretty,color=Ink,modifier=Modifier.weight(1f),fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+         if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,17)
+         Column(Modifier.weight(1f)){
+          Text(chat.pretty,color=Ink,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+          vm.projects.find{it.id==chat.projectId}?.let{Text(it.name,color=Muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+         }
          if(vm.runningId==chat.id)Dot(Sky)
        }
       }
@@ -202,7 +208,7 @@ import kotlin.math.*
     Item(R.drawable.ic_folder_open,"Файлы проекта",vm.active.pretty){vm.panel="files"}
    }
    Group{
-    Item(R.drawable.ic_calculator,"Пример с DropCalc"){vm.sample()};Rule()
+    Item(R.drawable.ic_folder,"Проекты",extra=vm.projects.size.toString()){vm.projectPage=null;vm.tab=3};Rule()
     Item(R.drawable.ic_settings,"Настройки"){vm.panel="settings"};Rule()
     Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet="about"}
    }

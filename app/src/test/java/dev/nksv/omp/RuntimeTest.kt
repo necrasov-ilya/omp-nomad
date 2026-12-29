@@ -49,6 +49,18 @@ class RuntimeTest{
   check(validBase("http://192.168.1.25:8000/v1"))
   check(!validBase("http://example.org/v1"))
  }
+ @Test fun independentThreadsShareOnlyTheirProject(){
+  val p=Project("Папка / 1")
+  val first=ThreadData(projectId=p.id,title="Один")
+  val second=ThreadData(projectId=p.id,title="Два")
+  val standalone=ThreadData()
+  val restored=ThreadData.read(JSONObject(first.asJson().toString()))
+  check(restored.id!=second.id && restored.workspaceId==second.workspaceId)
+  check(restored.workspaceId==Project.read(p.asJson()).id)
+  check(standalone.workspaceId==standalone.id && standalone.workspaceId!=first.workspaceId)
+  check(ThreadData.read(json("id" to standalone.id)).workspaceId==standalone.id)
+  check(runCatching{ThreadData.read(first.asJson().put("project","../other"))}.isFailure)
+ }
  @Test fun form(){
   val f=formFields("""<form><fieldset><legend>Тема</legend><label><input type="radio" name="theme" value="black">Чёрная</label><label><input type="radio" name="theme" value="light">Светлая</label></fieldset><textarea name="note"></textarea></form>""")
   check(f[0].choices[0].second=="Чёрная"&&f[0].title=="Тема"&&f.size==2)

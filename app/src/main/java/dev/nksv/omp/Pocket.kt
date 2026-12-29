@@ -57,6 +57,10 @@ class Pocket(val ctx:Context){
  var filtering by mutableStateOf(false)
  var filter by mutableStateOf("")
  var chats by mutableStateOf<List<ThreadData>>(emptyList())
+ var projects by mutableStateOf(JSONArray(prefs.getString("projects","[]")).objects(Project::read));private set
+ var projectPage by mutableStateOf<String?>(null)
+ var editingProject by mutableStateOf<Project?>(null)
+ val project get()=projects.find{it.id==active.projectId}
  var active by mutableStateOf(ThreadData())
  var draft by mutableStateOf("")
  var attachments by mutableStateOf<List<Attachment>>(emptyList())
@@ -84,7 +88,7 @@ class Pocket(val ctx:Context){
  var pickerSource by mutableStateOf("")
  private var setupJob:Job?=null
  val current get()=models.find{it.key==chosen}
- val home get()=engine.folder(active.id)
+ val home get()=engine.folder(active.workspaceId)
  val server get()=prefs.getString("server","").orEmpty()
  val customIds get()=prefs.getString("ids","").orEmpty().lines().filter{it.isNotBlank()}
  fun toast(s:String){Toast.makeText(ctx,s.take(260),Toast.LENGTH_LONG).show()}
@@ -98,7 +102,8 @@ class Pocket(val ctx:Context){
    chats=c
    val last=prefs.getString("last",null)
    if(active.lines.isEmpty()&&draft.isBlank()){
-    active=c.firstOrNull{it.id==last}?:runCatching{ThreadData(id=java.util.UUID.fromString(last).toString())}.getOrDefault(active)
+    val lastProject=prefs.getString("lastProject",null)?.takeIf{id->projects.any{it.id==id}}
+    active=c.firstOrNull{it.id==last}?:runCatching{ThreadData(id=java.util.UUID.fromString(last).toString(),projectId=lastProject)}.getOrDefault(active)
    }
    if(draft.isBlank())draft=prefs.getString("draft."+active.id,"").orEmpty()
    val had=c.firstOrNull{it.id==last}
@@ -162,7 +167,6 @@ class Pocket(val ctx:Context){
   recent=(listOf(m.key)+recent).distinct().take(12)
   prefs.edit().putString("chosen",chosen).putString("effort",lvl).putString("recent",recent.joinToString("\n")).apply()
   if(active.lines.isNotEmpty())replace(active.copy(model=chosen,level=effort))
-  if(active.demo)newChat()
   sheet="";panel="";tab=0
  }
  fun prefsFor(v:Vendor){picked=v;sheet="connection"}
@@ -172,7 +176,7 @@ class Pocket(val ctx:Context){
  }
  fun updateDraft(text:String){
   draft=text.take(70000)
-  prefs.edit().putString("last",active.id).putString("draft."+active.id,draft).apply()
+  prefs.edit().putString("last",active.id).putString("lastProject",active.projectId).putString("draft."+active.id,draft).apply()
  }
  fun updateChat(c:ThreadData,persist:Boolean=true){
   if(c.id==active.id)active=c
@@ -183,9 +187,9 @@ class Pocket(val ctx:Context){
  }
  fun replace(c:ThreadData)=updateChat(c)
  fun open(t:ThreadData){
-  if(busy&&active.id!=t.id){toast("Дождитесь завершения текущего задания");return}
+  if((busy||importing)&&active.id!=t.id){toast("Дождитесь завершения текущего задания");return}
   if(active.id!=t.id){
-   if(active.lines.isEmpty()&&!active.demo&&(draft.isNotBlank()||attachments.isNotEmpty()||home.list().orEmpty().isNotEmpty()))
+   if(active.lines.isEmpty()&&(draft.isNotBlank()||attachments.isNotEmpty()))
     replace(active.copy(title=active.title.ifEmpty{"Черновик"}))
    active=t;attachments=emptyList()
    draft=prefs.getString("draft."+t.id,"").orEmpty()
@@ -194,32 +198,56 @@ class Pocket(val ctx:Context){
    }
   }
   filtering=false;filter="";sheet="";tab=0;panel="";goBottom++
-  prefs.edit().putString("last",t.id).apply()
+  prefs.edit().putString("last",t.id).putString("lastProject",t.projectId).apply()
  }
- fun newChat()=open(ThreadData())
+ fun newChat(projectId:String?=active.projectId)=open(ThreadData(projectId=projectId))
+ private fun saveProjects(list:List<Project>){
+  projects=list
+  prefs.edit().putString("projects",JSONArray(list.map{it.asJson()}).toString()).apply()
+ }
+ fun saveProject(name:String){
+  val old=editingProject
+  val title=name.trim()
+  if(title.isEmpty())return
+  if(projects.any{it.id!=old?.id&&it.name.equals(title,true)}){toast("Проект с таким названием уже есть");return}
+  val p=old?.copy(name=title)?:Project(title)
+  if(old==null){
+   if(busy||importing){toast("Дождитесь завершения задания");return}
+   if(!engine.folder(p.id).isDirectory){toast("Не удалось создать папку");return}
+   saveProjects(listOf(p)+projects)
+   newChat(p.id)
+  }else saveProjects(projects.map{if(it.id==p.id)p else it})
+  sheet=""
+ }
+ fun removeProject(project:Project){
+  if(busy||importing){toast("Дождитесь завершения задания");return}
+  val owned=chats.filter{it.projectId==project.id}
+  if(active.projectId==project.id)resetActive(null)
+  chats=chats.filterNot{it.projectId==project.id}
+  saveProjects(projects-project)
+  projectPage=null
+  owned.forEach(::deleteSession)
+  scope.launch(disk){erase(File(engine.workspace,project.id))}
+ }
+ private fun resetActive(projectId:String?){
+  prefs.edit().remove("draft."+active.id).apply()
+  draft="";attachments=emptyList()
+  active=ThreadData(projectId=projectId)
+  prefs.edit().putString("last",active.id).putString("lastProject",projectId).apply()
+ }
  fun remove(t:ThreadData){
-  if(busy&&t.id==runningId)return
-  if(active.id==t.id){draft="";attachments=emptyList();active=ThreadData();open(active)}
+  if(busy&&t.id==runningId||importing)return
+  if(active.id==t.id)resetActive(t.projectId)
   chats=chats.filter{it.id!=t.id}
+  deleteSession(t)
+ }
+ private fun deleteSession(t:ThreadData){
   prefs.edit().remove("draft."+t.id).apply()
   scope.launch(disk){
    archive.delete(t.id)
-   erase(File(engine.workspace,t.id))
+   if(t.projectId==null)erase(File(engine.workspace,t.id))
    erase(File(engine.user,"chats/"+t.id))
   }
- }
- fun sample(){
-  if(busy)return
-  chats.firstOrNull{it.demo}?.let{open(it);return}
-  val sample=ThreadData(title="Длинные числа в DropCalc",demo=true,lines=listOf(
-   Line("user","Длинные числа обрезаются слева. Впиши результат целиком."),
-   Line("agent","Теперь все 18 цифр помещаются в строку. Кнопки остались того же размера.",listOf(
-    Step("1","glob","**/*Result*.kt","ui/Result.kt","done"),
-    Step("2","read","ui/Result.kt","Text(text = result, fontSize = 48.sp)","done"),
-    Step("3","edit","ui/Result.kt","− fontSize = 48.sp\n+ maxLines = 1,\n+ autoSize = TextAutoSize.StepBased(\n+     minFontSize = 18.sp,\n+     maxFontSize = 48.sp)","done"),
-    Step("4","bash","Проверка отображения","121 932 631 112 635 269 · 18 цифр","done")
-   ),took=12400,model="Пример интерфейса")))
-  open(sample);replace(sample)
  }
  fun stop(){busyLabel="Остановка…";pending=null;pipe?.cancel()}
  fun answer(value:JSONObject){
@@ -237,7 +265,7 @@ class Pocket(val ctx:Context){
     val a=withContext(Dispatchers.IO){
      val resolver=ctx.contentResolver
      val name=safeFile(resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}?:"file.txt")
-     val dir=engine.folder(t.id)
+     val dir=engine.folder(t.workspaceId)
      var f=File(dir,name)
      var i=0
      while(f.exists()||Files.isSymbolicLink(f.toPath())){i++;f=File(dir,"$i-$name")}
@@ -262,7 +290,6 @@ class Pocket(val ctx:Context){
   if(busy||importing)return
   val text=draft.trim()
   if(text.isEmpty()&&attachments.isEmpty())return
-  if(active.demo){val message=draft;newChat();updateDraft(message);return}
   val model=current
   if(model==null || model.source !in accounts){
    if(accounts.isEmpty()){tab=1;panel="";toast("Подключите провайдера. Черновик сохранён.")}else pickModels()
@@ -300,9 +327,9 @@ class Pocket(val ctx:Context){
      secret=vault.read(v.id)
      if(v!=customVendor && secret.isEmpty())error("Укажите ключ провайдера")
      val config=Connection(v,model,lvl,secret,allow,server,customIds)
-     val prompt=makePrompt(text,a,model,engine.folder(chat.id))
+     val prompt=makePrompt(text,a,model,engine.folder(chat.workspaceId))
      var last=0L
-     pipe.run({engine.session(config,chat.id)},prompt){frame->
+     pipe.run({engine.session(config,chat.id,chat.workspaceId)},prompt){frame->
       val type=frame.optString("type")
       if(type=="extension_ui_request"){
        when(frame.optString("method")){

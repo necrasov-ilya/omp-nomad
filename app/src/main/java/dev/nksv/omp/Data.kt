@@ -88,15 +88,25 @@ data class Line(val who:String,val body:String="",val steps:List<Step> = emptyLi
  fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id)
  companion object {fun read(j:JSONObject)=Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id",uuid()))}
 }
-data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Line> = emptyList(),val pinned:Boolean=false,val time:Long=System.currentTimeMillis(),val demo:Boolean=false,val running:Boolean=false,val model:String="",val level:String="inherit"){
- fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"demo" to demo,"running" to running,"model" to model,"level" to level)
+data class Project(val name:String,val id:String=uuid()){
+ fun asJson()=json("name" to name,"id" to id)
+ companion object{
+  fun read(j:JSONObject)=Project(j.getString("name"),UUID.fromString(j.getString("id")).toString())
+ }
+}
+
+data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Line> = emptyList(),val pinned:Boolean=false,val time:Long=System.currentTimeMillis(),val projectId:String?=null,val running:Boolean=false,val model:String="",val level:String="inherit"){
+ // Legacy and standalone chats keep their existing private working directory.
+ val workspaceId get()=projectId?:id
+ fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"project" to projectId,"running" to running,"model" to model,"level" to level)
  val pretty get()=title.ifBlank{"Новый чат"}
  companion object {
   fun read(j:JSONObject):ThreadData {
    val id=UUID.fromString(j.getString("id")).toString()
    val rows=j.optJSONArray("lines").objects(Line::read).toMutableList()
    if(j.optBoolean("running")&&rows.lastOrNull()?.who=="agent") rows[rows.lastIndex]=rows.last().copy(note="Сессия прервалась. Проверьте файлы перед повтором.")
-   return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),j.optBoolean("demo"),false,j.optString("model"),j.optString("level","inherit"))
+   val project=if(j.isNull("project"))null else UUID.fromString(j.getString("project")).toString()
+   return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),project,false,j.optString("model"),j.optString("level","inherit"))
   }
  }
 }
@@ -104,7 +114,10 @@ class Archive(private val dir:File){
  @Synchronized fun read():List<ThreadData>{
   dir.mkdirs()
   return dir.listFiles().orEmpty().filter{it.extension=="json"}.mapNotNull{ f ->
-   runCatching { ThreadData.read(JSONObject(String(AtomicFile(f).readFully()))) }.getOrNull()
+   runCatching {
+    val data=JSONObject(String(AtomicFile(f).readFully()))
+    if(data.optBoolean("demo"))null else ThreadData.read(data)
+   }.getOrNull()
   }.sortedByDescending{it.time}
  }
  @Synchronized fun put(thread:ThreadData){

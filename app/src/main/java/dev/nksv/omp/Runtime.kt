@@ -134,7 +134,7 @@ class PocketRuntime(val ctx:Context){
   }
   return pb.start()
  }
- fun session(c:Connection,chatId:String):Process {
+ fun session(c:Connection,chatId:String,workspaceId:String):Process {
   check(installed()){"Среда ещё не готова"}
   writeDNS(root)
   val agent=File(user,".omp/agent").apply{mkdirs()}
@@ -154,7 +154,7 @@ class PocketRuntime(val ctx:Context){
    "--model",c.model.key,"--no-tools","--tools",if(c.edit)"read,grep,glob,ask,write,edit,bash" else "read,grep,glob,ask",
    "--approval-mode","always-ask")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
-  return launch(root,folder(chatId),args,if(c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret))
+  return launch(root,folder(workspaceId),args,if(c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret))
  }
 }
 
