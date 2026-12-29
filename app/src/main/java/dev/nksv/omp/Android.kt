@@ -43,7 +43,7 @@ class MainActivity:ComponentActivity(){
      notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
    }
-   PocketTheme { Root(vm) }
+   PocketTheme(vm.appearance) { Root(vm) }
   }
  }
  override fun onStart(){super.onStart();vm.visible=true}

@@ -61,6 +61,33 @@ class RuntimeTest{
   check(ThreadData.read(json("id" to standalone.id)).workspaceId==standalone.id)
   check(runCatching{ThreadData.read(first.asJson().put("project","../other"))}.isFailure)
  }
+ @Test fun thinkingIsOptionalAndNeverMixedIntoAnswer(){
+  for(enabled in listOf(false,true)){
+   val c=Collector(Line("agent"),enabled)
+   fun update(type:String,value:String)=c.take(json("type" to "message_update","assistantMessageEvent" to json("type" to type,"delta" to value,"content" to value)))
+   fun start()=c.take(json("type" to "message_start","message" to json("role" to "assistant")))
+   fun end(vararg blocks:JSONObject)=c.take(json("type" to "message_end","message" to json("role" to "assistant","content" to org.json.JSONArray(blocks.toList()))))
+   start()
+   update("thinking_start","");update("thinking_delta","Ищу")
+   check(c.line.thinking==if(enabled)"Ищу" else "")
+   update("thinking_end","Ищу файл")
+   end(json("type" to "thinking","thinking" to "Ищу файл","thinkingSignature" to "secret"))
+   start()
+   end(json("type" to "redactedThinking","data" to "hidden"),json("type" to "thinking","thinking" to "Сверяю"),json("type" to "text","text" to "Готово"))
+   val restored=Line.read(JSONObject(c.line.asJson().toString()))
+   check(restored.body=="Готово")
+   check(restored.thinking==if(enabled)"Ищу файл\n\nСверяю" else "")
+  }
+ }
+ @Test fun localCommandsPreserveTheirResult(){
+  val c=Collector(Line("agent"))
+  c.take(json("type" to "command_output","text" to "usage"))
+  c.take(json("type" to "response","command" to "prompt"))
+  check(c.line.body=="usage")
+  val compact=Collector(Line("agent"))
+  compact.take(json("type" to "response","command" to "compact","data" to json("summary" to "summary")))
+  check(compact.line.body=="summary")
+ }
  @Test fun form(){
   val f=formFields("""<form><fieldset><legend>Тема</legend><label><input type="radio" name="theme" value="black">Чёрная</label><label><input type="radio" name="theme" value="light">Светлая</label></fieldset><textarea name="note"></textarea></form>""")
   check(f[0].choices[0].second=="Чёрная"&&f[0].title=="Тема"&&f.size==2)

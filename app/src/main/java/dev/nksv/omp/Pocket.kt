@@ -32,6 +32,8 @@ class Pocket(val ctx:Context){
  val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
  private val disk=Dispatchers.IO.limitedParallelism(1)
  val prefs=ctx.getSharedPreferences("prefs",Context.MODE_PRIVATE)
+ val appearance=Appearance(prefs)
+ val features=AgentFeatures(ctx)
  val vault=Vault(ctx)
  val engine=PocketRuntime(ctx)
  private val archive=Archive(File(ctx.filesDir,"messages"))
@@ -44,6 +46,14 @@ class Pocket(val ctx:Context){
  var chosen by mutableStateOf(prefs.getString("chosen","").orEmpty())
  var effort by mutableStateOf(prefs.getString("effort","inherit").orEmpty())
  var editing by mutableStateOf(prefs.getBoolean("editing",true))
+ var approval by mutableStateOf(Approval.entries.find{it.mode==prefs.getString("approval",null)}?:Approval.Manual);private set
+ var showThinking by mutableStateOf(prefs.getBoolean("thinking",false))
+ var advancedTools by mutableStateOf(prefs.getBoolean("advanced",false))
+ var nativeMemory by mutableStateOf(prefs.getBoolean("nativeMemory",false))
+ fun setAccess(mode:Approval){
+  approval=mode
+  prefs.edit().putString("approval",mode.mode).apply()
+ }
  var tactile by mutableStateOf(prefs.getBoolean("touch",true))
  var showSteps by mutableStateOf(prefs.getBoolean("steps",false))
  var showStats by mutableStateOf(prefs.getBoolean("stats",true))
@@ -65,6 +75,7 @@ class Pocket(val ctx:Context){
  var draft by mutableStateOf("")
  var attachments by mutableStateOf<List<Attachment>>(emptyList())
  var pending by mutableStateOf<JSONObject?>(null)
+ private val waiting=ArrayDeque<JSONObject>()
  var busy by mutableStateOf(false)
  var busyLabel by mutableStateOf("")
  var importing by mutableStateOf(false)
@@ -113,7 +124,7 @@ class Pocket(val ctx:Context){
   prepare()
  }
  fun prepare(force:Boolean=false){
-  if(setupJob?.isActive==true||busy)return
+  if(setupJob?.isActive==true||busy||engine.updates.busy)return
   setup=Setup("Подготовка среды")
   setupJob=scope.launch{
    try{withContext(Dispatchers.IO){ engine.prepare(force){s->scope.launch{setup=s}} }}
@@ -125,7 +136,10 @@ class Pocket(val ctx:Context){
  }
  fun toggle(pref:String,on:Boolean){
   when(pref){
-   "editing"->editing=on
+   "editing"->{editing=on;if(!on)setAccess(Approval.Manual)}
+   "thinking"->showThinking=on
+   "advanced"->advancedTools=on
+   "nativeMemory"->nativeMemory=on
    "touch"->tactile=on
    "stats"->showStats=on
    "steps"->showSteps=on
@@ -227,7 +241,7 @@ class Pocket(val ctx:Context){
   saveProjects(projects-project)
   projectPage=null
   owned.forEach(::deleteSession)
-  scope.launch(disk){erase(File(engine.workspace,project.id))}
+  deleteWorkspace(project.id)
  }
  private fun resetActive(projectId:String?){
   prefs.edit().remove("draft."+active.id).apply()
@@ -245,14 +259,33 @@ class Pocket(val ctx:Context){
   prefs.edit().remove("draft."+t.id).apply()
   scope.launch(disk){
    archive.delete(t.id)
-   if(t.projectId==null)erase(File(engine.workspace,t.id))
    erase(File(engine.user,"chats/"+t.id))
   }
+  if(t.projectId==null)deleteWorkspace(t.id)
  }
- fun stop(){busyLabel="Остановка…";pending=null;pipe?.cancel()}
- fun answer(value:JSONObject){
+ private fun deleteWorkspace(id:String){
+  features.forgetProject(id)
+  scope.launch(disk){
+   erase(File(engine.workspace,id))
+   erase(File(engine.user,"memory/$id"))
+  }
+ }
+ fun clearMemory(){
+  if(busy)return
+  val dir=File(engine.user,"memory/"+active.workspaceId)
+  erase(dir)
+  sheet=""
+  toast(if(dir.exists())"Не удалось очистить память" else "Память этой папки очищена")
+ }
+ fun stop(){busyLabel="Остановка…";waiting.clear();pending=null;pipe?.cancel()}
+ private fun nextRequest(){
+  pending=waiting.removeFirstOrNull()
+  busyLabel=if(pending==null)"В работе" else "Нужен ответ"
+ }
+ fun answer(value:JSONObject,request:JSONObject?=pending){
   val a=pending?:return
-  pending=null;busyLabel="В работе"
+  if(a!==request)return
+  nextRequest()
   val p=pipe?:return
   scope.launch(Dispatchers.IO){runCatching{p.write(value.put("id",a.getString("id")).put("type","extension_ui_response"))}.onFailure{p.cancel()}}
  }
@@ -288,6 +321,7 @@ class Pocket(val ctx:Context){
  }
  fun send(){
   if(busy||importing)return
+  if(engine.updates.busy){toast("Дождитесь обновления OMP");return}
   val text=draft.trim()
   if(text.isEmpty()&&attachments.isEmpty())return
   val model=current
@@ -311,14 +345,14 @@ class Pocket(val ctx:Context){
    return
   }
   replace(chat);updateDraft("");attachments=emptyList();goBottom++
-  prefs.edit().putString("last",chat.id).apply()
   val pipe=Pipe()
   this.pipe=pipe;busy=true;runningId=chat.id;busyLabel="Запускаю OMP"
-  val lvl=effort;val allow=editing
+  val lvl=effort
+  val access=Access(editing,approval,advancedTools,nativeMemory)
   val start=System.currentTimeMillis()
   runToken=row.id;startedAt=start
   scope.launch{
-   val state=Collector(row)
+   val state=Collector(row,showThinking)
    var secret=""
    var err=""
    try{
@@ -326,17 +360,25 @@ class Pocket(val ctx:Context){
      val v=vendor(model.source)
      secret=vault.read(v.id)
      if(v!=customVendor && secret.isEmpty())error("Укажите ключ провайдера")
-     val config=Connection(v,model,lvl,secret,allow,server,customIds)
-     val prompt=makePrompt(text,a,model,engine.folder(chat.workspaceId))
+     val options=features.prepare(engine.user,chat.workspaceId,access.editing)
+     val config=Connection(v,model,lvl,secret,access,server,customIds,options)
+     val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId)))
      var last=0L
      pipe.run({engine.session(config,chat.id,chat.workspaceId)},prompt){frame->
       val type=frame.optString("type")
       if(type=="extension_ui_request"){
        when(frame.optString("method")){
         "select","confirm","editor","input","form"->scope.launch{
-         if(this@Pocket.pipe===pipe&&!pipe.stopped.get()){pending=frame;busyLabel="Нужен ответ"}
+         if(this@Pocket.pipe===pipe&&!pipe.stopped.get()){
+          if(pending==null){pending=frame;busyLabel="Нужен ответ"} else waiting.addLast(frame)
+         }
         }
-        "cancel"->scope.launch{if(this@Pocket.pipe===pipe){pending=null;busyLabel="В работе"}}
+        "cancel"->scope.launch{
+         if(this@Pocket.pipe===pipe){
+          val id=frame.optString("targetId")
+          if(pending?.optString("id")==id)nextRequest() else waiting.removeAll{it.optString("id")==id}
+         }
+        }
         "setStatus","setTitle","notify","setWidget","set_editor_text"->Unit
         else->pipe.write(json("type" to "extension_ui_response","id" to frame.optString("id"),"cancelled" to true))
        }
@@ -367,7 +409,7 @@ class Pocket(val ctx:Context){
      steps=state.line.steps.map{if(it.phase=="run")it.copy(phase="interrupted")else it}).clean(secret)
     replace(active.copy(lines=chat.lines.dropLast(1)+result,running=false))
     if(info.isNotBlank()&&result.body.isEmpty()&&draft.isBlank()&&!pipe.stopped.get()){updateDraft(original);attachments=a}
-    busy=false;runningId="";pending=null;this@Pocket.pipe=null;filesKey++;replyId++
+    busy=false;runningId="";pending=null;waiting.clear();this@Pocket.pipe=null;filesKey++;replyId++
     ctx.stopService(Intent(ctx,RunService::class.java))
     RunService.finished(ctx,chat.id,visible,pipe.stopped.get(),info.isNotBlank())
    }
@@ -396,22 +438,42 @@ private fun makePrompt(text:String,files:List<Attachment>,model:Model,folder:Fil
  return obj
 }
 
-private fun Line.clean(secret:String)=if(secret.isEmpty())this else copy(body=body.sanitize(secret),note=note.sanitize(secret),
+private fun Line.clean(secret:String)=if(secret.isEmpty())this else copy(body=body.sanitize(secret),note=note.sanitize(secret),thinking=thinking.sanitize(secret),
  steps=steps.map{it.copy(args=it.args.sanitize(secret),output=it.output.sanitize(secret))})
 
-class Collector(var line:Line){
+class Collector(var line:Line,private val showThinking:Boolean=false){
  private var past=""
+ private var pastThinking=""
+ private var blockStart=0
  fun take(j:JSONObject){
   val msg=j.optJSONObject("message")
   when(j.optString("type")){
-   "message_start"->if(msg?.optString("role")=="assistant")past=if(line.body.isBlank())"" else line.body.trimEnd()+"\n\n"
+   "message_start"->if(msg?.optString("role")=="assistant"){
+    past=if(line.body.isBlank())"" else line.body.trimEnd()+"\n\n"
+    pastThinking=if(line.thinking.isBlank())"" else line.thinking.trimEnd()+"\n\n"
+   }
    "message_update"->{
-    val d=j.optJSONObject("assistantMessageEvent")
-    if(d?.optString("type")=="text_delta")line=line.copy(body=(line.body+d.optString("delta")).take(400000))
+    val d=j.optJSONObject("assistantMessageEvent")?:return
+    when(d.optString("type")){
+     "text_delta"->line=line.copy(body=(line.body+d.optString("delta")).take(400000))
+     "thinking_start"->if(showThinking){
+      val prefix=if(line.thinking.isBlank())"" else (line.thinking.trimEnd()+"\n\n").take(100000)
+      blockStart=prefix.length;line=line.copy(thinking=prefix)
+     }
+     "thinking_delta"->if(showThinking)line=line.copy(thinking=(line.thinking+d.optString("delta")).take(100000))
+     "thinking_end"->if(showThinking&&d.has("content"))line=line.copy(thinking=(line.thinking.take(blockStart)+d.optString("content")).take(100000))
+    }
    }
    "message_end"->if(msg?.optString("role")=="assistant"){
-    val content=msg.optJSONArray("content").objects{if(it.optString("type")=="text")it.optString("text") else ""}.filter{it.isNotEmpty()}.joinToString("\n")
+    val blocks=msg.optJSONArray("content").objects{it}
+    val content=blocks.mapNotNull{when{
+     it.optString("type")=="text"->it.optString("text")
+     it.optString("type")=="thinking"&&it.optBoolean("narration")->it.optString("thinking")
+     else->null
+    }}.joinToString("\n")
+    val thoughts=if(showThinking)blocks.filter{it.optString("type")=="thinking"&&!it.optBoolean("narration")}.joinToString("\n\n"){it.optString("thinking")} else ""
     line=line.copy(body=if(content.isNotBlank())(past+content).take(400000) else line.body,
+     thinking=if(showThinking&&blocks.any{it.optString("type") in listOf("thinking","redactedThinking")})(pastThinking+thoughts).take(100000).trimEnd() else line.thinking,
      tokens=line.tokens+(msg.optJSONObject("usage")?.optInt("totalTokens")?:0),
      note=if(msg.optString("stopReason")=="error")msg.optString("errorMessage","Ошибка провайдера") else line.note)
    }
@@ -421,7 +483,13 @@ class Collector(var line:Line){
     val text=result?.optJSONArray("content").objects{it.optString("text")}.joinToString("\n").take(20000)
     line=line.copy(steps=line.steps.map{if(it.id==j.optString("toolCallId"))it.copy(output=text,phase=if(j.optBoolean("isError"))"error" else "done") else it})
    }
-   "response"->if(line.body.isBlank())line=line.copy(body=j.optJSONObject("data")?.optString("message")?.takeIf{it.isNotBlank()}?:"Команда выполнена")
+   "command_output"->line=line.copy(body=(line.body+j.optString("text")).take(400000))
+   "response"->if(line.body.isBlank()){
+    val data=j.optJSONObject("data")
+    val message=if(j.optString("command")=="compact")data?.optString("summary").orEmpty().ifBlank{"Контекст сжат"}
+     else data?.optString("message").orEmpty().ifBlank{"Команда выполнена"}
+    line=line.copy(body=message.take(400000))
+   }
   }
  }
 }

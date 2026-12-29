@@ -189,17 +189,27 @@ class PocketRuntime(val ctx:Context){
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
   }
   File(user,"chats/"+chatId).mkdirs()
+  val access=c.access
+  if(access.enableMemory)File(user,"memory/$workspaceId").mkdirs()
+  val policy=File(user,"approval.yml")
+  policy.delete()
+  policy.writeText(access.overlay(workspaceId,c.model.key).toString())
   val args=mutableListOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
    "--mode","rpc-ui","--no-title","--offline","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules",
    "--session-id",chatId,"--session-dir","/home/pocket/chats/$chatId",
-   "--model",c.model.key,"--no-tools","--tools",if(c.edit)"read,grep,glob,ask,write,edit,bash" else "read,grep,glob,ask",
-   "--approval-mode","always-ask")
+   "--model",c.model.key,"--no-skills")
+  // The restricted engine disables native memory. In memory mode also exclude every
+  // discovered MCP server: an ephemeral unconfigured allowlist is scoped to this run.
+  if(access.enableMemory)args.addAll(listOf("--only-mcp",uuid())) else args.add("--no-tools")
+  args.addAll(c.options.args)
+  args.addAll(listOf("--config","/home/pocket/approval.yml","--tools",access.tools(c.options.tools).joinToString(","),"--approval-mode",access.mode.mode))
+  if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
   return launch(root,folder(workspaceId),args,if(c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret))
  }
 }
 
-data class Connection(val vendor:Vendor,val model:Model,val level:String,val secret:String,val edit:Boolean,val base:String,val ids:List<String>)
+data class Connection(val vendor:Vendor,val model:Model,val level:String,val secret:String,val access:Access,val base:String,val ids:List<String>,val options:AgentOptions)
 
 class Pipe {
  @Volatile private var output:BufferedWriter?=null
@@ -221,6 +231,11 @@ class Pipe {
   process=p
   var finished=false
   var sent=false
+  val compact=request.optString("type")=="compact"
+  // Named compaction modes acknowledge the slash command before the journal is saved.
+  val slashCompact=request.optString("type")=="prompt"&&request.optString("message").takeWhile{!it.isWhitespace()&&it!=':'}=="/compact"
+  var localAck=false
+  var hasOutput=false
   var error=""
   val logs=StringBuffer()
   val errReader=thread(isDaemon=true){runCatching{p.errorStream.bufferedReader().useLines{ lines-> lines.forEach{ if(logs.length<3072)logs.append(it.take(450)).append('\n') }}}}
@@ -238,16 +253,26 @@ class Pipe {
      val t=a.optString("type")
      if(finished)continue
      when(t){
-      "ready"->{if(!sent){sent=true;write(request)}}
+      "ready"->if(!sent){
+       sent=true
+       write(json("type" to "set_event_filter","id" to "stream","events" to JSONObject.NULL,"messageUpdates" to "delta"))
+       write(request)
+      }
       "response"->if(a.optString("id")=="turn"){
        started.set(true)
        if(!a.optBoolean("success")){error=a.optString("error","OMP отклонил запрос");finished=true}
-       else if(a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false) {
-        handler(a);finished=true
+       else if(compact||a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false) {
+        localAck=true
+        if(!slashCompact||hasOutput){handler(a);finished=true}
        }
       }
-      "session_settled"->if(sent)finished=true
-      "prompt_result"->{
+      "command_output"->{
+       handler(a)
+       hasOutput=true
+       if(slashCompact&&localAck)finished=true
+      }
+      "session_settled"->if(sent&&!compact&&!slashCompact)finished=true
+      "prompt_result"->if(!compact&&!slashCompact){
        if(a.optString("status")=="error")error=a.optJSONObject("error")?.optString("message")?:"Ошибка модели"
        if(a.optBoolean("sessionSettled"))finished=true
       }
