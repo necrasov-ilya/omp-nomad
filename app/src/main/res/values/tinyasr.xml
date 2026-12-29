@@ -1,0 +1,11 @@
+<resources>
+    <string name="asr_storage">Не удалось создать папку для диктовки. Проверьте свободное место.</string>
+    <string name="asr_remove">Не удалось удалить файлы диктовки. Попробуйте ещё раз.</string>
+    <string name="asr_language">Выберите язык диктовки.</string>
+    <string name="asr_missing">Сначала скачайте TinyASR.</string>
+    <string name="asr_open">Не удалось открыть TinyASR. Удалите и скачайте модель заново в настройках голосового ввода.</string>
+    <string name="asr_engine">В этой сборке недоступен движок TinyASR.</string>
+    <string name="asr_invalid">Файл модели повреждён. Повторите загрузку.</string>
+    <string name="asr_host">Не удалось проверить адрес загрузки TinyASR.</string>
+    <string name="asr_http">Hugging Face вернул HTTP %1$d. Повторите загрузку позже.</string>
+</resources>
