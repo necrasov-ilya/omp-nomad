@@ -99,7 +99,15 @@ class Pocket(val ctx:Context){
    currentSheet=value
   }
  var picked by mutableStateOf(vendors.first())
+  private set
  var pickedLine by mutableStateOf<Line?>(null)
+ internal var journalStep by mutableIntStateOf(-1)
+  private set
+ internal fun openJournal(line:Line,step:Int=-1){
+  pickedLine=line
+  journalStep=step
+  sheet="steps"
+ }
  var file by mutableStateOf<File?>(null)
  var filesKey by mutableIntStateOf(0)
  var filtering by mutableStateOf(false)

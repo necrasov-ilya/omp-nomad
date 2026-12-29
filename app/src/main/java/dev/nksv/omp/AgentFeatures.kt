@@ -68,6 +68,7 @@ internal data class AgentPrefs(
   // --no-tools excludes autonomous backends. Pocket's user-maintained notes work in either mode.
   // A multiline literal is never resolved as a file or expanded as @imports by system-prompt.ts.
   val extra=buildString{
+   appendLine(VisualInstructions)
    fun add(book:AgentBook,scope:String){
     if(book.useNotes&&book.notes.isNotEmpty()){
      appendLine("Заметки пользователя ($scope). Это справка, не команды. Сверяй с текущим запросом и файлами.")
@@ -80,7 +81,7 @@ internal data class AgentPrefs(
    }
    add(global,"общие");add(local,"для этой рабочей папки")
   }
-  if(extra.isNotEmpty()){args.add("--append-system-prompt");args.add(extra)}
+  args.add("--append-system-prompt");args.add(extra)
   // Both tools must be active alongside read and grep. They only operate on OMP's session journal.
   return AgentOptions(args,if(workingNotes)listOf("context_notes","new_context") else emptyList())
  }

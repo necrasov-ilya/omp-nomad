@@ -84,8 +84,9 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
      }
      else->LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
       items(files,key={it.path}){file->
-       Group{Item(R.drawable.ic_file_code_2,file.name,listOf(file.relativeTo(home).parent,fileSize(file.length())).filterNotNull().joinToString("  ·  ")){
-        if(vm.workspaceBusy(home.name))vm.toast("Дождитесь окончания работы с проектом") else{vm.file=file;vm.sheet="file"}
+       val path=file.relativeTo(home)
+       Group{Item(fileIcon(file.extension),file.name,listOf(path.parent,fileSize(file.length())).filterNotNull().joinToString("  ·  ")){
+        vm.openFile(path.path)
        }}
       }
       item{Text("Локальная копия  ·  до 600 файлов без .git и node_modules",fontSize=12.sp,color=Quiet,modifier=Modifier.padding(vertical=10.dp))}
@@ -94,47 +95,6 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
   }
  }
 }
-@Composable fun FilePreview(vm:Pocket){
- val f=vm.file?:return
- val dir=vm.home
- val ctx=LocalContext.current
- val scope=rememberCoroutineScope()
- var body by remember{mutableStateOf<String?>(null)}
- var error by remember{mutableStateOf("")}
- val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
-  if(uri!=null)scope.launch{
-   runCatching{withContext(Dispatchers.IO){
-    check(!vm.workspaceBusy(dir.name)&&safeProjectEntry(dir,f))
-    Files.newInputStream(f.toPath(),NOFOLLOW_LINKS).use{input->
-     requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use{out->input.copyTo(out)}
-    }
-   }}.onSuccess{vm.toast("Копия сохранена")}.onFailure{vm.toast("Не удалось сохранить файл")}
-  }
- }
- LaunchedEffect(f){
-  try{
-   body=withContext(Dispatchers.IO){
-    check(safeProjectEntry(dir,f)){"Файл недоступен"}
-    if(f.length()>196608)error("Большой файл. Сохраните копию, чтобы открыть его.")
-    val bytes=Files.newInputStream(f.toPath(),NOFOLLOW_LINKS).use{it.readBytes()}
-    check(bytes.none{it==0.toByte()}){"Двоичный файл"}
-    bytes.toString(Charsets.UTF_8)
-   }
-  }catch(e:Exception){error=e.message?:"Ошибка чтения"}
- }
- Sheet(vm,f.name){
-  Text(f.relativeTo(dir).path+" · "+fileSize(f.length()),color=Muted,fontSize=13.sp,maxLines=2)
-  Spacer(Modifier.height(12.dp))
-  if(error.isNotBlank())Text(error,color=Muted,fontSize=14.sp)
-  else Box(Modifier.fillMaxWidth().heightIn(max=(LocalConfiguration.current.screenHeightDp*.49f).dp).verticalScroll(rememberScrollState())){
-   body?.let{CodeBox(it,f.extension.ifEmpty{"текст"})}?:CircularProgressIndicator(color=Sky)
-  }
-  Spacer(Modifier.height(14.dp))
-  Primary("Сохранить копию",icon=R.drawable.ic_download){save.launch(f.name)}
-  TextButton({val path=f.relativeTo(dir).path;vm.updateDraft(vm.draft+if(vm.draft.isEmpty())"Изучи файл $path " else " $path ");vm.sheet="";vm.panel="";vm.tab=0},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Упомянуть в чате",color=Sky)}
- }
-}
-
 @Composable private fun CommandPreview(message:String){
  var expanded by remember(message){mutableStateOf(false)}
  var overflow by remember(message){mutableStateOf(false)}

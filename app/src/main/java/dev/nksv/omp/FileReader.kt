@@ -1,0 +1,128 @@
+package dev.nksv.omp
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.*
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+
+internal fun Pocket.openFile(relative:String){
+ val dir=home
+ if(workspaceBusy(dir.name)){toast("Дождитесь окончания работы с проектом");return}
+ file=File(dir,relative)
+ sheet="file"
+}
+
+@Composable fun FilePreview(vm:Pocket){
+ val f=vm.file?:return
+ val dir=vm.home
+ val ctx=LocalContext.current
+ val scope=rememberCoroutineScope()
+ val close:()->Unit={vm.sheet="";vm.file=null}
+ var doc by remember(f){mutableStateOf<ProjectDocument?>(null)}
+ var error by remember(f){mutableStateOf<String?>(null)}
+ var size by remember(f){mutableLongStateOf(0)}
+ val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->
+  if(uri!=null)scope.launch{
+   runCatching{withContext(Dispatchers.IO){
+    check(!vm.workspaceBusy(dir.name)&&safeProjectEntry(dir,f))
+    Files.newInputStream(f.toPath(),NOFOLLOW_LINKS).use{input->
+     requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use{out->input.copyTo(out)}
+    }
+   }}.onSuccess{vm.toast("Копия сохранена")}.onFailure{vm.toast("Не удалось сохранить файл")}
+  }
+ }
+ LaunchedEffect(dir,f){
+  try{
+   val (data,bytes)=withContext(Dispatchers.IO){readDocument(dir,f) to f.length()}
+   doc=data;size=bytes
+  }catch(e:CancellationException){throw e}
+  catch(e:Exception){
+   error=if(e is IllegalStateException||e is IllegalArgumentException)e.message else null
+   if(error.isNullOrBlank())error="Проверьте файл или откройте его в другом приложении."
+  }
+ }
+ ReaderWindow(f.name,close,{Round(R.drawable.ic_download,"Сохранить копию"){save.launch(f.name)}}){
+  Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
+   when(val content=doc){
+    null->if(error!=null)Message("Не удалось открыть файл",error!!) else CircularProgressIndicator(color=Sky)
+    ProjectDocument.Pdf->PdfReader(dir,f,Modifier.fillMaxSize())
+    is ProjectDocument.Picture->PictureView(remember(content){content.bitmap.asImageBitmap()},f.name)
+    is ProjectDocument.Book->BookView(content.blocks)
+    is ProjectDocument.Source->SourceView(content.text,content.format)
+   }
+  }
+  HorizontalDivider(color=LineColor)
+  Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+   val path=f.relativeTo(dir).path
+   val info=if(size>0)" · ${fileSize(size)}" else ""
+   Text((f.extension.uppercase().ifEmpty{"Файл"})+info,Modifier.weight(1f),fontSize=13.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
+   val attached=vm.attachments.any{it.name==path}
+   TextButton(onClick=touch{
+    if(!attached)vm.updateDraft(vm.draft+if(vm.draft.isEmpty())"Изучи файл $path " else " $path ")
+    close();vm.panel="";vm.tab=0
+   }){Text(if(attached)"К сообщению" else "Упомянуть в чате",color=Sky)}
+  }
+ }
+}
+
+@Composable private fun SourceView(text:String,format:String){
+ val ctx=LocalContext.current
+ val web=format=="svg"||format=="html"
+ val markdown=format=="markdown"
+ var preview by remember(text){mutableStateOf(web||markdown)}
+ Column(Modifier.fillMaxSize()){
+  Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+   if(web||markdown){
+    TextButton(onClick=touch{preview=!preview}){
+     Glyph(if(preview)R.drawable.ic_code_xml else R.drawable.ic_eye,Sky,18)
+     Spacer(Modifier.width(6.dp))
+     Text(if(preview)"Исходник" else "Просмотр",color=Sky)
+    }
+   }
+   if(web&&preview)Text("Без скриптов и сети",Modifier.weight(1f),fontSize=12.sp,color=Muted)
+   else Spacer(Modifier.weight(1f))
+   if(text.length<=196608)Round(R.drawable.ic_copy,"Скопировать исходник",Color.Transparent,Muted,48,18){copy(ctx,text)}
+  }
+  when{
+   preview&&web->StaticPage(text,format=="svg",false,Modifier.fillMaxSize())
+   preview&&markdown->MarkdownDocument(text)
+   else->SourceText(text,format!="текст")
+  }
+ }
+}
+
+@Composable internal fun WebFigure(source:String,svg:Boolean,automatic:Boolean){
+ val title=if(svg)"SVG" else "HTML"
+ var full by remember{mutableStateOf(false)}
+ var code by remember{mutableStateOf(false)}
+ Group{
+  Row(Modifier.fillMaxWidth().padding(start=15.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+   Text(title,Modifier.weight(1f),fontSize=13.sp,fontWeight=Medium,color=Sky)
+   Round(if(code)R.drawable.ic_eye else R.drawable.ic_code_xml,if(code)"Вернуться к просмотру" else "Показать исходник",Color.Transparent,Muted,48,18){code=!code}
+   Round(R.drawable.ic_external_link,"Развернуть $title",Color.Transparent,Muted,48,18){full=true}
+  }
+  if(code)Box(Modifier.fillMaxWidth().heightIn(max=260.dp).verticalScroll(rememberScrollState())){CodeBox(source,title)}
+  else if(automatic&&!full){
+   Box(Modifier.fillMaxWidth().height(218.dp)){
+    StaticPage(source,svg,true,Modifier.fillMaxSize())
+    Box(Modifier.matchParentSize().clickable(role=Role.Button,onClickLabel="Открыть $title",onClick=touch{full=true}))
+   }
+  }else if(automatic)Spacer(Modifier.height(218.dp))
+  else TextButton(onClick=touch{full=true},modifier=Modifier.fillMaxWidth()){Text("Открыть предпросмотр",color=Sky)}
+ }
+ if(full)ReaderWindow(if(svg)"Схема SVG" else "Страница HTML",{full=false}){SourceView(source,if(svg)"svg" else "html")}
+}

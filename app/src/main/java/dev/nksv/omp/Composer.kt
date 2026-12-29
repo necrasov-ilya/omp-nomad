@@ -104,7 +104,17 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  val bottom=if(WindowInsets.isImeVisible)12.dp else 4.dp
  Column(Modifier.widthIn(max=720.dp).fillMaxWidth().padding(start=16.dp,end=16.dp,top=4.dp,bottom=bottom).then(visible)){
   if(vm.attachments.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-   vm.attachments.forEach{a->Tag(a.name.take(28),false,R.drawable.ic_x){vm.attachments=vm.attachments-a}}
+   vm.attachments.forEach{a->
+    Row(Modifier.pane(Surface2,22),verticalAlignment=Alignment.CenterVertically){
+     Row(Modifier.clickable(role=Role.Button,onClickLabel="Открыть файл",onClick=touch{
+      keyboard?.hide();focus.clearFocus();vm.openFile(a.name)
+     }).heightIn(min=48.dp).padding(start=14.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+      Glyph(fileIcon(a.name.substringAfterLast('.',"")),Sky,18)
+      Text(a.name,Modifier.widthIn(max=190.dp),color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     }
+     Round(R.drawable.ic_x,"Убрать ${a.name}",Color.Transparent,Muted,48,17){vm.attachments=vm.attachments-a}
+    }
+   }
   }
   val edge=4.dp+RowGap/2
   Box(Modifier.fillMaxWidth().pane(Surface2,if(brief)28 else 26).padding(horizontal=4.dp).padding(top=if(brief)edge else 0.dp,bottom=edge),
