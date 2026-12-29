@@ -42,13 +42,16 @@ class ScreensTest {
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)
   check(vm.models.size>700)
-  ui.setContent { PocketTheme{ Root(vm) } }
+  ui.setContent { PocketTheme(vm.appearance){ Root(vm) } }
   ui.onNodeWithText("Мои проекты").assertIsDisplayed()
   save("Home")
   ui.onNodeWithText("Подключить провайдера").performClick()
-  ui.onNodeWithText("OpenCode Go").assertIsDisplayed()
+  ui.onNodeWithText("OpenCode").assertIsDisplayed()
   save("Providers")
-  ui.onNodeWithText("OpenCode Go").performClick()
+  ui.onNodeWithText("OpenCode").performClick()
+  ui.onNodeWithText("Кредиты").performClick()
+  ui.onNodeWithText("OpenCode Zen").assertExists()
+  ui.onNodeWithText("Go").performClick()
   ui.waitForIdle()
   save("Connection",true)
   check(vm.picked.name=="OpenCode Go"&&vm.sheet=="connection")
@@ -72,6 +75,34 @@ class ScreensTest {
   }
   ui.runOnIdle{vm.panel="settings"}
   save("Settings")
+  ui.onNodeWithText("Доступ к командам").performClick()
+  ui.onNodeWithText("Авто").performClick()
+  ui.runOnIdle{check(vm.approval==Approval.Automatic)}
+  ui.onNodeWithText("Полный").performClick()
+  ui.onNodeWithText("Отмена").performClick()
+  ui.runOnIdle{check(vm.approval==Approval.Automatic)}
+  ui.onNodeWithText("Полный").performClick()
+  ui.onNodeWithText("Разрешить").performClick()
+  ui.runOnIdle{check(vm.approval==Approval.Full);vm.toggle("editing",false);check(vm.approval==Approval.Manual);vm.sheet=""}
+  ui.onNodeWithText("Рассуждения").performClick()
+  ui.runOnIdle{check(vm.showThinking)}
+  ui.onNodeWithText("Агент OMP").performClick()
+  ui.onNodeWithText("Субагенты и JavaScript").performClick()
+  ui.onNodeWithText("Память OMP").performClick()
+  ui.runOnIdle{
+   check(vm.advancedTools&&vm.nativeMemory)
+   val readOnly=Access(vm.editing,vm.approval,vm.advancedTools,vm.nativeMemory)
+   check(readOnly.tools(listOf("new_context")).none{it in listOf("write","bash","new_context","task","eval","retain")})
+   vm.toggle("editing",true)
+  }
+  ui.onNodeWithText("Слова").performClick()
+  ui.onNodeWithText("workflowz",substring=true).assertExists()
+  ui.runOnIdle{vm.panel="settings"}
+  ui.onNodeWithText("Оформление").performClick()
+  ui.onNodeWithText("Светлая").performClick()
+  ui.onNodeWithText("Акцент").assertIsDisplayed()
+  save("Appearance")
+  ui.onNodeWithText("Светлая").assertIsDisplayed()
   ui.runOnIdle{vm.panel="";vm.newChat();vm.accounts=setOf(vm.picked.id)
    val candidate=vm.models.first{it.source==vm.picked.id&&"high" in it.thinking}
    vm.chosen=candidate.key;vm.effort="high";vm.pickModels()}

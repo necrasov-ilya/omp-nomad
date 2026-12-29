@@ -1,171 +1,238 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package dev.nksv.omp
 
-import android.content.*
-import android.content.res.Configuration
-import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
-import androidx.compose.foundation.text.*
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.focus.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.graphics.vector.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.*
-import androidx.compose.ui.text.font.*
-import androidx.compose.ui.text.input.*
-import androidx.compose.ui.text.style.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import kotlinx.coroutines.*
-import org.json.*
-import java.io.File
-import java.nio.file.Files
-import java.util.Locale
-import kotlin.math.*
+import kotlin.math.roundToInt
+
+private const val GoId="opencode-go"
+private const val ZenId="opencode-zen"
+private val openCodeIds=listOf(GoId,ZenId)
+private val openCodePlans=listOf("Go","Кредиты")
+private val providerOrder=vendors.sortedByDescending{it.id in openCodeIds}
+
+internal fun Vendor.matchesProvider(word:String):Boolean=
+ name.contains(word,true)||id.contains(word,true)||when(id){
+  GoId->"OpenCode Подписка Go".contains(word,true)
+  ZenId->"OpenCode Кредиты API".contains(word,true)||"OpenCode Console".contains(word,true)||"credits".contains(word,true)
+  else->false
+ }
+
+private fun Vendor.tileColor()=when(id){
+ in openCodeIds->Color(0xFF92A8FF)
+ "openai"->Color(0xFF53E3AC)
+ "anthropic"->Color(0xFFFF8968)
+ "google"->Color(0xFFFFD659)
+ "deepseek"->Color(0xFF2454DF)
+ "openrouter"->Color(0xFFC29CFF)
+ "moonshot"->Color(0xFF54D4FF)
+ "zai"->Color(0xFF6735CF)
+ "mistral"->Color(0xFFFFA339)
+ "xai"->Color(0xFFFF91BB)
+ customVendor.id->Color(0xFFC4ED65)
+ else->tint
+}
+
+@Composable private fun ProviderHeading(title:String,count:Int){
+ FlowRow(Modifier.fillMaxWidth().padding(top=21.dp,bottom=12.dp,start=3.dp,end=3.dp),
+  horizontalArrangement=Arrangement.SpaceBetween){
+  Text(title,color=Ink,fontSize=17.sp,fontWeight=Bold)
+  if(count>0)Text(nameFor(count),Modifier.padding(top=3.dp),color=Quiet,fontSize=13.sp)
+ }
+}
+
+@Composable private fun ProviderTile(v:Vendor,detail:String,wide:Boolean,modifier:Modifier,
+ active:Boolean=false,settings:(()->Unit)?=null,open:()->Unit){
+ val bg=v.tileColor()
+ val fg=if(bg.luminance()>.179f)Color.Black else Color.White
+ val title=if(settings==null&&v.id in openCodeIds)"OpenCode" else v.name
+ val tile=modifier.clip(rounded(22)).background(bg)
+  .clickable(role=Role.Button,onClickLabel=if(settings==null)"Подключить" else "Выбрать модель",onClick=touch(open))
+  .padding(start=15.dp,end=if(settings==null)15.dp else 5.dp,top=15.dp,bottom=15.dp)
+ @Composable fun Labels(mod:Modifier){
+  Column(mod){
+   Text(title,color=fg,fontWeight=Bold,fontSize=16.5.sp,lineHeight=21.sp)
+   Spacer(Modifier.height(3.dp))
+   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+    if(active)Glyph(R.drawable.ic_check,fg,16,"Выбрана")
+    Text(detail,color=fg,fontSize=13.5.sp,lineHeight=18.sp)
+   }
+  }
+ }
+ if(wide){
+  Row(tile,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
+   Glyph(v.icon,fg,36)
+   Labels(Modifier.weight(1f))
+   if(settings==null)Glyph(R.drawable.ic_plus,fg,22)
+   else Round(R.drawable.ic_settings_2,"Настроить "+v.name,Color.Transparent,fg,48,21,settings)
+  }
+ }else{
+  Column(tile){
+   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+    Glyph(v.icon,fg,35)
+    Spacer(Modifier.weight(1f))
+    Glyph(R.drawable.ic_plus,fg,22)
+   }
+   Spacer(Modifier.height(18.dp))
+   Labels(Modifier.fillMaxWidth())
+  }
+ }
+}
 
 @Composable fun Providers(vm:Pocket,drawer:()->Unit){
  var query by remember{mutableStateOf("")}
+ val word=query.trim()
  val groups=remember(vm.models){vm.models.groupBy{it.source}}
- val list=remember(query,vm.accounts,vm.models){
-  vendors.filter{v->query.isBlank()||v.name.contains(query,true)||v.sub.contains(query,true)||groups[v.id].orEmpty().any{it.id.contains(query,true)}}
+ val current=remember(vm.chosen,vm.models){vm.current}
+ val (saved,available)=remember(word,vm.accounts,vm.models){
+  providerOrder.filter{v->word.isEmpty()||v.matchesProvider(word)||v.sub.contains(word,true)||
+   groups[v.id].orEmpty().any{it.id.contains(word,true)||it.name.contains(word,true)}
+  }.partition{it.id in vm.accounts}
  }
- Column(Modifier.fillMaxSize()){
+ val columns=if(LocalConfiguration.current.screenWidthDp>=312*LocalDensity.current.fontScale)2 else 1
+ val rows=remember(available,columns){
+  available.distinctBy{if(it.id in openCodeIds)GoId else it.id}.chunked(columns)
+ }
+ val both=available.count{it.id in openCodeIds}==2
+ Column(Modifier.fillMaxSize().background(Ground)){
   Head("Провайдеры",R.drawable.ic_align_left,drawer){ Round(R.drawable.ic_plus,"Свой сервер"){vm.prefsFor(customVendor)} }
   LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=22.dp)){
    item{
     Spacer(Modifier.height(9.dp))
     Field(query,"Поиск по названию или модели",R.drawable.ic_search){query=it}
    }
-   if(list.isEmpty())item{Message("Ничего не найдено","Попробуйте другое название")}
-   for(connected in listOf(true,false)){
-    val vs=list.filter{(it.id in vm.accounts)==connected}
-    if(vs.isEmpty())continue
-    item{Row(Modifier.fillMaxWidth().padding(top=21.dp,bottom=12.dp,start=3.dp,end=3.dp),verticalAlignment=Alignment.CenterVertically){
-     Text(if(connected)"Мои подключения" else "Каталог",color=Ink,fontSize=17.sp,fontWeight=Bold)
-     Spacer(Modifier.weight(1f))
-     val count=vs.sumOf{groups[it.id]?.size?:0}
-     if(count>0) Text(nameFor(count),color=Quiet,fontSize=13.sp)
-    }}
-    if(connected){
-     items(vs,key={"saved."+it.id}){v->
-      Row(Modifier.fillMaxWidth().padding(bottom=11.dp).clip(rounded(24)).background(Brush.linearGradient(listOf(lerp(Panel,v.tint,.105f),Panel)))
-       .border(1.dp,v.tint.copy(.22f),rounded(24)).clickable(onClick=touch{vm.pickModels(v.id)}).padding(15.dp),
-       verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-       Brand(v,48)
-       Column(Modifier.weight(1f)){
-        Text(v.name,color=Ink,fontWeight=Bold,fontSize=16.sp)
-        Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-         Dot(if(vm.current?.source==v.id)Mint else v.tint,6)
-         Text(if(vm.current?.source==v.id)vm.current?.name.orEmpty() else nameFor(groups[v.id]?.size?:0),fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
-        }
+   if(saved.isEmpty()&&available.isEmpty())item{Message("Ничего не найдено","Попробуйте другое название")}
+   if(saved.isNotEmpty()){
+    item{ProviderHeading("Мои подключения",saved.sumOf{groups[it.id].orEmpty().size})}
+    items(saved,key={"saved."+it.id}){v->
+     val model=current?.takeIf{it.source==v.id}
+     ProviderTile(v,model?.name?:nameFor(groups[v.id].orEmpty().size),true,Modifier.fillMaxWidth().padding(bottom=11.dp),
+      active=model!=null,settings={vm.prefsFor(v)}){vm.pickModels(v.id)}
+    }
+   }
+   if(available.isNotEmpty()){
+    item{ProviderHeading("Каталог",available.sumOf{groups[it.id].orEmpty().size})}
+    items(rows,key={"catalog."+it.first().id}){row->
+     Row(Modifier.fillMaxWidth().padding(bottom=11.dp),horizontalArrangement=Arrangement.spacedBy(11.dp)){
+      row.forEach{v->
+       val detail=when{
+        both&&v.id in openCodeIds->"Go и кредиты"
+        v.id==GoId->"Подписка Go"
+        v.id==ZenId->"Кредиты API"
+        v==customVendor->v.sub
+        else->nameFor(groups[v.id].orEmpty().size)
        }
-       Round(R.drawable.ic_settings_2,"Настроить "+v.name,Color.White.copy(.065f),Ink,42,19){vm.prefsFor(v)}
-      }
-     }
-    }else{
-     items(vs.chunked(2)){row->
-      Row(Modifier.fillMaxWidth().padding(bottom=11.dp),horizontalArrangement=Arrangement.spacedBy(11.dp)){
-       row.forEach { v->
-        Column(Modifier.weight(1f).clip(rounded(23)).background(Color(0xFF1A1A1D))
-         .drawBehind{drawRect(Brush.radialGradient(listOf(v.tint.copy(.105f),Color.Transparent),Offset(size.width*.12f,0f),size.width*.94f))}
-         .border(1.dp,LineColor,rounded(23)).clickable(onClick=touch{vm.prefsFor(v)}).padding(15.dp)){
-         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-          Brand(v,40);Spacer(Modifier.weight(1f))
-          Box(Modifier.size(28.dp).background(Color.White.copy(.075f),CircleShape),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_plus,Ink,17)}
-         }
-         Spacer(Modifier.height(18.dp))
-         Text(v.name,color=Ink,fontWeight=Bold,fontSize=15.5.sp,lineHeight=19.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-         Spacer(Modifier.height(3.dp))
-         Text(if(v==customVendor)"OpenAI API" else nameFor(groups[v.id]?.size?:0),fontSize=13.sp,color=Muted,maxLines=1)
-        }
-       }
-       if(row.size==1)Spacer(Modifier.weight(1f))
+       ProviderTile(v,detail,row.size==1,Modifier.weight(1f)){vm.prefsFor(v)}
       }
      }
     }
    }
    item{
-    Text("Каталог OMP 19.8.9. Доступ к моделям зависит от вашего тарифа и ключа.",color=Quiet,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.padding(5.dp,6.dp))
+    Text("Доступ к моделям зависит от тарифа. Провайдер проверит ключ при первом запросе.",color=Quiet,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.padding(5.dp,6.dp))
    }
   }
  }
+}
+
+private fun Vendor.keyHint()=when(id){
+ GoId->"Нужен ключ из OpenCode Console с активной подпиской Go. Если включено «Use balance», после исчерпания лимита расходуются кредиты."
+ ZenId->"В OpenCode Console (ранее Zen) платные запросы списывают кредиты с баланса. Бесплатные чат-модели доступны только в приложении OpenCode."
+ "openai"->"Используйте ключ OpenAI Platform. API оплачивается отдельно от подписки ChatGPT."
+ "anthropic"->"Нужен ключ из Claude Console. Подписка Claude Pro или Max не заменяет ключ API."
+ "google"->"Используйте ключ Gemini API из Google AI Studio. Это подключение не использует Vertex AI."
+ "moonshot"->"Нужен ключ Moonshot Platform. У Kimi Code другие ключи."
+ "zai"->"Это подключение для GLM Coding Plan. Используйте ключ API из кабинета Z.ai."
+ "xai"->"Нужен ключ API из xAI Console. Подписка SuperGrok подключается отдельно от API."
+ "openrouter"->"Введите ключ OpenRouter, а не ключ разработчика модели."
+ customVendor.id->"Если сервер не требует ключа, оставьте поле пустым."
+ else->"Вставьте ключ из кабинета $name без префикса Bearer."
 }
 
 @Composable fun ConnectionSheet(vm:Pocket){
  val v=vm.picked
  val custom=v==customVendor
  val has=v.id in vm.accounts
- var key by remember(v){mutableStateOf("")}
- var url by remember(v){mutableStateOf(if(has)vm.server else "")}
- var ids by remember(v){mutableStateOf(if(has)vm.customIds.joinToString("\n") else "")}
- var error by remember{mutableStateOf("")}
+ val plan=openCodeIds.indexOf(v.id)
+ val count=remember(vm.models,v.id){vm.models.count{it.source==v.id}}
  var saving by remember{mutableStateOf(false)}
- var remove by remember{mutableStateOf(false)}
- val count=vm.models.count{it.source==v.id}
- val keyboard=LocalSoftwareKeyboardController.current
- fun submit(forget:Boolean){
-  saving=true;keyboard?.hide()
-  vm.saveProvider(v,key.trim(),url.trim().trimEnd('/'),ids.lines().flatMap{it.split(",")}.map{it.trim()}.filter{it.isNotBlank()}.distinct(),forget){
-   saving=false;error=it.orEmpty()
-  }
- }
- Sheet(vm,if(has)"Подключение" else "Новый провайдер"){
+ Sheet(vm,if(has)"Подключение" else "Новый провайдер",close={if(!saving)vm.sheet=""}){
+  val keyboard=LocalSoftwareKeyboardController.current
+  val focus=LocalFocusManager.current
   Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=6.dp)){
    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp),modifier=Modifier.padding(vertical=8.dp)){
     Brand(v,51)
     Column(Modifier.weight(1f)){
-     Text(v.name,color=Ink,fontWeight=Bold,fontSize=21.sp)
-     Text(when{custom->"Совместимый с OpenAI сервер";else->nameFor(count)+" в каталоге"},color=Muted,fontSize=14.sp)
+     Text(v.name,color=Ink,fontWeight=Bold,fontSize=21.sp,lineHeight=26.sp)
+     Text(if(custom)"Совместимый с OpenAI сервер" else nameFor(count)+" в каталоге",color=Muted,fontSize=14.sp)
     }
    }
-   if(custom){
-    Section("Базовый адрес API")
-    Field(url,"http://192.168.1.10:8080/v1",R.drawable.ic_globe){url=it}
-    Section("ID моделей, по одному в строке")
-    Field(ids,"model-id",lines=3){ids=it}
+   if(plan>=0){
+    Spacer(Modifier.height(8.dp))
+    ChoiceBar(openCodePlans,plan){next->
+     if(!saving&&next!=plan){
+      focus.clearFocus()
+      keyboard?.hide()
+      vm.prefsFor(vendor(openCodeIds[next]))
+     }
+    }
    }
-   Section(if(custom)"Ключ API, если требуется" else "Ключ API")
-   val keep=has && vm.vault.has(v.id)&&(!custom||url.trim().trimEnd('/')==vm.server)
-   Field(key,if(keep)"••••••••  Сохранён" else if(custom)"Без ключа" else "Введите ключ "+v.name,R.drawable.ic_key_round,true){key=it}
-   val hint=when{
-    custom&&url.trim().startsWith("http://")->"HTTP без шифрования. Используйте только свою доверенную локальную сеть."
-    v.id=="opencode-go"->"Используйте ключ из OpenCode Console с активным Go. Приложение OpenCode не требуется."
-    v.id=="openai"->"Для запросов нужен ключ API. Подписка ChatGPT не включает оплату API."
-    else->"Для подключения нужен ключ провайдера. Проверка доступа произойдёт при первом запросе."
+   // Меняем вместе с провайдером и черновик ключа, и состояние показа пароля внутри Field.
+   key(v.id){
+    var secret by remember{mutableStateOf("")}
+    var url by remember{mutableStateOf(if(custom&&has)vm.server else "")}
+    var ids by remember{mutableStateOf(if(custom&&has)vm.customIds.joinToString("\n") else "")}
+    var error by remember{mutableStateOf("")}
+    var remove by remember{mutableStateOf(false)}
+    val base=url.trim().trimEnd('/')
+    val keep=remember(has){has&&vm.vault.has(v.id)}&&(!custom||base==vm.server)
+    fun submit(forget:Boolean){
+     if(saving||vm.busy||vm.picked!=v)return
+     saving=true
+     keyboard?.hide()
+     val models=if(custom&&!forget)ids.lines().flatMap{it.split(",")}.map{it.trim()}.filter{it.isNotBlank()}.distinct() else emptyList()
+     vm.saveProvider(v,if(forget)"" else secret.trim(),base,models,forget){
+      saving=false
+      error=it.orEmpty()
+     }
+    }
+    if(custom){
+     Section("Базовый адрес API")
+     Field(url,"http://192.168.1.10:8080/v1",R.drawable.ic_globe){url=it}
+     Section("ID моделей, по одному в строке")
+     Field(ids,"model-id",lines=3){ids=it}
+    }
+    Section(if(custom)"Ключ API, если требуется" else "Ключ API")
+    Field(secret,if(keep)"••••••••  Сохранён" else if(custom)"Без ключа" else "Введите ключ API",R.drawable.ic_key_round,true){secret=it}
+    val hint=if(custom&&base.startsWith("http://"))"HTTP без шифрования. Используйте только свою доверенную локальную сеть." else v.keyHint()
+    Text(hint,Modifier.padding(5.dp,12.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
+    Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(start=5.dp,bottom=18.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     Glyph(R.drawable.ic_lock_keyhole,Mint,15)
+     Text("Ключ шифруется на устройстве",color=Muted,fontSize=13.sp)
+    }
+    if(error.isNotBlank())Text(error,color=Alarm,modifier=Modifier.padding(bottom=12.dp),fontSize=14.sp)
+    val enabled=!saving&&!vm.busy
+    val action=if(saving)"Сохранение…" else if(LocalDensity.current.fontScale>1.3f)"Сохранить" else "Сохранить и выбрать модель"
+    Primary(action,enabled&&(custom||secret.isNotBlank()||keep)){submit(false)}
+    if(has) TextButton({remove=true},Modifier.fillMaxWidth(),enabled=enabled){Text("Отключить провайдера",color=if(enabled)Alarm else Quiet)}
+    if(vm.busy)Text("Дождитесь завершения задания",color=Muted)
+    if(remove)Confirm("Отключить "+v.name+"?","С телефона удалится ключ только этого подключения. Переписка останется.","Отключить",{remove=false}){remove=false;submit(true)}
    }
-   Text(hint,Modifier.padding(5.dp,12.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
-   Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(start=5.dp,bottom=18.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    Glyph(R.drawable.ic_lock_keyhole,Mint,15)
-    Text("Ключ шифруется на устройстве",color=Muted,fontSize=13.sp)
-   }
-   if(error.isNotBlank())Text(error,color=Alarm,modifier=Modifier.padding(bottom=12.dp),fontSize=14.sp)
-   Primary(if(saving)"Сохранение…" else "Сохранить и выбрать модель",!saving&&!vm.busy&&(custom||key.isNotBlank()||has)){submit(false)}
-   if(has) TextButton({remove=true},Modifier.fillMaxWidth(),enabled=!saving&&!vm.busy){Text("Отключить провайдера",color=Alarm)}
-   if(vm.busy)Text("Дождитесь завершения задания",color=Muted)
   }
-  if(remove)Confirm("Отключить "+v.name+"?","Сохранённый ключ удалится с телефона. Переписка останется.","Отключить",{remove=false}){remove=false;submit(true)}
  }
 }
 
@@ -173,13 +240,15 @@ import kotlin.math.*
  var search by remember{mutableStateOf("")}
  var source by remember{mutableStateOf(vm.pickerSource)}
  var favorites by remember{mutableStateOf(false)}
- val accountList=vendors.filter{it.id in vm.accounts}
- var choice by remember { mutableStateOf(vm.current?.takeIf{source==""||source==it.source}?:vm.models.firstOrNull{it.source in vm.accounts&&(source==""||it.source==source)}) }
- var level by remember{mutableStateOf(if(choice==vm.current)vm.effort else "inherit")}
- val rows=remember(search,vm.models,vm.accounts,source,favorites,vm.favourites){
+ val accountList=remember(vm.accounts){providerOrder.filter{it.id in vm.accounts}}
+ val current=remember(vm.models,vm.chosen){vm.current}
+ var choice by remember { mutableStateOf(current?.takeIf{it.source in vm.accounts&&(source==""||source==it.source)}?:vm.models.firstOrNull{it.source in vm.accounts&&(source==""||it.source==source)}) }
+ var level by remember{mutableStateOf(if(choice==current)vm.effort else "inherit")}
+ val rows=remember(search,vm.models,vm.accounts,source,favorites,vm.favourites,vm.recent){
   val word=search.trim()
+  val matches=if(word.isEmpty())emptySet() else accountList.filter{it.matchesProvider(word)}.mapTo(mutableSetOf()){it.id}
   vm.models.filter{m->(m.source in vm.accounts)&&(source.isEmpty()||source==m.source)&&(!favorites||m.key in vm.favourites)&&
-   (word.isEmpty()||m.name.contains(word,true)||m.key.contains(word,true)||vendor(m.source).name.contains(word,true))}
+   (word.isEmpty()||m.source in matches||m.name.contains(word,true)||m.key.contains(word,true))}
    .sortedBy{m->when{m.key in vm.favourites->-1;m.key in vm.recent->vm.recent.indexOf(m.key);else->20}}
  }
  val list=rememberLazyListState()
@@ -200,28 +269,28 @@ import kotlin.math.*
     items(rows,key={it.key}){m->
      val v=vendor(m.source)
      val checked=choice?.key==m.key
-     Row(Modifier.fillMaxWidth().padding(vertical=2.dp).clip(rounded(17)).background(if(checked)Color.White.copy(.081f) else Color.Transparent)
-      .clickable(onClick=touch{choice=m; level=if(m==vm.current)vm.effort else "inherit"}).padding(start=10.dp,end=3.dp,top=10.dp,bottom=10.dp),
+     Row(Modifier.fillMaxWidth().padding(vertical=2.dp).clip(rounded(17)).background(if(checked)Surface2 else Color.Transparent)
+      .semantics{selected=checked}.clickable(onClick=touch{choice=m; level=if(m==current)vm.effort else "inherit"})
+      .padding(start=10.dp,end=3.dp,top=7.dp,bottom=7.dp),
       verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-       Glyph(v.icon,v.tint,23)
+       Glyph(v.icon,Ink,23)
        Column(Modifier.weight(1f)){
-        Text(m.name,fontSize=15.sp,color=Ink,fontWeight=Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=19.sp)
-        Text(listOfNotNull(v.name,if(m.context>0)(m.context/1000).toString()+"k" else null).joinToString("  ·  "),color=Muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(m.name,fontSize=15.sp,color=Ink,fontWeight=Medium,lineHeight=20.sp)
+        Text(if(m.context>0)"${v.name}  ·  ${m.context/1000}k" else v.name,color=Muted,fontSize=13.sp,lineHeight=18.sp)
        }
        if(checked)Glyph(R.drawable.ic_check,Sky,20)
-       if(m.key in vm.favourites){
-        Box(Modifier.size(41.dp).clip(CircleShape).clickable(onClick=touch{vm.favorite(m)}),contentAlignment=Alignment.Center){Text("★",color=Color(0xFFFFCF78),fontSize=22.sp,modifier=Modifier.semantics{contentDescription="Убрать из избранного"})}
-       }else Round(R.drawable.ic_star,"В избранное",Color.Transparent,Quiet,41,18){vm.favorite(m)}
+       val fav=m.key in vm.favourites
+       Round(R.drawable.ic_star,if(fav)"Убрать из избранного" else "В избранное",
+        if(fav)Blue else Color.Transparent,if(fav)OnBlue else Quiet,48,20){vm.favorite(m)}
      }
     }
    }
-   HorizontalDivider(color=LineColor)
-   val c=choice
+   val c=choice?.takeIf{it.source in vm.accounts&&(source.isEmpty()||source==it.source)}
    if(c!=null){
     if(c.efforts.size>1)Effort(c,level){level=it}
-    else Text(c.name+"  ·  Авто",modifier=Modifier.padding(vertical=16.dp),fontSize=14.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
-   }
-   Primary("Готово",choice!=null&&!vm.busy){choice?.let{vm.select(it,level)}}
+    else Text(c.name+"  ·  Авто",modifier=Modifier.padding(vertical=16.dp),fontSize=14.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
+   }else if(rows.isNotEmpty())Text("Выберите модель",modifier=Modifier.padding(vertical=16.dp),fontSize=14.sp,color=Muted)
+   Primary("Готово",c!=null&&!vm.busy){c?.let{vm.select(it,level)}}
   }
  }
 }
@@ -230,13 +299,19 @@ import kotlin.math.*
  val values=m.efforts
  val n=values.size
  val idx=values.indexOf(level).coerceAtLeast(0)
- val value by animateFloatAsState(idx.toFloat(),spring(stiffness=650f),label="effort")
+ val value=if(LocalMotion.current)animateFloatAsState(idx.toFloat(),spring(stiffness=650f),label="effort").value else idx.toFloat()
+ val large=LocalDensity.current.fontScale>1.3f
+ if(large)Text(m.name,Modifier.padding(start=6.dp,top=8.dp),color=Ink,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
  Row(Modifier.fillMaxWidth().padding(start=6.dp,top=6.dp),verticalAlignment=Alignment.CenterVertically){
   Glyph(R.drawable.ic_zap,Sky,18);Spacer(Modifier.width(8.dp))
-  Text(m.name,color=Ink,fontSize=14.sp,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-  Text(levels[level]?:"Авто",color=Sky,fontWeight=Medium,fontSize=14.sp,modifier=Modifier.padding(start=8.dp))
-  Round(R.drawable.ic_rotate_ccw,"Автоматически",Color.Transparent,Muted,40,17){change("inherit")}
+  if(!large)Text(m.name,color=Ink,fontSize=14.sp,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+  Text(levels[level]?:"Авто",color=Sky,fontWeight=Medium,fontSize=14.sp,modifier=if(large)Modifier.weight(1f) else Modifier.padding(start=8.dp))
+  Round(R.drawable.ic_rotate_ccw,"Автоматически",Color.Transparent,Muted,48,18){change("inherit")}
  }
+ val track=Surface2
+ val fill=Blue
+ val thumb=OnBlue
+ val tick=Quiet
  val h=LocalHapticFeedback.current
  val enabled=LocalTouch.current
  val callback by rememberUpdatedState(change)
@@ -255,9 +330,9 @@ import kotlin.math.*
    }
   }){
   val r=size.height/2;val gap=(size.width-2*r)/(n-1);val x=r+gap*value.coerceIn(0f,(n-1).toFloat())
-  drawRoundRect(Surface2,cornerRadius=CornerRadius(r,r))
-  drawRoundRect(Blue,Offset(4.dp.toPx(),4.dp.toPx()),Size(x+r-8.dp.toPx(),size.height-8.dp.toPx()),CornerRadius(r,r))
-  repeat(n){i->drawCircle(Color.White.copy(.28f),3.7.dp.toPx(),Offset(r+i*gap,r))}
-  drawCircle(Color.White,r-7.dp.toPx(),Offset(x,r))
+  drawRoundRect(track,cornerRadius=CornerRadius(r,r))
+  drawRoundRect(fill,Offset(4.dp.toPx(),4.dp.toPx()),Size(x+r-8.dp.toPx(),size.height-8.dp.toPx()),CornerRadius(r,r))
+  repeat(n){i->drawCircle(if(r+i*gap<=x)thumb else tick,3.7.dp.toPx(),Offset(r+i*gap,r))}
+  drawCircle(thumb,r-7.dp.toPx(),Offset(x,r))
  }
 }
