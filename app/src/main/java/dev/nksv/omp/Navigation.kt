@@ -21,7 +21,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -32,29 +31,59 @@ internal val destinations=listOf(
  Destination(0,R.drawable.ic_messages_square,"Чат"),Destination(3,R.drawable.ic_folder,"Проекты"),
  Destination(1,R.drawable.ic_layers,"Провайдеры"),Destination(2,R.drawable.ic_grid_2x2,"Ещё"))
 
+// Keep the continuous position separate from the detent used for the tooltip and release.
+@Stable private class TabScrub {
+ var origin by mutableIntStateOf(0)
+ var preview by mutableIntStateOf(-1)
+ var position by mutableFloatStateOf(0f)
+ val offset by derivedStateOf{(origin-position).coerceIn(-1f,1f)}
+ fun show(slot:Int,hit:Int,x:Float){
+  origin=slot
+  preview=hit
+  position=magnetic(x)
+ }
+ fun finish(){
+  if(preview>=0)position=preview.toFloat()
+  preview=-1
+ }
+}
+
 @Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,body:@Composable (String,Int)->Unit){
  val motion=LocalMotion.current
- var preview by remember(showNav){mutableIntStateOf(-1)}
+ val scrub=remember(showNav){TabScrub()}
+ var pageSequence by remember{mutableIntStateOf(0)}
  var recent by remember(showNav,vm.tab,vm.sheet){mutableStateOf(false)}
- val dim=animateFloatAsState(if(recent).38f else if(preview>=0).26f else 1f,
-  if(motion)tween(if(preview>=0||recent)195 else 235,easing=LinearOutSlowInEasing) else snap(),label="focus")
  val slot=destinations.indexOfFirst{it.tab==vm.tab}
+ val tracking=motion&&scrub.preview>=0&&!recent
+ val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+ val dim=animateFloatAsState(if(recent).38f else 1f,
+  if(motion)tween(195,easing=LinearOutSlowInEasing) else snap(),label="focus")
+ val departure=animateFloatAsState(if(tracking)scrub.offset else 0f,
+  if(!motion)snap() else if(tracking)spring(.98f,1900f,.001f) else tween(160,easing=LinearOutSlowInEasing),label="page departure")
  BackHandler(recent){recent=false}
  Box(Modifier.fillMaxSize()){
   val route=vm.panel to vm.tab
-  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)66.dp else 0.dp).graphicsLayer{alpha=dim.value}
-  if(motion)AnimatedContent(route,modifier=area,transitionSpec={
-   val panelChange=targetState.first!=initialState.first
-   val forward=if(panelChange)targetState.first.isNotEmpty() else
-    destinations.indexOfFirst{it.tab==targetState.second}>destinations.indexOfFirst{it.tab==initialState.second}
-   val direction=if(forward)1 else -1
-   val divisor=if(panelChange)10 else 30
-   (fadeIn(tween(190,42,easing=LinearOutSlowInEasing))+slideInHorizontally(tween(285,easing=LinearOutSlowInEasing)){direction*it/divisor}) togetherWith
-    (fadeOut(tween(110))+slideOutHorizontally(tween(155)){-direction*it/(divisor*2)})
-  },label="page"){(panel,tab)->body(panel,tab)}
-  else Box(area){body(route.first,route.second)}
+  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)66.dp else 0.dp).graphicsLayer{
+   val shift=departure.value
+   alpha=dim.value*(1f-abs(shift)*1.24f).coerceAtLeast(0f)
+   translationX=if(slot==scrub.origin)shift*size.width*(if(rtl)-.32f else .32f) else 0f
+  }
+  if(motion)key(pageSequence){
+   AnimatedContent(route,modifier=area,transitionSpec={
+    val panelChange=targetState.first!=initialState.first
+    val forward=if(panelChange)targetState.first.isNotEmpty() else
+     destinations.indexOfFirst{it.tab==targetState.second}>destinations.indexOfFirst{it.tab==initialState.second}
+    val direction=if(forward)1 else -1
+    val divisor=if(panelChange)10 else 30
+    (fadeIn(tween(190,42,easing=LinearOutSlowInEasing))+slideInHorizontally(tween(285,easing=LinearOutSlowInEasing)){direction*it/divisor}) togetherWith
+     (fadeOut(tween(110))+slideOutHorizontally(tween(155)){-direction*it/(divisor*2)})
+   },label="page"){(panel,tab)->body(panel,tab)}
+  }else Box(area){body(route.first,route.second)}
   if(showNav){
-   if(motion)TabEcho(if(recent)-1 else preview,Modifier.matchParentSize().padding(bottom=66.dp))
+   if(motion)androidx.compose.animation.AnimatedVisibility(tracking,modifier=Modifier.align(Alignment.Center),
+    enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
+    TabPreview(scrub,rtl)
+   }
    if(recent)Box(Modifier.matchParentSize().clickable(remember{MutableInteractionSource()},indication=null){recent=false})
    Box(Modifier.align(Alignment.BottomCenter).widthIn(max=384.dp).fillMaxWidth().padding(horizontal=20.dp,vertical=9.dp)){
     val origin=TransformOrigin(.15f,1f)
@@ -63,8 +92,10 @@ internal val destinations=listOf(
      exit=if(motion)fadeOut(tween(105))+scaleOut(tween(145),.92f,origin) else ExitTransition.None){
      RecentMenu(vm){recent=false}
     }
-    Dock(slot,preview,recent,Modifier.align(Alignment.BottomCenter),{preview=it},{recent=it}){i->
+    Dock(slot,scrub,recent,Modifier.align(Alignment.BottomCenter),{recent=it}){i->
      recent=false
+     // A scrub has already moved the old page out. Don't crossfade it back in on release.
+     if(i!=slot&&scrub.preview>=0&&abs(departure.value)>.4f)pageSequence++
      val target=destinations[i].tab
      if(target==3)vm.projectPage=null
      vm.tab=target;vm.panel=""
@@ -74,36 +105,16 @@ internal val destinations=listOf(
  }
 }
 
-// A quiet ripple crosses the centre of the page, behind the finger label. Each tile
-// leaves in place, so reversing a swipe continues from the opacity already on screen.
-@Composable private fun TabEcho(preview:Int,modifier:Modifier){
- val tint=Ink
- Box(modifier,contentAlignment=Alignment.Center){
-  destinations.forEachIndexed{index,destination->
-   val amount=animateFloatAsState(if(index==preview)1f else 0f,
-    if(index==preview)tween(250,easing=LinearOutSlowInEasing) else tween(175),label="echo")
-   val showing by remember{derivedStateOf{amount.value>0f}}
-   if(showing){
-    val icon=painterResource(destination.icon)
-    val color=remember(tint){ColorFilter.tint(tint)}
-    Canvas(Modifier.widthIn(max=428.dp).fillMaxWidth().aspectRatio(.89f)){
-     val pitch=min(size.width/7.2f,size.height/8.2f)
-     val side=Size(pitch*.46f,pitch*.46f)
-     val phase=amount.value
-     for(row in -4..4)for(col in -3..3){
-      val x=col+if(row%2==0)0f else .5f
-      val radius=sqrt(x*x+row*row*.72f)/3.7f
-      if(radius>=1f)continue
-      val visible=((phase-.31f*radius)/.69f).coerceIn(0f,1f)
-      if(visible<=0f)continue
-      val alpha=visible*(1f-radius*radius)*.15f
-      val px=center.x+pitch*x-side.width/2
-      val py=center.y+pitch*(row+.13f*(1f-visible))-side.height/2
-      translate(px,py){with(icon){draw(side,alpha,color)}}
-     }
-    }
-   }
-  }
+// The current page occupies its own slot. Other slots show one faint, filled dock glyph.
+@Composable private fun TabPreview(scrub:TabScrub,rtl:Boolean){
+ val position=animateFloatAsState(scrub.position,spring(.98f,1900f,.001f),label="preview position")
+ val index=remember{derivedStateOf{position.value.roundToInt().coerceIn(destinations.indices)}}.value
+ Box(Modifier.size(56.dp)){
+  if(index!=scrub.origin)Spacer(Modifier.fillMaxSize().graphicsLayer{
+   val distance=index-position.value
+   translationX=distance*size.width*(if(rtl)-2.35f else 2.35f)
+   alpha=.16f*(1f-2f*abs(distance)).coerceAtLeast(0f)
+  }.tabGlyph(index,Ink))
  }
 }
 
@@ -125,20 +136,21 @@ private fun magnetic(x:Float):Float{
  return edge-.052f*sin(2f*PI.toFloat()*edge)+(x-edge)*.19f
 }
 
-@Composable private fun Dock(slot:Int,preview:Int,recent:Boolean,modifier:Modifier,
- onPreview:(Int)->Unit,onRecent:(Boolean)->Unit,choose:(Int)->Unit){
+@Composable private fun Dock(slot:Int,scrub:TabScrub,recent:Boolean,modifier:Modifier,
+ onRecent:(Boolean)->Unit,choose:(Int)->Unit){
+ val preview=scrub.preview
  val motion=LocalMotion.current
  val tactile=LocalTouch.current
  val haptic=LocalHapticFeedback.current
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  var pressed by remember{mutableIntStateOf(-1)}
- var finger by remember{mutableFloatStateOf(Float.NaN)}
  var caption by remember{mutableIntStateOf(slot)}
  val intent=when{recent->0;pressed>=0->pressed;else->slot}
- val target=if(finger.isNaN()||!motion)intent.toFloat() else magnetic(finger)
+ val tracking=preview>=0&&!recent
+ val target=if(tracking&&motion)scrub.position else intent.toFloat()
  // The two edges retain their own velocities through reversals and when the finger lifts.
- val lead=animateFloatAsState(target,if(!motion)snap() else if(finger.isNaN())spring(.82f,410f,.001f) else spring(.90f,2100f,.001f),label="leading edge")
- val tail=animateFloatAsState(target,if(!motion)snap() else if(finger.isNaN())spring(.86f,246f,.001f) else spring(.9f,780f,.001f),label="trailing edge")
+ val lead=animateFloatAsState(target,if(!motion)snap() else if(!tracking)spring(.82f,410f,.001f) else spring(.90f,2100f,.001f),label="leading edge")
+ val tail=animateFloatAsState(target,if(!motion)snap() else if(!tracking)spring(.86f,246f,.001f) else spring(.9f,780f,.001f),label="trailing edge")
  val contact=animateFloatAsState(if(pressed>=0&&motion)1f else 0f,if(!motion)snap() else spring(.82f,640f),label="contact")
  val lift=animateFloatAsState(if(preview>=0&&motion)1f else 0f,if(!motion)snap() else spring(.83f,480f),label="lift")
  fun tick(){if(tactile)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)}
@@ -176,7 +188,7 @@ private fun magnetic(x:Float):Float{
     var menu=false
     var elapsed=0L
     val hold=viewConfiguration.longPressTimeoutMillis
-    fun reveal(){caption=hit;onPreview(hit);hint=true}
+    fun reveal(x:Float){caption=hit;scrub.show(slot,hit,x);hint=true}
     try{
      while(true){
       val deadline=if(!hint)minOf(210L,hold) else hold
@@ -184,7 +196,7 @@ private fun magnetic(x:Float):Float{
        else withTimeoutOrNull((deadline-elapsed).coerceAtLeast(1L)){awaitPointerEvent(PointerEventPass.Initial)}
       if(event==null){
        elapsed=deadline
-       if(!hint){reveal();if(start!=0)tick()}
+       if(!hint){reveal(hit.toFloat());if(start!=0)tick()}
        else{menu=true;onRecent(true);tick()}
        continue
       }
@@ -195,14 +207,14 @@ private fun magnetic(x:Float):Float{
       elapsed=p.uptimeMillis-first.uptimeMillis
       val x=pos(p.position.x)
       if(!drag&&abs(p.position.x-first.position.x)>viewConfiguration.touchSlop){
-       drag=true;menu=false;onRecent(false);reveal()
+       drag=true;menu=false;onRecent(false)
       }
       if(drag){
-       finger=x
        if(abs(x-hit)>.55f){
         val next=x.roundToInt().coerceIn(destinations.indices)
-        if(hit!=next){hit=next;pressed=hit;reveal();tick()}
+        if(hit!=next){hit=next;pressed=hit;tick()}
        }
+       reveal(x)
       }
       if(!p.pressed){
        if(p.position.y in -size.height.toFloat()..size.height*2f){
@@ -212,7 +224,7 @@ private fun magnetic(x:Float):Float{
        break
       }
      }
-    }finally{pressed=-1;finger=Float.NaN;onPreview(-1)}
+    }finally{pressed=-1;scrub.finish()}
    }
   }){
    destinations.forEachIndexed{i,dest->
@@ -262,7 +274,10 @@ private fun magnetic(x:Float):Float{
   scaleX=scale;scaleY=scale
   translationY=-2.dp.toPx()*amount
   translationX=(position.value-index).coerceIn(-1f,1f)*near*lift.value*3.dp.toPx()
- }.drawWithCache{
+ }.tabGlyph(index,ink,muted,fill))
+}
+
+private fun Modifier.tabGlyph(index:Int,ink:Color,muted:Color=ink,fill:State<Float>?=null)=drawWithCache{
   val outline=Stroke(width=1.72f,cap=StrokeCap.Round,join=StrokeJoin.Round)
   val shape=Path()
   val detail=Path()
@@ -294,7 +309,7 @@ private fun magnetic(x:Float):Float{
    else->shape.addRoundRect(RoundRect(-3.35f,-3.35f,3.35f,3.35f,1.66f,1.66f))
   }
   onDrawBehind{
-   val k=fill.value
+   val k=fill?.value?:1f
    val color=androidx.compose.ui.graphics.lerp(muted,ink,k)
    val unit=size.width/24f
    fun DrawScope.paint(path:Path,opacity:Float=k){
@@ -308,7 +323,7 @@ private fun magnetic(x:Float):Float{
       translate(-.24f*k,-.42f*k){paint(shape)}
      }
      1->{
-      paint(shape,.23f*k)
+      paint(shape,if(fill==null).65f else .23f*k)
       if(k>0f)translate(0f,-.5f*k){drawPath(detail,color,alpha=k)}
      }
      2->{
@@ -327,5 +342,4 @@ private fun magnetic(x:Float):Float{
     }
    }
   }
- })
 }
