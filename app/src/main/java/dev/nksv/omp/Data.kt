@@ -36,17 +36,41 @@ val vendors=listOf(
  Vendor("xai","xAI","XAI_API_KEY",R.drawable.logo_xai,Color(0xFFE6E2F8),"Grok"),
  Vendor("opencode-zen","OpenCode Zen","OPENCODE_API_KEY",R.drawable.logo_opencode,Color(0xFFBFA6FF),"Zen"),
  customVendor)
-fun vendor(id:String)=vendors.firstOrNull{it.id==id}?:customVendor
+// API keys and OMP logins can address the same provider. Keep their saved choices distinct.
+data class LoginRoute(val baseId:String,val providerId:String,val title:String,val hosts:Set<String>,val loginId:String=providerId){
+ val id get()="oauth-$providerId"
+ val label get()=when(providerId){
+  "openrouter"->"В браузере"
+  "kimi-code-global"->"Global"
+  "kimi-code"->"Китай"
+  "xai-oauth"->"SuperGrok"
+  else->title
+ }
+}
+val loginBySource=loginRoutes.associateBy{it.id}
+val connectionVendors=vendors+loginRoutes.map{route->
+ val v=vendors.first{it.id==route.baseId}
+ v.copy(id=route.id,name=if(v.name==route.title)"${route.title} · OAuth" else route.title,env="",sub="OAuth")
+}
+fun vendor(id:String)=connectionVendors.firstOrNull{it.id==id}?:customVendor
 val levels=linkedMapOf("inherit" to "Авто","off" to "Выкл.","minimal" to "Минимум","low" to "Низкий","medium" to "Средний","high" to "Высокий","xhigh" to "Очень высокий","max" to "Максимум","persistent" to "Постоянный")
 data class Model(val source:String,val id:String,val name:String,val context:Int=0,val thinking:List<String> = emptyList(),val vision:Boolean=false){
  val key get()="$source/$id"
+ val runtimeKey get()="${loginBySource[source]?.providerId?:source}/$id"
  val efforts get()=if(thinking.isEmpty()) listOf("inherit") else (listOf("inherit","off")+thinking.filter{it in levels}).distinct()
  val detail get()=listOfNotNull(if(context>0) (context/1000).toString()+"k" else null,if(vision)"Изображения" else null,if(thinking.isNotEmpty()) "Рассуждение" else null).joinToString("  ·  ")
+}
+// Persist only the six public fields used by the picker, never headers, credentials or URLs.
+internal fun modelRows(models:List<Model>)=JSONArray(models.map{m->
+ JSONArray(listOf(m.source,m.id,m.name,m.context,JSONArray(m.thinking),m.vision))
+}).toString()
+internal fun JSONArray.readModels()=List(length()){i->
+ getJSONArray(i).let{Model(it.getString(0),it.getString(1),it.getString(2),it.optInt(3),it.optJSONArray(4).texts(),it.optBoolean(5))}
 }
 fun catalog(ctx:Context):List<Model>{
  val all=JSONArray(ctx.assets.open("catalog.json").bufferedReader().use{it.readText()})
  val preferred=listOf("kimi-k3.1-pro","deepseek-v4-pro","glm-5.3","qwen4-max","deepseek-v4.1-flash","gpt-6.3-astra","gpt-6.2-sol")
- return List(all.length()){i-> all.getJSONArray(i).let{Model(it.getString(0),it.getString(1),it.getString(2),it.optInt(3),it.optJSONArray(4).texts(),it.optBoolean(5))}}
+ return all.readModels()
   .distinctBy{it.key}.sortedWith(compareBy<Model>{m->vendors.indexOfFirst{it.id==m.source}}.thenBy{preferred.indexOf(it.id).let{n->if(n<0)100 else n}}.thenByDescending{it.name})
 }
 

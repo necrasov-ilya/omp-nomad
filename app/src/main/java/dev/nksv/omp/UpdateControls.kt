@@ -35,7 +35,7 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
  }
 
  internal fun start(vm:Pocket,release:OmpRelease?=null){
-  if(busy || vm.busy || !vm.setup.ready || (release!=null && release!==offer))return
+  if(busy || vm.busy || vm.oauth.busy || !vm.setup.ready || (release!=null && release!==offer))return
   busy=true
   error=""
   message=""
@@ -69,7 +69,7 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
  if(!vm.setup.ready)return
  val updates=vm.engine.updates
  val offer=updates.offer
- val enabled=!vm.busy && !updates.busy
+ val enabled=!vm.busy&&!vm.oauth.busy&&!updates.busy
  var confirm by remember(offer,enabled){mutableStateOf(false)}
  val mb=offer?.let{(it.size+999999)/1000000}
  Section("Обновление OMP")

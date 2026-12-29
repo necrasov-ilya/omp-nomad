@@ -56,7 +56,7 @@ internal data class AgentPrefs(
   val config=json("magicKeywords" to keywords,"includeWorkspaceTree" to tree,"extendedContext" to extended,
    "compaction" to json("enabled" to autoCompact,"thresholdPercent" to threshold,"thresholdTokens" to -1,
     "modelThresholdsEnabled" to false,"asyncEnabled" to precompute,"experimentalContextManagement" to workingNotes),
-   "retry" to json("enabled" to (retries>0),"maxRetries" to retries.coerceAtLeast(1)))
+   "retry" to json("enabled" to (retries>0),"maxRetries" to retries.coerceAtLeast(1),"modelFallback" to false))
   // Replace rather than open the guest-visible destination: a previous task could have made it a link.
   val file=File(user,"pocket-features.yml")
   val tmp=File.createTempFile("pocket-features-",".tmp",user)

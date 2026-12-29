@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -24,16 +25,19 @@ private const val GoId="opencode-go"
 private const val ZenId="opencode-zen"
 private val openCodeIds=listOf(GoId,ZenId)
 private val openCodePlans=listOf("Go","Кредиты")
-private val providerOrder=vendors.sortedByDescending{it.id in openCodeIds}
+private val providerOrder=connectionVendors.sortedByDescending{it.id in openCodeIds}
+private val routesByVendor=loginRoutes.groupBy{it.baseId}
 
 internal fun Vendor.matchesProvider(word:String):Boolean=
- name.contains(word,true)||id.contains(word,true)||when(id){
+ name.contains(word,true)||id.contains(word,true)||routesByVendor[id].orEmpty().any{
+  it.title.contains(word,true)||it.providerId.contains(word,true)||"OAuth".contains(word,true)
+ }||when(id){
   GoId->"OpenCode Подписка Go".contains(word,true)
   ZenId->"OpenCode Кредиты API".contains(word,true)||"OpenCode Console".contains(word,true)||"credits".contains(word,true)
   else->false
  }
 
-private fun Vendor.tileColor()=when(id){
+private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  in openCodeIds->Color(0xFF92A8FF)
  "openai"->Color(0xFF53E3AC)
  "anthropic"->Color(0xFFFF8968)
@@ -58,8 +62,9 @@ private fun Vendor.tileColor()=when(id){
 
 @Composable private fun ProviderTile(v:Vendor,detail:String,wide:Boolean,modifier:Modifier,
  active:Boolean=false,settings:(()->Unit)?=null,open:()->Unit){
- val bg=v.tileColor()
- val fg=if(bg.luminance()>.179f)Color.Black else Color.White
+ val brand=v.tileColor()
+ val bg=if(settings!=null)brand else lerp(Color(0xFF101116),brand,.275f)
+ val fg=if(settings==null||bg.luminance()<=.179f)Color.White else Color.Black
  val title=if(settings==null&&v.id in openCodeIds)"OpenCode" else v.name
  val tile=modifier.clip(rounded(22)).background(bg)
   .clickable(role=Role.Button,onClickLabel=if(settings==null)"Подключить" else "Выбрать модель",onClick=touch(open))
@@ -79,7 +84,7 @@ private fun Vendor.tileColor()=when(id){
    Glyph(v.icon,fg,36)
    Labels(Modifier.weight(1f))
    if(settings==null)Glyph(R.drawable.ic_plus,fg,22)
-   else Round(R.drawable.ic_settings_2,"Настроить "+v.name,Color.Transparent,fg,48,21,settings)
+   else Round(R.drawable.ic_pencil,"Настроить "+v.name,Color.Transparent,fg,48,21,settings)
   }
  }else{
   Column(tile){
@@ -100,8 +105,9 @@ private fun Vendor.tileColor()=when(id){
  val groups=remember(vm.models){vm.models.groupBy{it.source}}
  val current=remember(vm.chosen,vm.models){vm.current}
  val (saved,available)=remember(word,vm.accounts,vm.models){
-  providerOrder.filter{v->word.isEmpty()||v.matchesProvider(word)||v.sub.contains(word,true)||
-   groups[v.id].orEmpty().any{it.id.contains(word,true)||it.name.contains(word,true)}
+  providerOrder.filter{v->(v.id !in loginBySource||v.id in vm.accounts)&&(
+   word.isEmpty()||v.matchesProvider(word)||v.sub.contains(word,true)||
+   groups[v.id].orEmpty().any{it.id.contains(word,true)||it.name.contains(word,true)})
   }.partition{it.id in vm.accounts}
  }
  val columns=if(LocalConfiguration.current.screenWidthDp>=312*LocalDensity.current.fontScale)2 else 1
@@ -135,6 +141,9 @@ private fun Vendor.tileColor()=when(id){
         v.id==GoId->"Подписка Go"
         v.id==ZenId->"Кредиты API"
         v==customVendor->v.sub
+        v.id=="openai"->"API и ChatGPT"
+        v.id=="moonshot"->"API и Kimi Code"
+        v.id in routesByVendor->"API и OAuth"
         else->nameFor(groups[v.id].orEmpty().size)
        }
        ProviderTile(v,detail,row.size==1,Modifier.weight(1f)){vm.prefsFor(v)}
@@ -143,7 +152,7 @@ private fun Vendor.tileColor()=when(id){
     }
    }
    item{
-    Text("Доступ к моделям зависит от тарифа. Провайдер проверит ключ при первом запросе.",color=Quiet,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.padding(5.dp,6.dp))
+    Text("Доступ к моделям зависит от тарифа. Чтобы добавить другой способ входа, откройте настройки подключения.",color=Quiet,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.padding(5.dp,6.dp))
    }
   }
  }
@@ -168,9 +177,17 @@ private fun Vendor.keyHint()=when(id){
  val custom=v==customVendor
  val has=v.id in vm.accounts
  val plan=openCodeIds.indexOf(v.id)
+ val route=loginBySource[v.id]
+ val baseId=route?.baseId?:v.id
+ val methods=routesByVendor[baseId].orEmpty()
  val count=remember(vm.models,v.id){vm.models.count{it.source==v.id}}
  var saving by remember{mutableStateOf(false)}
- Sheet(vm,if(has)"Подключение" else "Новый провайдер",close={if(!saving)vm.sheet=""}){
+ Sheet(vm,if(has)"Подключение" else "Новый провайдер",close={
+  if(!saving){
+   if(route!=null&&vm.oauth.route==route)vm.oauth.cancel()
+   vm.sheet=""
+  }
+ }){
   val keyboard=LocalSoftwareKeyboardController.current
   val focus=LocalFocusManager.current
   Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=6.dp)){
@@ -178,18 +195,29 @@ private fun Vendor.keyHint()=when(id){
     Brand(v,51)
     Column(Modifier.weight(1f)){
      Text(v.name,color=Ink,fontWeight=Bold,fontSize=21.sp,lineHeight=26.sp)
-     Text(if(custom)"Совместимый с OpenAI сервер" else nameFor(count)+" в каталоге",color=Muted,fontSize=14.sp)
+     Text(when{
+      custom->"Совместимый с OpenAI сервер"
+      route!=null&&!has->"Вход через OMP"
+      else->nameFor(count)+" в каталоге"
+     },color=Muted,fontSize=14.sp)
     }
    }
-   if(plan>=0){
+   if(plan>=0||methods.isNotEmpty()){
     Spacer(Modifier.height(8.dp))
-    ChoiceBar(openCodePlans,plan){next->
-     if(!saving&&next!=plan){
+    val labels=if(plan>=0)openCodePlans else listOf("Ключ API")+methods.map{it.label}
+    val index=if(plan>=0)plan else if(route==null)0 else methods.indexOf(route)+1
+    ChoiceBar(labels,index){next->
+     if(!saving&&!vm.oauth.busy&&next!=index){
       focus.clearFocus()
       keyboard?.hide()
-      vm.prefsFor(vendor(openCodeIds[next]))
+      val source=when{plan>=0->openCodeIds[next];next==0->baseId;else->methods[next-1].id}
+      vm.prefsFor(vendor(source))
      }
     }
+   }
+   if(route!=null){
+    key(route.id){BrowserLogin(vm,route,has)}
+    return@Column
    }
    // Меняем вместе с провайдером и черновик ключа, и состояние показа пароля внутри Field.
    key(v.id){
@@ -216,7 +244,8 @@ private fun Vendor.keyHint()=when(id){
      Section("ID моделей, по одному в строке")
      Field(ids,"model-id",lines=3){ids=it}
     }
-    Section(if(custom)"Ключ API, если требуется" else "Ключ API")
+    if(methods.isEmpty())Section(if(custom)"Ключ API, если требуется" else "Ключ API")
+    else Spacer(Modifier.height(16.dp))
     Field(secret,if(keep)"••••••••  Сохранён" else if(custom)"Без ключа" else "Введите ключ API",R.drawable.ic_key_round,true){secret=it}
     val hint=if(custom&&base.startsWith("http://"))"HTTP без шифрования. Используйте только свою доверенную локальную сеть." else v.keyHint()
     Text(hint,Modifier.padding(5.dp,12.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
@@ -233,6 +262,60 @@ private fun Vendor.keyHint()=when(id){
     if(remove)Confirm("Отключить "+v.name+"?","С телефона удалится ключ только этого подключения. Переписка останется.","Отключить",{remove=false}){remove=false;submit(true)}
    }
   }
+ }
+}
+
+private fun LoginRoute.description()=when(providerId){
+ "openai-codex"->"Войдите в ChatGPT и выберите нужное рабочее пространство. OMP использует лимиты Codex этого аккаунта, без ключа OpenAI Platform."
+ "google-ai-ultra"->"Нужна подписка Google AI Ultra и разрешение для OMP. Перед входом прочитайте условия Google."
+ "openrouter"->"OpenRouter выдаст OMP отдельный ключ. Запросы оплачиваются с вашего баланса OpenRouter."
+ "mistral"->"Войдите в Mistral и разрешите доступ Vibe. OMP сохранит ключ для вашего плана."
+ else->"Войдите в $title в браузере. Доступ к моделям и лимиты определяет провайдер."
+}
+
+@Composable private fun BrowserLogin(vm:Pocket,route:LoginRoute,connected:Boolean){
+ val auth=vm.oauth
+ val active=auth.route==route
+ val waiting=auth.busy&&active
+ val enabled=vm.setup.ready&&!vm.busy&&!vm.engine.updates.busy&&!auth.busy
+ var remove by remember{mutableStateOf(false)}
+ Column(Modifier.fillMaxWidth().padding(top=15.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  Text(route.description(),color=Ink,fontSize=15.sp,lineHeight=21.sp)
+  if(active&&auth.error.isNotBlank())Text(auth.error,color=Alarm,fontSize=14.sp,lineHeight=20.sp)
+  if(waiting){
+   if(auth.status.isNotBlank())Text(auth.status,color=Sky,fontSize=14.sp,lineHeight=20.sp)
+   if(auth.instructions.isNotBlank())SelectionContainer{
+    Text(auth.instructions,color=Ink,fontSize=14.sp,lineHeight=20.sp)
+   }
+   if(auth.canOpen)Primary("Открыть браузер"){auth.openBrowser()}
+   val question=auth.inputPrompt
+   if(question!=null){
+    var value by remember(question){mutableStateOf("")}
+    Text(question,color=Ink,fontSize=14.sp,lineHeight=20.sp)
+    Field(value,if(auth.canOpen)"Код или адрес возврата" else "Ответ",password=auth.canOpen){value=it}
+    Primary("Продолжить",value.isNotBlank(),background=if(auth.canOpen)Surface2 else Blue,fg=if(auth.canOpen)Ink else OnBlue){
+     auth.submit(value.trim());value=""
+    }
+   }
+   TextButton(onClick={auth.cancel()},modifier=Modifier.fillMaxWidth()){Text("Отмена")}
+  }else{
+   Text(when{
+    !vm.setup.ready->"Дождитесь запуска среды OMP."
+    vm.busy->"Сначала завершите задачу."
+    vm.engine.updates.busy->"Дождитесь завершения обновления OMP."
+    connected->"Учётные данные сохранены в OMP на этом устройстве."
+    else->"Пароль вводите только на сайте провайдера. После входа вернитесь в Pocket."
+   },color=Muted,fontSize=13.sp,lineHeight=19.sp)
+   Primary(if(connected)"Обновить список моделей" else "Войти через OMP",enabled){auth.login(route)}
+   if(connected||active&&auth.error.isNotBlank())TextButton(onClick={remove=true},enabled=enabled,modifier=Modifier.fillMaxWidth()){
+    Text("Выйти из аккаунта",color=if(enabled)Alarm else Quiet)
+   }
+  }
+ }
+ if(remove){
+  val text=if(route.providerId=="google-ai-ultra")"Google отзовёт доступ OMP к этому аккаунту на всех устройствах. Чаты останутся."
+   else "Устройство забудет это подключение OMP. Переписка и отдельно добавленные ключи API останутся."
+  Confirm("Выйти из ${route.title}?",text,"Выйти",{remove=false}){remove=false;auth.logout(route)}
  }
 }
 

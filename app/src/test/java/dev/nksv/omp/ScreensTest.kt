@@ -38,6 +38,42 @@ class ScreensTest {
    File(folder,"$s.png").outputStream().use{b.compress(Bitmap.CompressFormat.PNG,95,it)}
   }
  }
+ @Test fun removingLoginPreservesOtherBillingRoutes(){
+  val vm=Pocket(ui.activity)
+  val login=loginRoutes.single{it.providerId=="anthropic"}
+  val paid=Model("anthropic","claude","Claude")
+  val subscription=paid.copy(source=login.id)
+  val old=ThreadData(model=subscription.key)
+  vm.models=listOf(paid)
+  vm.accounts=setOf(paid.source)
+  vm.oauthChanged(login,listOf(subscription))
+  vm.select(subscription,"inherit")
+  check(vm.current==subscription&&vm.current?.runtimeKey==paid.key)
+  check(vm.accounts==setOf("anthropic","oauth-anthropic"))
+  val persisted=vm.prefs.getString("models.${login.id}",null)
+  check(org.json.JSONArray(persisted).readModels()==listOf(subscription))
+  vm.oauthChanged(login,emptyList())
+  check(vm.current==null&&vm.models==listOf(paid)&&vm.accounts==setOf(paid.source))
+  check(!vm.prefs.contains("models.${login.id}"))
+  vm.select(paid,"inherit")
+  vm.open(old)
+  check(vm.current==null)
+ }
+ @Test fun slideAcrossTabsAndReleaseOutside(){
+  val vm=Pocket(ui.activity)
+  ui.setContent { PocketTheme(vm.appearance){Root(vm)} }
+  val chat=ui.onNodeWithContentDescription("Чат")
+  chat.performTouchInput{swipe(center,center.copy(x=center.x+width*2f),durationMillis=310)}
+  ui.onNodeWithContentDescription("Провайдеры").assertIsSelected()
+  ui.onNodeWithContentDescription("Провайдеры").performTouchInput{
+   swipe(center,center.copy(x=center.x-width,y=-height*2f),durationMillis=310)
+  }
+  ui.onNodeWithContentDescription("Провайдеры").assertIsSelected()
+  chat.performTouchInput{longClick(center)}
+  ui.onNodeWithText("Недавние чаты").assertIsDisplayed()
+  ui.onNode(hasText("Новый чат") and hasAnySibling(hasText("Недавние чаты"))).performClick()
+  chat.assertIsSelected()
+ }
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)
@@ -48,6 +84,19 @@ class ScreensTest {
   ui.onNodeWithText("Подключить провайдера").performClick()
   ui.onNodeWithText("OpenCode").assertIsDisplayed()
   save("Providers")
+  ui.onNodeWithText("OpenAI").performClick()
+  ui.onNodeWithText("ChatGPT").performClick()
+  ui.onNodeWithText("Войти через OMP").assertIsDisplayed()
+  ui.onNodeWithText("Введите ключ API").assertDoesNotExist()
+  ui.runOnIdle{check(vm.picked.id=="oauth-openai-codex")}
+  save("ChatGPT",true)
+  ui.onNodeWithText("Ключ API").performClick()
+  ui.onNodeWithText("Введите ключ API").assertExists()
+  ui.onNodeWithContentDescription("Закрыть").performClick()
+  ui.runOnIdle{vm.accounts=setOf("openai","anthropic")}
+  ui.onNodeWithContentDescription("Настроить OpenAI").assertIsDisplayed()
+  save("Accounts")
+  ui.runOnIdle{vm.accounts=emptySet()}
   ui.onNodeWithText("OpenCode").performClick()
   ui.onNodeWithText("Кредиты").performClick()
   ui.onNodeWithText("OpenCode Zen").assertExists()
@@ -102,7 +151,7 @@ class ScreensTest {
   ui.onNodeWithText("Светлая").performClick()
   ui.onNodeWithText("Акцент").assertIsDisplayed()
   save("Appearance")
-  ui.onNodeWithText("Светлая").assertIsDisplayed()
+  ui.onNodeWithText("OLED").performClick()
   ui.runOnIdle{vm.panel="";vm.newChat();vm.accounts=setOf(vm.picked.id)
    val candidate=vm.models.first{it.source==vm.picked.id&&"high" in it.thinking}
    vm.chosen=candidate.key;vm.effort="high";vm.pickModels()}

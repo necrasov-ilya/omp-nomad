@@ -269,7 +269,7 @@ import kotlin.math.*
    Spacer(Modifier.height(20.dp))
    if(s.ready)UpdateControls(vm)
    var reset by remember{mutableStateOf(false)}
-   if(s.error.isNotBlank()||s.ready)Primary(if(s.ready)"Переустановить среду" else "Повторить",enabled=!vm.busy&&!vm.engine.updates.busy,background=Surface2,fg=Ink){
+   if(s.error.isNotBlank()||s.ready)Primary(if(s.ready)"Переустановить среду" else "Повторить",enabled=!vm.busy&&!vm.oauth.busy&&!vm.engine.updates.busy,background=Surface2,fg=Ink){
     if(s.ready)reset=true else vm.prepare(true)
    }
    if(reset)Confirm("Вернуть встроенную среду?","Обновления OMP будут сброшены. Проекты и чаты останутся.","Переустановить",{reset=false}){reset=false;vm.prepare(true)}

@@ -160,10 +160,16 @@ class PocketRuntime(val ctx:Context){
   file.delete()
   file.writeText(addresses.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"})
  }
- private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user):Process{
+ private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user,login:LoginRoute?=null):Process{
   val lib=ctx.applicationInfo.nativeLibraryDir
-  val cmd=listOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
-    "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")+args
+  val cmd=mutableListOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
+    "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")
+  if(login!=null){
+   // Mount only this OMP account. Do not mount any OAuth stores in API-key sessions.
+   val agent=File(ctx.noBackupFilesDir,"accounts/${login.id}/agent").apply{mkdirs()}
+   cmd.addAll(listOf("-b",agent.path+":/opt/pocket-agent"))
+  }
+  cmd.addAll(args)
   val pb=ProcessBuilder(cmd).directory(ctx.filesDir).redirectErrorStream(merge)
   pb.environment().apply{
    clear()
@@ -171,9 +177,21 @@ class PocketRuntime(val ctx:Context){
    put("HOME","/home/pocket");put("USER","pocket");put("LANG","C.UTF-8");put("SHELL","/bin/bash")
    put("PATH","/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");put("TMPDIR","/tmp")
    put("TERM","dumb");put("NO_COLOR","1");put("PI_NO_DESKTOP_NOTIFY","1"); put("PI_DISABLE_WARM_PYTHON","1")
+   if(login!=null)put("PI_CODING_AGENT_DIR","/opt/pocket-agent")
    put("TZ",java.util.TimeZone.getDefault().id);putAll(keys)
   }
   return pb.start()
+ }
+ private val rpc=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
+  "--mode","rpc-ui","--no-title","--offline","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules","--no-skills")
+ fun authProcess(route:LoginRoute):Process{
+  check(installed()){"Среда ещё не готова"}
+  writeDNS(root)
+  val home=File(ctx.noBackupFilesDir,"accounts/${route.id}/home").apply{mkdirs()}
+  val work=File(home,"empty").apply{mkdirs()}
+  // OMP 19.8 exits before RPC ready on an empty profile without an explicit catalog
+  // selector. This ephemeral process handles only login, logout and inventory, never prompts.
+  return launch(root,work,rpc+listOf("--no-tools","--no-session","--model","openai/gpt-4o"),emptyMap(),home=home,login=route)
  }
  fun session(c:Connection,chatId:String,workspaceId:String):Process {
   check(installed()){"Среда ещё не готова"}
@@ -193,11 +211,10 @@ class PocketRuntime(val ctx:Context){
   if(access.enableMemory)File(user,"memory/$workspaceId").mkdirs()
   val policy=File(user,"approval.yml")
   policy.delete()
-  policy.writeText(access.overlay(workspaceId,c.model.key).toString())
-  val args=mutableListOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
-   "--mode","rpc-ui","--no-title","--offline","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules",
-   "--session-id",chatId,"--session-dir","/home/pocket/chats/$chatId",
-   "--model",c.model.key,"--no-skills")
+  val model=c.model.runtimeKey
+  policy.writeText(access.overlay(workspaceId,model).toString())
+  val args=rpc.toMutableList()
+  args.addAll(listOf("--session-id",chatId,"--session-dir","/home/pocket/chats/$chatId","--model",model))
   // The restricted engine disables native memory. In memory mode also exclude every
   // discovered MCP server: an ephemeral unconfigured allowlist is scoped to this run.
   if(access.enableMemory)args.addAll(listOf("--only-mcp",uuid())) else args.add("--no-tools")
@@ -205,7 +222,9 @@ class PocketRuntime(val ctx:Context){
   args.addAll(listOf("--config","/home/pocket/approval.yml","--tools",access.tools(c.options.tools).joinToString(","),"--approval-mode",access.mode.mode))
   if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
-  return launch(root,folder(workspaceId),args,if(c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret))
+  val login=loginBySource[c.model.source]
+  val keys=if(login!=null||c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret)
+  return launch(root,folder(workspaceId),args,keys,login=login)
  }
 }
 

@@ -36,6 +36,7 @@ class Pocket(val ctx:Context){
  val features=AgentFeatures(ctx)
  val vault=Vault(ctx)
  val engine=PocketRuntime(ctx)
+ val oauth=OAuthController(this)
  private val archive=Archive(File(ctx.filesDir,"messages"))
  var setup by mutableStateOf(Setup());private set
  var readyUi by mutableStateOf(false)
@@ -107,8 +108,14 @@ class Pocket(val ctx:Context){
   if(readyUi)return
   readyUi=true
   load=scope.launch{
-   val (m,c)=withContext(disk){catalog(ctx) to archive.read()}
+   val (m,c)=withContext(disk){
+    val stored=loginRoutes.flatMap{route->
+     prefs.getString("models.${route.id}",null)?.let{JSONArray(it).readModels().filter{m->m.source==route.id}}.orEmpty()
+    }
+    (catalog(ctx)+stored) to archive.read()
+   }
    models=m
+   accounts=accounts+m.mapNotNull{loginBySource[it.source]?.id}
    reloadCustom()
    chats=c
    val last=prefs.getString("last",null)
@@ -118,13 +125,13 @@ class Pocket(val ctx:Context){
    }
    if(draft.isBlank())draft=prefs.getString("draft."+active.id,"").orEmpty()
    val had=c.firstOrNull{it.id==last}
-   if(had!=null&&had.model.isNotBlank()&&had.model!=chosen&&models.any{it.key==had.model}){chosen=had.model;effort=had.level}
    if(server.isNotBlank())accounts=accounts+customVendor.id
+   if(had!=null)restoreSelection(had)
   }
   prepare()
  }
  fun prepare(force:Boolean=false){
-  if(setupJob?.isActive==true||busy||engine.updates.busy)return
+  if(setupJob?.isActive==true||busy||engine.updates.busy||oauth.busy)return
   setup=Setup("Подготовка среды")
   setupJob=scope.launch{
    try{withContext(Dispatchers.IO){ engine.prepare(force){s->scope.launch{setup=s}} }}
@@ -146,6 +153,29 @@ class Pocket(val ctx:Context){
   }
   prefs.edit().putBoolean(pref,on).apply()
  }
+ private fun restoreSelection(chat:ThreadData){
+  if(chat.model.isEmpty())return
+  // A removed connection must not silently route an old chat to another account.
+  chosen=chat.model.takeIf{key->models.any{it.key==key&&it.source in accounts}}.orEmpty()
+  effort=if(chosen.isEmpty())"inherit" else chat.level
+ }
+ private fun clearMissingSelection(){
+  if(current?.source !in accounts){
+   chosen="";effort="inherit";prefs.edit().remove("chosen").remove("effort").apply()
+  }
+ }
+ fun oauthChanged(route:LoginRoute,models:List<Model>){
+  require(models.all{it.source==route.id})
+  val key="models.${route.id}"
+  val connected=models.isNotEmpty()
+  if(connected)prefs.edit().putString(key,modelRows(models)).apply() else prefs.edit().remove(key).apply()
+  this.models=this.models.filterNot{it.source==route.id}+models
+  accounts=if(connected)accounts+route.id else accounts-route.id
+  clearMissingSelection()
+  if(sheet=="connection"&&picked.id==route.id){
+   if(connected)pickModels(route.id) else sheet=""
+  }
+ }
  fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,after:(String?)->Unit){
   scope.launch{
    try{
@@ -163,9 +193,7 @@ class Pocket(val ctx:Context){
     }
     if(v==customVendor)reloadCustom()
     accounts=if(forget)accounts-v.id else accounts+v.id
-    if(current==null||current?.source !in accounts){
-     chosen="";effort="inherit";prefs.edit().remove("chosen").remove("effort").apply()
-    }
+    clearMissingSelection()
     after(null)
     if(forget)sheet="" else pickModels(v.id)
    }catch(e:Exception){after(e.message?:"Не удалось сохранить подключение")}
@@ -207,9 +235,7 @@ class Pocket(val ctx:Context){
     replace(active.copy(title=active.title.ifEmpty{"Черновик"}))
    active=t;attachments=emptyList()
    draft=prefs.getString("draft."+t.id,"").orEmpty()
-   if(t.model.isNotEmpty() && models.any{it.key==t.model && it.source in accounts}){
-    chosen=t.model;effort=t.level
-   }
+   restoreSelection(t)
   }
   filtering=false;filter="";sheet="";tab=0;panel="";goBottom++
   prefs.edit().putString("last",t.id).putString("lastProject",t.projectId).apply()
@@ -321,6 +347,7 @@ class Pocket(val ctx:Context){
  }
  fun send(){
   if(busy||importing)return
+  if(oauth.busy){toast("Сначала завершите вход у провайдера");return}
   if(engine.updates.busy){toast("Дождитесь обновления OMP");return}
   val text=draft.trim()
   if(text.isEmpty()&&attachments.isEmpty())return
@@ -358,8 +385,10 @@ class Pocket(val ctx:Context){
    try{
     withContext(Dispatchers.IO){
      val v=vendor(model.source)
-     secret=vault.read(v.id)
-     if(v!=customVendor && secret.isEmpty())error("Укажите ключ провайдера")
+     if(v.id !in loginBySource){
+      secret=vault.read(v.id)
+      if(v!=customVendor && secret.isEmpty())error("Укажите ключ провайдера")
+     }
      val options=features.prepare(engine.user,chat.workspaceId,access.editing)
      val config=Connection(v,model,lvl,secret,access,server,customIds,options)
      val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId)))

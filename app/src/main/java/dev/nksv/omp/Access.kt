@@ -38,7 +38,7 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
   if(mode!=Approval.Full)rules.put(json("match" to "*","approval" to "prompt"))
   val tools=json("commands" to false)
   if(mode!=Approval.Full){
-   tools.put("restrictedFolders",JSONArray(listOf("/home","/etc","/usr","/bin","/work/.omp","/work/.git")))
+   tools.put("restrictedFolders",JSONArray(listOf("/home","/opt/pocket-agent","/etc","/usr","/bin","/work/.omp","/work/.git")))
    val policies=json("eval" to "prompt","task" to "prompt")
    if(mode==Approval.Manual){policies.put("write","prompt");policies.put("edit","prompt")}
    tools.put("approval",policies)
