@@ -82,13 +82,23 @@ class PocketRuntime(val ctx:Context){
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
  val workspace=File(ctx.filesDir,"projects").apply{mkdirs()}
  val user=File(ctx.noBackupFilesDir,"home").apply{mkdirs()}
+ val updates=RuntimeUpdates(::installOmp)
+ private val bootVersion by lazy{OmpBinary(root).linkedVersion()?:BUNDLED_OMP}
+ val ompVersion:String get()=updates.version?:bootVersion
  fun folder(id:String)=File(workspace,id).apply{mkdirs()}
  fun installed()=File(root,".installed").isFile&&File(root,"usr/local/bin/omp").length()>0
  @Synchronized fun prepare(force:Boolean,show:(Setup)->Unit){
-  if(installed()&&!force){show(Setup("Готово",100,ready=true));return}
   val stage=File(parent,"next")
   val old=File(parent,"previous")
-  if(!root.exists() && File(old,".installed").exists())old.renameTo(root)
+  val marker=File(old,".installed")
+  if(!root.exists() && marker.length()==version.length.toLong() && marker.readText()==version){
+   check(old.renameTo(root)){"Не удалось восстановить предыдущую среду"}
+  }
+  if(installed()&&!force){
+   updates.reset(OmpBinary(root).recover())
+   show(Setup("Готово",100,ready=true))
+   return
+  }
   erase(stage)
   check(stage.mkdirs()){"Не удалось подготовить каталог Linux"}
   try {
@@ -102,15 +112,46 @@ class PocketRuntime(val ctx:Context){
    val read=thread(isDaemon=true){runCatching{ proc.inputStream.bufferedReader().useLines{lines->lines.forEach { log.append(it.take(500)).append('\n') }} }}
    if(!proc.waitFor(150,TimeUnit.SECONDS)){proc.destroyForcibly();error("Время запуска OMP истекло")}
    read.join(2000)
-   check(proc.exitValue()==0 && log.contains("19.8.9") && log.contains("git version")){log.toString().takeLast(460).ifBlank{"Сбой запуска OMP. Код "+proc.exitValue()}}
+   check(proc.exitValue()==0 && log.contains(BUNDLED_OMP) && log.contains("git version")){log.toString().takeLast(460).ifBlank{"Сбой запуска OMP. Код "+proc.exitValue()}}
    File(stage,".installed").writeText(version)
    erase(old)
    if(root.exists())check(root.renameTo(old))
    if(!stage.renameTo(root)){old.renameTo(root); error("Не удалось активировать среду")}
+   updates.reset(BUNDLED_OMP)
    erase(old)
    parent.listFiles()?.filter{it.name.startsWith("linux-")&&it.name!=root.name}?.forEach(::erase)
    show(Setup("Готово",100,ready=true))
   } catch(e:Exception){erase(stage);throw e}
+ }
+ @Synchronized private fun installOmp(release:OmpRelease,progress:(Int)->Unit){
+  check(installed()){"Среда ещё не готова."}
+  OmpBinary(root).install(release,progress){path->
+   progress(100)
+   val scratch=Files.createTempDirectory(ctx.cacheDir.toPath(),"omp-check-").toFile()
+   try{
+    val args=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR",path,"--version")
+    val proc=launch(root,scratch,args,emptyMap(),home=scratch)
+    try{
+     proc.outputStream.close()
+     check(proc.waitFor(120,TimeUnit.SECONDS)){"Новая версия OMP не запустилась за две минуты."}
+     check(proc.exitValue()==0){"Новая версия OMP не запустилась. Код ${proc.exitValue()}."}
+     val output=proc.inputStream
+     val bytes=ByteArray(128)
+     var count=0
+     while(count<bytes.size){
+      val n=output.read(bytes,count,bytes.size-count)
+      if(n<0)break
+      count+=n
+     }
+     check(count<bytes.size){"Не удалось прочитать версию OMP."}
+     String(bytes,0,count,Charsets.UTF_8)
+    }finally{
+     if(proc.isAlive)proc.destroyForcibly()
+     proc.errorStream.close()
+     proc.inputStream.close()
+    }
+   }finally{erase(scratch)}
+  }
  }
  private fun writeDNS(where:File){
   val cm=ctx.getSystemService(ConnectivityManager::class.java)
@@ -119,10 +160,10 @@ class PocketRuntime(val ctx:Context){
   file.delete()
   file.writeText(addresses.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"})
  }
- private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false):Process{
+ private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user):Process{
   val lib=ctx.applicationInfo.nativeLibraryDir
   val cmd=listOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
-    "-b","/dev","-b","/proc","-b","/sys","-b",user.path+":/home/pocket","-b",work.path+":/work","-w","/work")+args
+    "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")+args
   val pb=ProcessBuilder(cmd).directory(ctx.filesDir).redirectErrorStream(merge)
   pb.environment().apply{
    clear()
