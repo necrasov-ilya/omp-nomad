@@ -88,7 +88,10 @@ import kotlin.math.*
  Surface(Modifier.fillMaxSize(),color=Ground){
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet.isEmpty(),scrimColor=Color.Black.copy(.48f),drawerContent={Drawer(vm,close)}){
   PageBackground{
-   Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()){
+   // The appearance panel draws to the edge and reserves the last inset inside its scroll area.
+   val safe=WindowInsets.safeDrawing
+   val bounds=if(vm.panel=="appearance")safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top) else safe
+   Box(Modifier.fillMaxSize().windowInsetsPadding(bounds)){
     PocketScaffold(vm,!visibleIme&&vm.panel.isEmpty()){panel,tab->
     when{
      panel=="settings"->Settings(vm)
