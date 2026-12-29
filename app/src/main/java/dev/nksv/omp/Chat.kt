@@ -224,7 +224,7 @@ private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equa
    Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
    Item(R.drawable.ic_brain,"Рассуждения",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
    Item(R.drawable.ic_layers,"Провайдеры"){vm.tab=1;vm.sheet=""}
-   Item(R.drawable.ic_settings,"Настройки"){vm.panel="settings";vm.sheet=""}
+   Item(R.drawable.ic_settings,"Настройки"){vm.tab=2;vm.sheet=""}
    if(!vm.activeBusy&&vm.chats.any{it.id==a.id}){
     Rule()
     Item(R.drawable.ic_trash_2,"Удалить чат",tint=Alarm,arrow=false){vm.pendingDelete=a;vm.sheet=""}

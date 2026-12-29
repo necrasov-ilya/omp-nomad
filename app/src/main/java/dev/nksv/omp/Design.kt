@@ -87,9 +87,7 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
   Finish.BRUTAL->edge.copy(alpha=.045f*amount).compositeOver(base)
   Finish.PAPER->shade(0xFFFFECC8,0xFF3B2918).copy(alpha=.41f).compositeOver(base)
   Finish.SIGNAL->accent.copy(alpha=.094f*amount).compositeOver(base)
-  Finish.LINEN->shade(0xFFDCE6F3,0xFF2C3B52).copy(alpha=.34f*amount).compositeOver(base)
   Finish.NACRE->shade(0xFFF9F2FC,0xFF302D44).copy(alpha=.39f*amount).compositeOver(base)
-  Finish.PRISM->lerp(accent,pack.partner,.52f).copy(alpha=.11f*amount).compositeOver(base)
  }
  val ground=if(look.black)Color.Black else tone(pack.ground,.62f)
  val surface=tone(if(look.black&&look.pack==ThemePack.GRAPHITE)Color(0xFF19191C) else pack.panel,1f)
@@ -100,7 +98,7 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
  val lift=when(look.finish){
   Finish.SOLID,Finish.SIGNAL,Finish.BRUTAL->0f
   Finish.SOFT,Finish.GLASS->if(dark).05f else 0f
-  Finish.PAPER,Finish.LINEN,Finish.NACRE,Finish.PRISM->.065f
+  Finish.PAPER,Finish.NACRE->.065f
  }
  val backdrop=if(lift==0f)baseTone else edge.copy(alpha=lift).compositeOver(baseTone)
  val primary=accent.readableOn(backdrop,dark)

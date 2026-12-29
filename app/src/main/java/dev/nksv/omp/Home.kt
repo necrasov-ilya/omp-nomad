@@ -77,8 +77,6 @@ import kotlin.math.*
  BackHandler(vm.panel!=""||vm.tab!=0||vm.filter.isNotEmpty()||drawer.isOpen){
   when{
    drawer.isOpen->close()
-   vm.panel=="appearance"->vm.panel=vm.appearanceParent
-   vm.panel=="agent"->vm.panel="settings"
    vm.panel.isNotEmpty()->vm.panel=""
    vm.tab==3&&vm.projectPage!=null->vm.projectPage=null
    vm.filter.isNotEmpty()->vm.filter=""
@@ -94,12 +92,11 @@ import kotlin.math.*
    Box(Modifier.fillMaxSize().windowInsetsPadding(bounds)){
     PocketScaffold(vm,!visibleIme&&vm.panel.isEmpty()){panel,tab->
     when{
-     panel=="settings"->Settings(vm)
      panel=="appearance"->AppearancePanel(vm)
      panel=="agent"->AgentSettings(vm)
      panel=="files"->FilesPage(vm,importer)
      tab==1->Providers(vm,open)
-     tab==2->Hub(vm,open)
+     tab==2->Settings(vm,open)
      tab==3->Projects(vm,open)
      else->Chat(vm,open,dictate)
     }
@@ -191,81 +188,122 @@ import kotlin.math.*
      Glyph(R.drawable.ic_square_pen,OnBlue,19);Text("Новый чат",color=OnBlue,fontWeight=Medium,fontSize=14.sp)
     }
     Spacer(Modifier.weight(1f))
-    Row(Modifier.pane(Surface2,25)){
-     Round(R.drawable.ic_search,"Найти чат",Color.Transparent){search=!search;query=""}
-     Round(R.drawable.ic_settings,"Настройки",Color.Transparent){vm.panel="settings";close()}
-    }
+    Round(R.drawable.ic_search,"Найти чат"){search=!search;query=""}
    }
   }
  }
 }
 
-@Composable fun Hub(vm:Pocket,drawer:()->Unit){
- Column(Modifier.fillMaxSize()){
-  Head("Ещё",R.drawable.ic_align_left,drawer){Round(R.drawable.ic_settings,"Настройки"){vm.panel="settings"}}
-  Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(16.dp+RowGap)){
-   val s=vm.setup
-   val status=when{
-    s.error.isNotBlank()->Alarm
-    !s.ready||vm.busy||vm.engine.updates.busy->Color(0xFFFF982E)
-    else->Mint
-   }
-   val label=when{
-    vm.engine.updates.busy->"Обновление"
-    vm.busy->vm.busyLabel
-    else->s.label
-   }
-   Row(Modifier.fillMaxWidth().pane(Panel,24).clickable(onClick=touch{vm.sheet="runtime"})
-    .semantics{contentDescription="Среда OMP";stateDescription=label}.padding(20.dp,24.dp),
-    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-    Wordmark(Modifier.width(90.dp))
-    Dot(status,9)
-    Spacer(Modifier.weight(1f))
-    Glyph(R.drawable.ic_chevron_right,Muted,20)
-   }
-   Group{
-    if(vm.busy){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet="runs"};Rule()}
-    Item(R.drawable.ic_layers,"Провайдеры",extra=vm.accounts.size.toString()){vm.tab=1};Rule()
-    Item(R.drawable.ic_brain,"Модели",extra=vm.models.size.toString()){vm.sheet="catalog"};Rule()
-    Item(R.drawable.ic_folder_open,"Файлы проекта",vm.project?.name?:vm.active.pretty){vm.panel="files"}
-   }
-   Group{
-    Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel="agent"};Rule()
-    Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.openAppearance()};Rule()
-    Item(R.drawable.ic_settings,"Настройки"){vm.panel="settings"};Rule()
-    Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet="about"}
-   }
-  }
+@Composable private fun RuntimeStatus(vm:Pocket){
+ val s=vm.setup
+ val status=when{
+  s.error.isNotBlank()->Alarm
+  !s.ready||vm.busy||vm.engine.updates.busy->Color(0xFFFF982E)
+  else->Mint
+ }
+ val label=when{
+  vm.engine.updates.busy->"Обновление"
+  vm.busy->vm.busyLabel
+  else->s.label
+ }
+ Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{vm.sheet="runtime"})
+  .semantics{stateDescription=label}.padding(horizontal=16.dp,vertical=18.dp),
+  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+  Wordmark(Modifier.width(75.dp))
+  Dot(status,8)
+  Spacer(Modifier.weight(1f))
+  Text("Среда OMP",fontSize=14.sp,color=Muted)
+  Glyph(R.drawable.ic_chevron_right,Muted,17)
  }
 }
-@Composable fun Settings(vm:Pocket){
+
+private class Setting(val keywords:String,val draw:@Composable ()->Unit)
+
+@Composable private fun Settings(vm:Pocket,drawer:()->Unit){
  var query by remember{mutableStateOf("")}
- Column(Modifier.fillMaxSize()){
-  Head("Настройки",onBack={vm.panel=""}){Round(R.drawable.ic_info,"Сведения"){vm.sheet="about"}}
-  fun ok(s:String)=s.contains(query.trim(),true)
-  Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp,12.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
-   Group(Surface2){
-    if(ok("Провайдеры"))Item(R.drawable.ic_layers,"Провайдеры",extra=vm.accounts.size.toString()){vm.panel="";vm.tab=1}
-    if(ok("Модель"))Item(R.drawable.ic_brain,"Модель",extra=vm.current?.name?:"Выбрать"){vm.pickModels()}
-    if(ok("Поиск в интернете веб search ChatGPT Codex Exa DuckDuckGo Parallel Firecrawl Brave Tavily Kagi"))SearchItem(vm)
-    if(ok("Среда на телефоне обновление OMP"))Item(R.drawable.ic_cpu,"Среда OMP",extra=if(vm.setup.ready)vm.engine.ompVersion else ""){vm.sheet="runtime"}
-    if(ok("Оформление тема палитра акцент шрифт стиль материал стекло фон анимации размер текста"))Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.openAppearance()}
+ var searching by remember{mutableStateOf(false)}
+ val close={searching=false;query=""}
+ BackHandler(searching){close()}
+ val sections=remember(vm,vm.busy){
+  listOf(
+   listOfNotNull(
+    Setting("Среда OMP на телефоне обновление"){RuntimeStatus(vm)},
+    if(vm.busy)Setting("Активные задачи"){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet="runs"}} else null
+   ),
+   listOf(
+    Setting("Оформление тема палитра акцент шрифт стиль материал стекло фон анимации размер текста"){
+     Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel="appearance"}
+    },
+    Setting("Уведомления"){
+     val manager=vm.ctx.getSystemService(android.app.NotificationManager::class.java)
+     Item(R.drawable.ic_clock,"Уведомления",extra=if(manager.areNotificationsEnabled())"Включены" else "Выключены"){
+      vm.ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,vm.ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+     }
+    },
+    Setting("Виброотклик"){Item(R.drawable.ic_vibrate,"Виброотклик",toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
+   ),
+   listOf(
+    Setting("Агент OMP память правила Magic Words контекст субагенты"){
+     Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel="agent"}
+    },
+    Setting("Поиск в интернете веб search ChatGPT Codex Exa DuckDuckGo Parallel Firecrawl Brave Tavily Kagi"){SearchItem(vm)},
+    Setting("Доступ к командам изменения подтверждение ручной авто полный"){
+     Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
+    }
+   ),
+   listOf(
+    Setting("Рассуждения пояснения модели"){
+     Item(R.drawable.ic_brain,"Рассуждения","Показывать и сохранять пояснения модели в новых ответах",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
+    },
+    Setting("Ход решения действия агента"){
+     Item(R.drawable.ic_list_tree,"Ход решения","Раскрывать шаги в истории чата",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
+    },
+    Setting("Расход токенов"){Item(R.drawable.ic_activity,"Расход токенов",toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}}
+   ),
+   listOf(
+    Setting("Файлы проекта"){Item(R.drawable.ic_folder_open,"Файлы проекта",vm.project?.name?:vm.active.pretty){vm.panel="files"}},
+    Setting("Провайдеры подключения"){Item(R.drawable.ic_layers,"Провайдеры",extra=vm.accounts.size.toString()){vm.tab=1}},
+    Setting("Модель"){Item(R.drawable.ic_brain,"Модель",extra=vm.current?.name?:"Выбрать"){vm.pickModels()}},
+    Setting("Каталог моделей"){Item(R.drawable.ic_book_open,"Каталог моделей",extra=vm.models.size.toString()){vm.sheet="catalog"}}
+   ),
+   listOf(Setting("О приложении версия лицензии"){Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet="about"}})
+  )
+ }
+ val filtered=remember(query,sections){
+  val word=query.trim()
+  if(word.isEmpty())sections else sections.mapNotNull{group->group.filter{it.keywords.contains(word,true)}.ifEmpty{null}}
+ }
+ Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
+  Row(Modifier.fillMaxWidth().padding(18.dp,9.dp),verticalAlignment=Alignment.CenterVertically){
+   if(searching){
+    val focus=remember{FocusRequester()}
+    Round(R.drawable.ic_arrow_left,"Закрыть поиск",onTap=close)
+    Spacer(Modifier.width(10.dp))
+    Box(Modifier.weight(1f).focusRequester(focus)){Field(query,"Поиск в настройках"){query=it}}
+    LaunchedEffect(Unit){focus.requestFocus()}
+   }else{
+    Round(R.drawable.ic_align_left,"Меню",onTap=drawer)
+    Text("Настройки",Modifier.weight(1f).semantics{heading()},textAlign=TextAlign.Center,fontSize=18.sp,fontWeight=Medium,color=Ink)
+    Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
    }
-   Group(Surface2){
-    if(ok("Агент OMP память правила Magic Words контекст субагенты"))Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel="agent"}
-    if(ok("Доступ к командам изменения подтверждение ручной авто полный"))Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
-    if(ok("Рассуждения"))Item(R.drawable.ic_brain,"Рассуждения","Показывать и сохранять доступные пояснения модели в новых ответах",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
-    if(ok("Виброотклик"))Item(R.drawable.ic_vibrate,"Виброотклик",toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}
-    if(ok("Ход решения Действия агента"))Item(R.drawable.ic_list_tree,"Ход решения","Раскрывать рассуждения и действия в истории чата",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
-    if(ok("Расход токенов"))Item(R.drawable.ic_activity,"Расход токенов",toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}
-   }
-   Group(Surface2){
-    if(ok("Уведомления"))Item(R.drawable.ic_clock,"Уведомления",extra=if(vm.ctx.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"Включены" else "Выключены"){vm.ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,vm.ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
-    if(ok("О приложении"))Item(R.drawable.ic_info,"О приложении"){vm.sheet="about"}
-   }
-   if(query.isBlank())Text("Ключи хранятся на телефоне. Облачная модель получает сообщения и результаты вызванных ею инструментов. Разрешайте команды только в доверенных проектах.",fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp))
   }
-  Box(Modifier.padding(18.dp,10.dp)){Field(query,"Поиск в настройках",R.drawable.ic_search){query=it}}
+  val normal=rememberScrollState()
+  val results=rememberScrollState()
+  LaunchedEffect(query){results.scrollTo(0)}
+  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(if(searching)results else normal).padding(18.dp,8.dp),
+   verticalArrangement=Arrangement.spacedBy(14.dp+RowGap)){
+   if(filtered.isEmpty())Message("Ничего не найдено","Попробуйте другое слово")
+   filtered.forEach{section->
+    Group{
+     section.forEachIndexed{i,setting->key(setting){
+      if(i>0)Rule()
+      setting.draw()
+     }}
+    }
+   }
+   if(query.isBlank())Text("Ключи хранятся на телефоне. Облачная модель получает сообщения и результаты вызванных ею инструментов. Разрешайте команды только в доверенных проектах.",
+    fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp,vertical=6.dp))
+  }
  }
 }
 

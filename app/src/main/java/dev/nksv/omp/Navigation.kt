@@ -29,7 +29,7 @@ import kotlin.math.*
 internal data class Destination(val tab:Int,val icon:Int,val title:String)
 internal val destinations=listOf(
  Destination(0,R.drawable.ic_messages_square,"Чат"),Destination(3,R.drawable.ic_folder,"Проекты"),
- Destination(1,R.drawable.ic_layers,"Провайдеры"),Destination(2,R.drawable.ic_grid_2x2,"Ещё"))
+ Destination(1,R.drawable.ic_layers,"Провайдеры"),Destination(2,R.drawable.ic_settings,"Настройки"))
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
 @Stable private class TabScrub {
@@ -310,7 +310,20 @@ private fun Modifier.tabGlyph(index:Int,ink:Color,muted:Color=ink,fill:State<Flo
     shape.apply{moveTo(2f,7.1f);lineTo(12f,2.5f);lineTo(22f,7.1f);lineTo(12f,11.7f);close()}
     detail.apply{moveTo(2f,12f);lineTo(12f,16.6f);lineTo(22f,12f)}
    }
-   else->shape.addRoundRect(RoundRect(-3.35f,-3.35f,3.35f,3.35f,1.66f,1.66f))
+   else->shape.apply{
+    fillType=PathFillType.EvenOdd
+    for(i in 0 until 8){
+     val angle=i*PI/4
+     fun tooth(offset:Double,r:Float,first:Boolean=false){
+      val x=12f+r*cos(angle+offset).toFloat()
+      val y=12f+r*sin(angle+offset).toFloat()
+      if(first)moveTo(x,y) else lineTo(x,y)
+     }
+     tooth(-.26,7.85f,i==0);tooth(-.15,10.05f);tooth(.15,10.05f);tooth(.26,7.85f)
+    }
+    close()
+    addOval(Rect(8.65f,8.65f,15.35f,15.35f))
+   }
   }
   onDrawBehind{
    val k=fill?.value?:1f
@@ -335,14 +348,7 @@ private fun Modifier.tabGlyph(index:Int,ink:Color,muted:Color=ink,fill:State<Flo
       drawPath(detail,color,style=outline)
       translate(0f,4.85f+.35f*k){drawPath(detail,color,style=outline)}
      }
-     else->{
-      for(n in 0..3){
-       val gap=5f-.25f*k
-       translate(12f+if(n%2==0)-gap else gap,12f+if(n<2)-gap else gap){
-        if(n==1)rotate(10f*k,Offset.Zero){paint(shape)} else paint(shape)
-       }
-      }
-     }
+     else->rotate(22.5f*k,Offset(12f,12f)){paint(shape)}
     }
    }
   }
