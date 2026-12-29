@@ -110,17 +110,21 @@ import kotlin.math.*
   "models"->Models(vm)
   "project"->ProjectEditor(vm)
   "access"->AccessSheet(vm)
+  "search"->SearchSheet(vm)
   "shortcuts"->AgentShortcuts(vm)
   "forgetMemory"->Confirm("Очистить память OMP?","Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","Очистить",{vm.sheet=""}){vm.clearMemory()}
   "connection"->ConnectionSheet(vm)
   "runtime"->RuntimeSheet(vm)
   "add"->Sheet(vm,""){
-   Item(R.drawable.ic_zap,"Команды и Magic Words",arrow=false){vm.sheet="shortcuts"}
-   Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
-   Item(R.drawable.ic_image,"Фото",arrow=false){vm.sheet="";photo.launch(arrayOf("image/*"))}
-   Item(R.drawable.ic_paperclip,"Файлы",arrow=false){vm.sheet="";importer()}
-   Item(R.drawable.ic_folder_open,"Файлы проекта",arrow=false){vm.sheet="";vm.panel="files"}
-   Item(R.drawable.ic_layers,"Провайдеры",arrow=false){vm.sheet="";vm.tab=1}
+   Column(Modifier.verticalScroll(rememberScrollState())){
+    SearchItem(vm)
+    Item(R.drawable.ic_zap,"Команды и Magic Words",arrow=false){vm.sheet="shortcuts"}
+    Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
+    Item(R.drawable.ic_image,"Фото",arrow=false){vm.sheet="";photo.launch(arrayOf("image/*"))}
+    Item(R.drawable.ic_paperclip,"Файлы",arrow=false){vm.sheet="";importer()}
+    Item(R.drawable.ic_folder_open,"Файлы проекта",arrow=false){vm.sheet="";vm.panel="files"}
+    Item(R.drawable.ic_layers,"Провайдеры",arrow=false){vm.sheet="";vm.tab=1}
+   }
   }
   "menu"->ChatMenu(vm)
   "rename"->Rename(vm)
@@ -234,6 +238,7 @@ import kotlin.math.*
    Group(Surface2){
     if(ok("Провайдеры"))Item(R.drawable.ic_layers,"Провайдеры",extra=vm.accounts.size.toString()){vm.panel="";vm.tab=1}
     if(ok("Модель"))Item(R.drawable.ic_brain,"Модель",extra=vm.current?.name?:"Выбрать"){vm.pickModels()}
+    if(ok("Поиск в интернете веб search ChatGPT Codex Exa DuckDuckGo Parallel Firecrawl Brave Tavily Kagi"))SearchItem(vm)
     if(ok("Среда на телефоне обновление OMP"))Item(R.drawable.ic_cpu,"Среда OMP",extra=if(vm.setup.ready)vm.engine.ompVersion else ""){vm.sheet="runtime"}
     if(ok("Оформление тема палитра акцент шрифт стиль материал стекло фон анимации размер текста"))Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.openAppearance()}
    }

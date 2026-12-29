@@ -160,6 +160,11 @@ import kotlin.math.*
    modifier=Modifier.align(Alignment.CenterHorizontally).clickable{vm.sheet="access"}.padding(8.dp))
   Row(Modifier.fillMaxWidth().pane(Surface2,28).padding(horizontal=4.dp,vertical=4.dp+RowGap/2),verticalAlignment=Alignment.Bottom){
    Round(R.drawable.ic_plus,"Добавить",Color.Transparent,Ink,46,25){vm.sheet="add"}
+   if(vm.search.service!=SearchService.Off){
+    val active=vm.search.resolve(vm.current)!=null
+    Round(if(active)R.drawable.ic_globe else R.drawable.ic_cloud_off,"Поиск в интернете: ${vm.search.summary(vm.current)}",
+     Color.Transparent,if(active)Blue else Muted,44,21){keyboard?.hide();focus.clearFocus();vm.sheet="search"}
+   }
    BasicTextField(vm.draft,{vm.updateDraft(it)},Modifier.weight(1f).padding(vertical=11.dp,horizontal=3.dp),
     maxLines=6,textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(Sky),
     decorationBox={inner->Box(Modifier.heightIn(min=24.dp),contentAlignment=Alignment.CenterStart){
@@ -196,7 +201,10 @@ import kotlin.math.*
   if(row.steps.isNotEmpty()){
    val n=row.steps.size
    Row(Modifier.clip(rounded(9)).clickable{expanded=!expanded}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("$n "+when{n%100 in 11..14->"действий";n%10==1->"действие";n%10 in 2..4->"действия";else->"действий"}+if(row.took>=1000)" за "+(row.took/1000).toString()+" с" else "",fontSize=14.sp,color=Muted)
+    val onlySearch=row.steps.singleOrNull()?.takeIf{it.name=="web_search"}
+    val label=if(onlySearch!=null)onlySearch.searchLabel() else "$n "+when{n%100 in 11..14->"действий";n%10==1->"действие";n%10 in 2..4->"действия";else->"действий"}
+    if(onlySearch!=null){Glyph(R.drawable.ic_globe,if(onlySearch.phase=="error")Alarm else Muted,16);Spacer(Modifier.width(6.dp))}
+    Text(label+if(row.took>=1000)" за "+(row.took/1000).toString()+" с" else "",fontSize=14.sp,color=Muted)
     Glyph(R.drawable.ic_chevron_down,Muted,17,mod=Modifier.rotate(if(expanded)180f else 0f))
    }
    if(expanded||running)for(step in if(expanded)row.steps else row.steps.takeLast(1)){
@@ -234,11 +242,13 @@ import kotlin.math.*
  }
 }
 fun symbol(s:Step)=when(s.name){
+ "web_search"->R.drawable.ic_globe
  "bash"->R.drawable.ic_square_terminal;"read"->R.drawable.ic_book_open;"edit","write"->R.drawable.ic_file_code_2;"glob","grep"->R.drawable.ic_search;else->R.drawable.ic_wrench
 }
+private fun Step.searchLabel()=searchName(provider).let{if(it.isEmpty())"Поиск в интернете" else "Поиск · $it"}
 fun summary(s:Step):String{
- val type=when(s.name){"bash"->"Команда";"read"->"Чтение";"edit"->"Изменение";"write"->"Запись";"glob","grep"->"Поиск";else->s.name}
- val arg=runCatching{val o=JSONObject(s.args);listOf("path","file","command","pattern").firstNotNullOfOrNull{o.optString(it).ifBlank{null}}}.getOrDefault(s.args)
+ val type=when(s.name){"bash"->"Команда";"read"->"Чтение";"edit"->"Изменение";"write"->"Запись";"glob","grep"->"Поиск";"web_search"->s.searchLabel();else->s.name}
+ val arg=runCatching{val o=JSONObject(s.args);listOf("path","file","command","pattern","query").firstNotNullOfOrNull{o.optString(it).ifBlank{null}}}.getOrDefault(s.args)
  return type+"  "+arg.orEmpty().take(120)
 }
 @Composable fun CodeBox(text:String,label:String){
@@ -299,6 +309,7 @@ fun summary(s:Step):String{
    Item(R.drawable.ic_folder,"Проекты"){vm.projectPage=a.projectId;vm.tab=3;vm.sheet=""}
    Item(R.drawable.ic_folder_open,"Файлы проекта"){vm.panel="files";vm.sheet=""}
    Item(R.drawable.ic_zap,"Команды и Magic Words"){vm.sheet="shortcuts"}
+   SearchItem(vm)
    Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
    Item(R.drawable.ic_brain,"Рассуждения",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
    Item(R.drawable.ic_layers,"Провайдеры"){vm.tab=1;vm.sheet=""}
@@ -325,13 +336,20 @@ fun summary(s:Step):String{
   LazyColumn(Modifier.fillMaxWidth().heightIn(max=(LocalConfiguration.current.screenHeightDp*.72).dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
    itemsIndexed(latest.steps){i,s->
     Row(verticalAlignment=Alignment.CenterVertically){
-     Glyph(symbol(s),Muted,18);Spacer(Modifier.width(10.dp));Text((i+1).toString()+"  "+s.name,fontFamily=Mono,fontSize=15.sp,color=Ink,modifier=Modifier.weight(1f))
+     val label=if(s.name=="web_search")s.searchLabel() else s.name
+     Glyph(symbol(s),Muted,18);Spacer(Modifier.width(10.dp));Text("${i+1}  $label",fontFamily=Mono,fontSize=15.sp,color=Ink,modifier=Modifier.weight(1f))
      val (txt,color)=when(s.phase){"run"->"В работе" to Sky;"done"->"Готово" to Mint;"error"->"Ошибка" to Alarm;else->"Прервано" to Quiet}
      Text(txt,color=color,fontSize=12.sp)
     }
     Spacer(Modifier.height(8.dp))
-    CodeBox(s.args,"Входные данные")
-    if(s.output.isNotBlank()){Spacer(Modifier.height(6.dp));CodeBox(s.output,"Результат")}
+    if(s.name=="web_search"){
+     val query=remember(s.args){runCatching{JSONObject(s.args).getString("query")}.getOrDefault(s.args)}
+     SelectionContainer{Text(query,color=Ink,fontSize=16.sp,fontWeight=Medium)}
+     if(s.output.isNotBlank())SearchResults(s.output)
+    }else{
+     CodeBox(s.args,"Входные данные")
+     if(s.output.isNotBlank()){Spacer(Modifier.height(6.dp));CodeBox(s.output,"Результат")}
+    }
    }
   }
  }

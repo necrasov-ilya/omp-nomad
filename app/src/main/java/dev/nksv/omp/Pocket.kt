@@ -35,6 +35,29 @@ class Pocket(val ctx:Context){
  val appearance=Appearance(prefs)
  val features=AgentFeatures(ctx)
  val vault=Vault(ctx)
+ internal var search by mutableStateOf(SearchChoice.read(prefs.getString("webSearch",null)))
+  private set
+ internal fun chooseSearch(choice:SearchChoice){
+  prefs.edit().putString("webSearch",choice.encode()).apply()
+  search=choice
+  sheet=""
+ }
+ internal fun saveSearchKey(service:SearchService,secret:String,choice:SearchChoice?,after:(String?)->Unit){
+  scope.launch{
+   if(busy){after("Дождитесь окончания задачи");return@launch}
+   if(choice!=null&&(secret.length !in 4..4096||secret.any{it.isWhitespace()||it.isISOControl()})){
+    after("Проверьте ключ. Вставьте его без пробелов и префикса Bearer.");return@launch
+   }
+   try{
+    withContext(disk){vault.write(service.vaultId,secret)}
+   }catch(e:Exception){
+    after("Не удалось изменить ключ в хранилище Android");return@launch
+   }
+   if(choice!=null)chooseSearch(choice)
+   else if(search.service==service&&search.useKey)chooseSearch(SearchChoice())
+   after(null)
+  }
+ }
  val engine=PocketRuntime(ctx)
  val oauth=OAuthController(this)
  private val archive=Archive(File(ctx.filesDir,"messages"))
@@ -381,22 +404,19 @@ class Pocket(val ctx:Context){
   val pipe=Pipe()
   this.pipe=pipe;busy=true;runningId=chat.id;busyLabel="Запускаю OMP"
   val lvl=effort
-  val access=Access(editing,approval,advancedTools,nativeMemory)
+  val access=Access(editing,approval,advancedTools,nativeMemory,search.resolve(model))
   val start=System.currentTimeMillis()
   runToken=row.id;startedAt=start
   scope.launch{
    val state=Collector(row,showThinking)
-   var secret=""
+   var keys=emptyMap<String,String>()
    var err=""
    try{
     withContext(Dispatchers.IO){
      val v=vendor(model.source)
-     if(v.id !in loginBySource){
-      secret=vault.read(v.id)
-      if(v!=customVendor && secret.isEmpty())error("Укажите ключ провайдера")
-     }
+     keys=sessionKeys(v,access.search,vault::read)
      val options=features.prepare(engine.user,chat.workspaceId,access.editing)
-     val config=Connection(v,model,lvl,secret,access,server,customIds,options)
+     val config=Connection(v,model,lvl,keys,access,server,customIds,options)
      val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId)))
      var last=0L
      pipe.run({engine.session(config,chat.id,chat.workspaceId)},prompt){frame->
@@ -422,12 +442,12 @@ class Pocket(val ctx:Context){
       val now=System.currentTimeMillis()
       if(now-last>70 || type in listOf("tool_execution_start","tool_execution_end","message_end","agent_start")){
        last=now
-       val r=state.line.clean(secret)
+       val r=state.line.redact(keys.values)
        scope.launch{
         if(busy && runningId==chat.id && this@Pocket.pipe===pipe){
          updateChat(active.copy(lines=chat.lines.dropLast(1)+r),false)
          if(pending==null&&!pipe.stopped.get())busyLabel=when{
-          r.steps.lastOrNull()?.phase=="run"->"Выполняю действие"
+          r.steps.lastOrNull()?.phase=="run"->if(r.steps.last().name=="web_search")"Ищу в интернете" else "Выполняю действие"
           r.body.isNotEmpty()->"Пишу ответ"
           else->"В работе"
          }
@@ -441,7 +461,7 @@ class Pocket(val ctx:Context){
    finally{
     val info=when{pipe.stopped.get()->"Остановлено";err.isNotBlank()->err;else->state.line.note}
     val result=state.line.copy(note=info,took=System.currentTimeMillis()-start,
-     steps=state.line.steps.map{if(it.phase=="run")it.copy(phase="interrupted")else it}).clean(secret)
+     steps=state.line.steps.map{if(it.phase=="run")it.copy(phase="interrupted")else it}).redact(keys.values)
     replace(active.copy(lines=chat.lines.dropLast(1)+result,running=false))
     if(info.isNotBlank()&&result.body.isEmpty()&&draft.isBlank()&&!pipe.stopped.get()){updateDraft(original);attachments=a}
     busy=false;runningId="";pending=null;waiting.clear();this@Pocket.pipe=null;filesKey++;replyId++
@@ -473,8 +493,12 @@ private fun makePrompt(text:String,files:List<Attachment>,model:Model,folder:Fil
  return obj
 }
 
-private fun Line.clean(secret:String)=if(secret.isEmpty())this else copy(body=body.sanitize(secret),note=note.sanitize(secret),thinking=thinking.sanitize(secret),
- steps=steps.map{it.copy(args=it.args.sanitize(secret),output=it.output.sanitize(secret))})
+internal fun Line.redact(secrets:Collection<String>):Line{
+ if(secrets.isEmpty())return this
+ fun String.clean()=secrets.fold(this){text,secret->text.sanitize(secret)}
+ return copy(body=body.clean(),note=note.clean(),thinking=thinking.clean(),
+  steps=steps.map{it.copy(args=it.args.clean(),output=it.output.clean())})
+}
 
 class Collector(var line:Line,private val showThinking:Boolean=false){
  private var past=""
@@ -516,7 +540,14 @@ class Collector(var line:Line,private val showThinking:Boolean=false){
    "tool_execution_end"->{
     val result=j.optJSONObject("result")
     val text=result?.optJSONArray("content").objects{it.optString("text")}.joinToString("\n").take(20000)
-    line=line.copy(steps=line.steps.map{if(it.id==j.optString("toolCallId"))it.copy(output=text,phase=if(j.optBoolean("isError"))"error" else "done") else it})
+    line=line.copy(steps=line.steps.map{step->
+     if(step.id!=j.optString("toolCallId"))return@map step
+     val details=if(step.name=="web_search")result?.optJSONObject("details") else null
+     val provider=details?.optJSONObject("response")?.optString("provider").orEmpty()
+     // OMP returns failed searches as a normal tool result with details.error.
+     val failed=j.optBoolean("isError")||!details?.optString("error").isNullOrBlank()
+     step.copy(output=text,phase=if(failed)"error" else "done",provider=provider)
+    })
    }
    "command_output"->line=line.copy(body=(line.body+j.optString("text")).take(400000))
    "response"->if(line.body.isBlank()){

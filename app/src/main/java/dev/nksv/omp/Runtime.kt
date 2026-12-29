@@ -183,7 +183,7 @@ class PocketRuntime(val ctx:Context){
   return pb.start()
  }
  private val rpc=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
-  "--mode","rpc-ui","--no-title","--offline","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules","--no-skills")
+  "--mode","rpc-ui","--no-title","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules","--no-skills")
  fun authProcess(route:LoginRoute):Process{
   check(installed()){"Среда ещё не готова"}
   writeDNS(root)
@@ -191,7 +191,7 @@ class PocketRuntime(val ctx:Context){
   val work=File(home,"empty").apply{mkdirs()}
   // OMP 19.8 exits before RPC ready on an empty profile without an explicit catalog
   // selector. This ephemeral process handles only login, logout and inventory, never prompts.
-  return launch(root,work,rpc+listOf("--no-tools","--no-session","--model","openai/gpt-4o"),emptyMap(),home=home,login=route)
+  return launch(root,work,rpc+listOf("--offline","--no-tools","--no-session","--model","openai/gpt-4o"),emptyMap(),home=home,login=route)
  }
  fun session(c:Connection,chatId:String,workspaceId:String):Process {
   check(installed()){"Среда ещё не готова"}
@@ -203,7 +203,7 @@ class PocketRuntime(val ctx:Context){
    // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
    val provider=json("api" to "openai-completions","baseUrl" to c.base,
     "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to 65536,"maxTokens" to 8192)}))
-   if(c.secret.isNotBlank()){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
+   if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
   }
   File(user,"chats/"+chatId).mkdirs()
@@ -214,6 +214,7 @@ class PocketRuntime(val ctx:Context){
   val model=c.model.runtimeKey
   policy.writeText(access.overlay(workspaceId,model).toString())
   val args=rpc.toMutableList()
+  args.addAll(access.search?.networkArgs?:SearchRoute.offlineArgs)
   args.addAll(listOf("--session-id",chatId,"--session-dir","/home/pocket/chats/$chatId","--model",model))
   // The restricted engine disables native memory. In memory mode also exclude every
   // discovered MCP server: an ephemeral unconfigured allowlist is scoped to this run.
@@ -223,12 +224,11 @@ class PocketRuntime(val ctx:Context){
   if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
   val login=loginBySource[c.model.source]
-  val keys=if(login!=null||c.secret.isEmpty())emptyMap() else mapOf(c.vendor.env to c.secret)
-  return launch(root,folder(workspaceId),args,keys,login=login)
+  return launch(root,folder(workspaceId),args,c.keys,login=login)
  }
 }
 
-data class Connection(val vendor:Vendor,val model:Model,val level:String,val secret:String,val access:Access,val base:String,val ids:List<String>,val options:AgentOptions)
+class Connection(val vendor:Vendor,val model:Model,val level:String,val keys:Map<String,String>,val access:Access,val base:String,val ids:List<String>,val options:AgentOptions)
 
 class Pipe {
  @Volatile private var output:BufferedWriter?=null

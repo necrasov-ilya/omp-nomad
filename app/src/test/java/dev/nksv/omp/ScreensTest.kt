@@ -134,6 +134,48 @@ class ScreensTest {
   check(Appearance(prefs).look==DefaultLook)
   check(DefaultLook.effective(false).motion==Motion.OFF)
  }
+ @Test fun webSearchFollowsSubscriptionAndKeepsKeylessChoice(){
+  val vm=Pocket(ui.activity)
+  val account=Model("oauth-openai-codex","gpt-6-luna","GPT")
+  val api=account.copy(source="openai")
+  vm.models=listOf(account,api)
+  vm.accounts=setOf(account.source,api.source)
+  vm.chosen=account.key
+  vm.panel="settings"
+  ui.setContent { PocketTheme(vm.appearance){Root(vm)} }
+  fun tap(label:String)=ui.onNodeWithText(label).performClick()
+  tap("Поиск в интернете")
+  tap("ChatGPT")
+  ui.runOnIdle{check(vm.search.resolve(vm.current)?.selector=="web/hosted");vm.chosen=api.key}
+  ui.onNodeWithText("На паузе").assertIsDisplayed()
+  tap("Поиск в интернете")
+  tap("OpenAI API")
+  tap("Отмена")
+  ui.runOnIdle{check(vm.search.resolve(vm.current)==null)}
+  tap("Авто")
+  ui.onNodeWithText("Авто · Exa").assertIsDisplayed()
+  ui.runOnIdle{vm.panel="";vm.chosen=account.key}
+  ui.onNodeWithContentDescription("Поиск в интернете: Авто · ChatGPT").performClick()
+  save("Search",true)
+  tap("Exa")
+  tap("Ключ API")
+  ui.onNodeWithText("Использовать Exa").assertIsNotEnabled()
+  tap("Сводки")
+  save("SearchExa",true)
+  ui.onNodeWithText("Введите ключ Exa").performTextInput("draft-only")
+  tap("Без ключа")
+  tap("Использовать Exa")
+  ui.runOnIdle{
+   val saved=Pocket(ui.activity).search
+   check(saved==SearchChoice(SearchService.Exa)&&saved.resolve(account)?.keyless==true)
+   check(!vm.vault.has(SearchService.Exa.vaultId))
+  }
+  ui.onNodeWithContentDescription("Добавить").performClick()
+  tap("Поиск в интернете")
+  tap("Выключен")
+  ui.runOnIdle{check(vm.search.resolve(account)==null)}
+  ui.onNodeWithContentDescription("Поиск в интернете: Exa").assertDoesNotExist()
+ }
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)

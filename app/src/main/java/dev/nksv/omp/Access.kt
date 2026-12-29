@@ -19,12 +19,13 @@ enum class Approval(val label:String,val mode:String,val explanation:String){
 // Match complete simple commands with OMP's own shell parser, never the truncated RPC dialog text.
 private val inspectionCommands=listOf("pwd","ls","ls -l","ls -a","ls -la","ls -al","ls -lh","date","uname -a","whoami","git --version","git rev-parse --show-toplevel")
 
-data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean,val memory:Boolean){
+data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean,val memory:Boolean,val search:SearchRoute?=null){
  val mode get()=if(editing)approval else Approval.Manual
  val enableMemory get()=editing&&memory
  val enableAgents get()=editing&&advanced
  fun tools(extra:List<String>)=buildList{
   addAll(listOf("read","grep","glob","ask","todo"))
+  if(search!=null)add("web_search")
   if(editing){
    addAll(listOf("write","edit","bash"))
    if(enableAgents)addAll(listOf("task","wait","eval"))
@@ -48,6 +49,7 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
    "bash" to json("patterns" to rules,"allowCompoundCommands" to false),
    "eval" to json("py" to false,"js" to enableAgents),
    "todo" to json("enabled" to true),
+   "web_search" to json("enabled" to (search!=null)),
    "memory" to json("backend" to if(enableMemory)"mnemopi" else "off"),
    "mcp" to json("enableProjectConfig" to false)
   ).apply{
@@ -58,6 +60,7 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
      "autoRecall" to true,"autoRetain" to true))
    }
    if(enableAgents)put("modelRoles",json("task" to model,"smol" to model,"slow" to model,"judge" to model))
+   search?.configure(this)
   }
  }
 }
