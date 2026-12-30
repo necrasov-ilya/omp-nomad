@@ -1,6 +1,8 @@
 package dev.nksv.omp
 
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -25,7 +27,7 @@ import kotlin.math.*
 @Composable internal fun Conversation(vm:Pocket,modifier:Modifier,input:@Composable ColumnScope.(Boolean)->Unit){
  var follow by remember(vm.active.id){mutableStateOf(true)}
  SubcomposeLayout(modifier.fillMaxWidth()){limits->
-  val footer=subcompose("input"){Column(Modifier.fillMaxWidth()){input(!follow&&vm.filter.isEmpty())}}
+  val footer=subcompose("input"){Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){input(!follow&&vm.filter.isEmpty())}}
    .single().measure(limits.copy(minHeight=0))
   val bottom=footer.height.toDp()
   val page=subcompose("page"){
@@ -130,7 +132,19 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  if(!follow&&list.canScrollForward&&term.isEmpty())Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
   Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
    scope.launch{
-    if(motion==Motion.OFF)list.scrollToItem(rows.size) else list.animateScrollToItem(rows.size)
+    val layout=list.layoutInfo
+    val last=layout.visibleItemsInfo.lastOrNull()
+    // A tall reply can fill the viewport by itself. Scrolling by item index
+    // estimates the distance using unrelated message heights and can jump.
+    when{
+     motion==Motion.OFF->list.scrollToItem(rows.size)
+     last!=null&&last.index>=rows.lastIndex->{
+      val gap=if(last.index==rows.lastIndex)layout.mainAxisItemSpacing+1 else 0
+      val distance=last.offset+last.size+gap+layout.afterContentPadding-layout.viewportEndOffset
+      if(distance>0)list.animateScrollBy(distance.toFloat(),tween(280))
+     }
+     else->list.animateScrollToItem(rows.size)
+    }
     setFollow(true)
    }
   }

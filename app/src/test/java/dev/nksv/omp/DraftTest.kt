@@ -77,6 +77,20 @@ class DraftTest{
   check(!vm.busy)
  }
 
+ @Test fun pickerSurvivesProcessRestartEvenOnAnEmptyChat(){
+  val vm=pocket()
+  val owner=vm.externalInputOwner()
+  val file=File(vm.ctx.cacheDir,"picker.txt").apply{writeText("Привет")}
+  val restored=pocket()
+  val other=chat()
+  restored.runs[other.id]=LiveRun(other,1)
+  restored.boot()
+  restored.acceptPickedFiles(owner,listOf(Uri.fromFile(file)))
+  settle{!restored.importing&&restored.attachments.isNotEmpty()}
+  check(restored.active.id==owner&&restored.attachments==listOf(Attachment(file.name)))
+  check(File(restored.home,file.name).readText()=="Привет")
+ }
+
  @Test fun coldShareWaitsForTheRestoredDraft(){
   val vm=pocket()
   val a=chat()
@@ -120,6 +134,10 @@ class DraftTest{
   vm.open(ThreadData(lines=listOf(user,answer)))
   vm.updateDraft("Сначала проверь")
   vm.attachments=listOf(Attachment("a.txt"))
+  vm.importing=true
+  vm.insertRequest(answer)
+  check(vm.attachments.size==1&&vm.draft=="Сначала проверь")
+  vm.importing=false
   vm.insertRequest(answer)
   check(vm.draft=="Сначала проверь\nСравни"&&!vm.busy)
   check(vm.attachments==listOf(Attachment("a.txt"))+files)
@@ -147,7 +165,7 @@ class DraftTest{
   check(existing.readText()=="старый"&&File(vm.home,"1-first.txt").readText()=="новый")
   check(vm.attachments==old+Attachment("1-first.txt"))
   check(!File(vm.home,missing.name).exists())
-  vm.attach(listOf(second,second,first).map(Uri::fromFile))
+  vm.attach(listOf(missing,second,second,first).map(Uri::fromFile))
   settle{!vm.importing}
   val all=vm.attachments
   check(all.size==AttachmentLimit&&all.first()==old.first()&&all.last().name==second.name)

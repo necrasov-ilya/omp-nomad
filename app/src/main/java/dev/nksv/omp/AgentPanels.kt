@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.*
 @Composable fun AgentSettings(vm:Pocket){
  var tab by rememberSaveable{mutableIntStateOf(0)}
  Column(Modifier.fillMaxSize()){
-  Head("Агент OMP",onBack={vm.panel=""})
+  Head("Агент OMP",onBack={vm.panel=PocketPanel.None})
   Box(Modifier.padding(horizontal=18.dp)){
    ChoiceBar(listOf("Память","Слова","Контекст"),tab){tab=it}
   }
@@ -202,7 +202,7 @@ import androidx.compose.ui.unit.*
  var tab by rememberSaveable{mutableIntStateOf(0)}
  fun insert(text:String){
   if(text.length>DraftLimit){vm.toast("Сократите черновик, чтобы вставить текст");return}
-  vm.updateDraft(text);vm.sheet=""
+  vm.updateDraft(text);vm.sheet=PocketSheet.None
  }
  Sheet(vm,"Быстрые действия"){
   ChoiceBar(listOf("Слова","Команды","Заметки"),tab){tab=it}

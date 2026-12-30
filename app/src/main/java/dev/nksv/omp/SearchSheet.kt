@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.*
 }
 
 @Composable internal fun SearchItem(vm:Pocket){
- Item(R.drawable.ic_globe,"Поиск в интернете",extra=vm.search.summary(vm.current)){vm.sheet="search"}
+ Item(R.drawable.ic_globe,"Поиск в интернете",extra=vm.search.summary(vm.current)){vm.sheet=PocketSheet.Search}
 }
 
 @Composable private fun SearchLogo(service:SearchService){
@@ -90,7 +90,7 @@ import androidx.compose.ui.unit.*
  var saving by remember{mutableStateOf(false)}
  val scroll=rememberScrollState()
  val service=editor
- Sheet(vm,service?.title?:"Поиск в интернете",close={if(!saving)vm.sheet=""}){
+ Sheet(vm,service?.title?:"Поиск в интернете",close={if(!saving)vm.sheet=PocketSheet.None}){
   if(service!=null){
    SearchEditor(vm,service,saving,{saving=it}){editor=null}
    return@Sheet

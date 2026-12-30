@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlin.math.roundToInt
@@ -78,24 +79,34 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  val focus=LocalFocusManager.current
  var focused by remember{mutableStateOf(false)}
  val picker=LocalEffortPicker.current
- val brief=compact&&!focused&&!picker.open&&vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
+ val brief=compact&&!vm.activeBusy&&!vm.importing&&!focused&&!picker.open&&vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
  val busy=vm.activeBusy
  val level=if(picker.values.size>1)vm.effort.takeIf{it in picker.values}?:"inherit" else null
+ val hasContent=vm.draft.isNotBlank()||vm.attachments.isNotEmpty()
+ fun send(){
+  if(!hasContent||busy||vm.importing||picker.open)return
+  keyboard?.hide()
+  focus.clearFocus()
+  vm.send()
+ }
  @Composable fun controls(){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    val full=vm.editing&&vm.approval==Approval.Full
-   Round(R.drawable.ic_plus,if(full)"Добавить · полный доступ" else "Добавить",Color.Transparent,if(full)Alarm else Ink,48,25){vm.sheet="add"}
-   if(brief)Spacer(Modifier.weight(1f))
-   else ModelButton(picker.model,level,Modifier.weight(1f),adjustable=level!=null&&!busy){
-    if(level!=null&&!busy)picker.open=true else vm.pickModels()
-   }
    Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
-    when{
-     busy->Round(R.drawable.ic_square,"Остановить",Ink,Ground,40,17){vm.stop()}
-     vm.importing->CircularProgressIndicator(modifier=Modifier.size(20.dp),strokeWidth=2.dp,color=Sky)
-     vm.draft.isNotBlank()||vm.attachments.isNotEmpty()->Round(R.drawable.ic_arrow_up,"Отправить",Blue,OnBlue,42,23){keyboard?.hide();focus.clearFocus();vm.send()}
-     else->Round(R.drawable.ic_mic,"Диктовать",Color.Transparent,Ink,48,23,dictate)
+    Round(R.drawable.ic_plus,stringResource(if(full)R.string.add_full_access else R.string.add_action),
+     Color.Transparent,if(full)Alarm else Ink,48,25){vm.sheet=PocketSheet.Add}
+    if(full)Glyph(R.drawable.ic_alert_triangle,Alarm,13,mod=Modifier.align(Alignment.TopEnd))
+   }
+   if(brief)Spacer(Modifier.weight(1f))
+   else ModelControls(picker.model,level,Modifier.weight(1f),!busy,{vm.pickModels()},{picker.open=true})
+   Round(R.drawable.ic_mic,stringResource(R.string.voice_mic),Color.Transparent,Ink,48,22,dictate)
+   when{
+    busy->Round(R.drawable.ic_square,stringResource(R.string.stop_task),Ink,Ground,48,17){vm.stop()}
+    vm.importing->Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
+     val description=stringResource(R.string.importing)
+     CircularProgressIndicator(modifier=Modifier.size(20.dp).semantics{contentDescription=description},strokeWidth=2.dp,color=Sky)
     }
+    hasContent->Round(R.drawable.ic_arrow_up,stringResource(R.string.send_message),Blue,OnBlue,48,23,::send)
    }
   }
  }
@@ -121,11 +132,16 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
    contentAlignment=Alignment.Center){
    Column(Modifier.fillMaxWidth()){
     BasicTextField(vm.draft,{picker.open=false;vm.updateDraft(it)},Modifier.fillMaxWidth().weight(1f,fill=false).heightIn(max=160.dp)
-     .padding(horizontal=if(brief)48.dp else 0.dp).onFocusChanged{focused=it.isFocused},
+     .onPreviewKeyEvent{
+      if(it.key==Key.Enter&&(it.isCtrlPressed||it.isMetaPressed)){
+       if(it.type==KeyEventType.KeyDown&&it.nativeKeyEvent.repeatCount==0)send()
+       true
+      }else false
+     }.padding(horizontal=if(brief)48.dp else 0.dp).onFocusChanged{focused=it.isFocused},
      maxLines=6,textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=16.sp,lineHeight=23.sp),cursorBrush=SolidColor(Sky),
      decorationBox={inner->Box(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=if(brief)6.dp else 13.dp)
       .padding(top=if(brief)0.dp else 10.dp,bottom=if(brief)0.dp else 2.dp),contentAlignment=Alignment.CenterStart){
-      if(vm.draft.isEmpty())Text(if(busy)"Следующее сообщение" else if(vm.attachments.isEmpty())"Задача для OMP" else "Что сделать с файлами?",color=Muted,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+      if(vm.draft.isEmpty())Text(stringResource(if(busy)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),color=Muted,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
       inner()
      }})
     if(!brief)controls()
@@ -135,36 +151,40 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  }
 }
 
-@Composable private fun ModelButton(model:Model?,level:String?,modifier:Modifier,adjustable:Boolean=false,expanded:Boolean=false,onTap:()->Unit){
- val name=model?.let{shortModel(it.name)}?:"Выбрать модель"
- val effort=level?.let{levels.getValue(it)}
- val size=if(expanded)17.sp else 14.sp
- val line=if(expanded)22.sp else 19.sp
- Row(modifier.clip(rounded(20)).semantics{
-  contentDescription=if(adjustable)"Модель и уровень рассуждения" else "Выбрать модель"
-  if(model!=null)stateDescription="${model.name}, ${vendor(model.source).name}"+if(effort!=null)", $effort" else ""
- }.clickable(role=Role.Button,onClickLabel=if(adjustable)"Изменить уровень рассуждения" else "Выбрать модель",onClick=touch(onTap))
-  .heightIn(min=48.dp).padding(horizontal=if(expanded)0.dp else 6.dp),verticalAlignment=Alignment.CenterVertically){
-  if(expanded)Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_zap,Muted,20)}
-  Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=if(expanded)Arrangement.Center else Arrangement.Start){
-   BoxWithConstraints(Modifier.weight(1f,fill=false)){
-    val narrow=maxWidth<with(LocalDensity.current){(size.value*11).sp.toDp()}
-    val limit=maxWidth*.58f
-    @Composable fun title(mod:Modifier=Modifier){
-     Text(name,mod,fontSize=size,lineHeight=line,fontWeight=Medium,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
-    }
-    @Composable fun label(mod:Modifier=Modifier){
-     if(effort!=null)Text(effort,mod,fontSize=size,lineHeight=line,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
-    }
-    when{
-     effort==null->title()
-     narrow->Column{title();label()}
-     else->Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-      title(Modifier.weight(1f,fill=false));label(Modifier.widthIn(max=limit))
+// Model and effort are independent buttons. On small screens the brain remains a full-size target.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun ModelControls(model:Model?,level:String?,modifier:Modifier,enabled:Boolean,
+ choose:()->Unit,adjust:()->Unit){
+ val label=stringResource(R.string.choose_model)
+ val name=model?.let{shortModel(it.name)}?:label
+ val effort=level?.let{levels[it]}
+ val description=stringResource(R.string.edit_effort)
+ BoxWithConstraints(modifier){
+  val textSpace=maxWidth-48.dp
+  val showEffort=effort!=null&&textSpace>=with(LocalDensity.current){150.sp.toDp()}
+  val effortWidth=if(showEffort)maxWidth*.48f else 48.dp
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.weight(1f).clip(rounded(18)).semantics{
+    contentDescription=label
+    if(model!=null)stateDescription=model.name+", "+vendor(model.source).name
+   }.clickable(enabled=enabled,role=Role.Button,onClick=touch(choose))
+    .heightIn(min=48.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+    Text(name,Modifier.weight(1f,false),fontSize=14.sp,lineHeight=19.sp,fontWeight=Medium,color=Ink,
+     maxLines=if(model==null)2 else 1,overflow=TextOverflow.Ellipsis)
+    if(enabled)Glyph(R.drawable.ic_chevron_down,Muted,16)
+   }
+   if(effort!=null){
+    TooltipBox(positionProvider=TooltipDefaults.rememberPlainTooltipPositionProvider(),
+     tooltip={PlainTooltip{Text("$description · $effort")}},state=rememberTooltipState()){
+     Row(Modifier.widthIn(min=48.dp,max=effortWidth).clip(rounded(22))
+      .semantics{contentDescription=description;stateDescription=effort}
+      .clickable(enabled=enabled,role=Role.Button,onClick=touch(adjust)).heightIn(min=48.dp).padding(horizontal=6.dp),
+      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+      Glyph(R.drawable.ic_brain,Sky,19)
+      if(showEffort)Text(effort,Modifier.padding(start=5.dp),color=Sky,fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
      }
     }
    }
-   if(expanded){Spacer(Modifier.width(4.dp));Glyph(R.drawable.ic_chevron_right,Muted,17)}
   }
  }
 }
@@ -186,7 +206,16 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  }
  Column(Modifier.widthIn(max=560.dp).fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp).semantics{paneTitle="Уровень рассуждения"}){
   Row(Modifier.fillMaxWidth().padding(bottom=8.dp).background(Ground,rounded(24)),verticalAlignment=Alignment.CenterVertically){
-   ModelButton(model,values[index],Modifier.weight(1f),expanded=true,onTap=openModels)
+   Row(Modifier.weight(1f).clip(rounded(22)).clickable(role=Role.Button,onClick=touch(openModels))
+    .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
+    horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    Glyph(R.drawable.ic_brain,Sky,21,stringResource(R.string.choose_model))
+    Column(Modifier.weight(1f)){
+     Text(shortModel(model.name),fontWeight=Medium,fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+     Text(levels.getValue(values[index]),fontSize=14.sp,color=Sky)
+    }
+    Glyph(R.drawable.ic_chevron_right,Muted,17)
+   }
    Round(R.drawable.ic_rotate_ccw,"Автоматически",Color.Transparent,Ink,48,20){save(0)}
   }
   var focused by remember{mutableStateOf(false)}

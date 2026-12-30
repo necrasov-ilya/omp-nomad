@@ -1,5 +1,7 @@
 package dev.nksv.omp
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -18,6 +20,7 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -26,10 +29,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 
-internal data class Destination(val tab:Int,val icon:Int,val title:String)
+internal enum class Tabs { Chat, Projects, Providers, Settings }
+internal enum class PocketPanel { None, Appearance, Agent, Files }
+internal enum class PocketSheet {
+ None, Models, Runs, Project, Access, Search, Shortcuts, ForgetMemory, Connection,
+ Runtime, Add, Voice, Dictate, Menu, Rename, Steps, File, About, Catalog
+}
+
+internal data class Destination(val tab:Tabs,val icon:Int,@androidx.annotation.StringRes val title:Int)
 internal val destinations=listOf(
- Destination(0,R.drawable.ic_messages_square,"Чат"),Destination(3,R.drawable.ic_folder,"Проекты"),
- Destination(1,R.drawable.ic_layers,"Провайдеры"),Destination(2,R.drawable.ic_settings,"Настройки"))
+ Destination(Tabs.Chat,R.drawable.ic_messages_square,R.string.nav_chat),
+ Destination(Tabs.Projects,R.drawable.ic_folder,R.string.nav_projects),
+ Destination(Tabs.Providers,R.drawable.ic_layers,R.string.nav_providers),
+ Destination(Tabs.Settings,R.drawable.ic_settings,R.string.nav_settings))
+private val chatSlot=destinations.indexOfFirst{it.tab==Tabs.Chat}
+
+private val dockHeight=48.dp
+private val dockMargin=9.dp
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
 @Stable private class TabScrub {
@@ -48,7 +64,7 @@ internal val destinations=listOf(
  }
 }
 
-@Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,body:@Composable (String,Int)->Unit){
+@Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,openHistory:()->Unit,body:@Composable (PocketPanel,Tabs)->Unit){
  val motion=LocalLook.current.motion==Motion.FULL
  val calm=LocalLook.current.motion==Motion.CALM
  val scrub=remember(showNav){TabScrub()}
@@ -61,10 +77,10 @@ internal val destinations=listOf(
   if(motion)tween(195,easing=LinearOutSlowInEasing) else snap(),label="focus")
  val departure=animateFloatAsState(if(tracking)scrub.offset else 0f,
   if(!motion)snap() else if(tracking)spring(.98f,1900f,.001f) else tween(160,easing=LinearOutSlowInEasing),label="page departure")
- BackHandler(recent){recent=false}
  Box(Modifier.fillMaxSize()){
   val route=vm.panel to vm.tab
-  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)66.dp else 0.dp).graphicsLayer{
+  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)dockHeight+dockMargin*2 else 0.dp)
+   .then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
    val shift=departure.value
    alpha=dim.value*(1f-abs(shift)*1.24f).coerceAtLeast(0f)
    translationX=if(slot==scrub.origin)shift*size.width*(if(rtl)-.32f else .32f) else 0f
@@ -74,7 +90,7 @@ internal val destinations=listOf(
     if(calm)return@AnimatedContent fadeIn(tween(100)) togetherWith fadeOut(tween(80))
     if(!motion)return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform{_,_->snap()}
     val panelChange=targetState.first!=initialState.first
-    val forward=if(panelChange)targetState.first.isNotEmpty() else
+    val forward=if(panelChange)targetState.first!=PocketPanel.None else
      destinations.indexOfFirst{it.tab==targetState.second}>destinations.indexOfFirst{it.tab==initialState.second}
     val direction=if(forward)1 else -1
     val divisor=if(panelChange)10 else 30
@@ -87,25 +103,28 @@ internal val destinations=listOf(
     enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
     TabPreview(scrub,rtl)
    }
-   if(recent)Box(Modifier.matchParentSize().clickable(remember{MutableInteractionSource()},indication=null){recent=false})
-   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=384.dp).fillMaxWidth().padding(horizontal=20.dp,vertical=9.dp)){
+   val dismissLabel=stringResource(R.string.nav_close_recent)
+   if(recent)Box(Modifier.matchParentSize().semantics{contentDescription=dismissLabel}
+    .clickable(remember{MutableInteractionSource()},indication=null){recent=false})
+   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=384.dp).fillMaxWidth().padding(horizontal=20.dp,vertical=dockMargin)){
     val origin=TransformOrigin(.15f,1f)
-    androidx.compose.animation.AnimatedVisibility(recent,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=57.dp),
+    androidx.compose.animation.AnimatedVisibility(recent,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=dockHeight+dockMargin),
      enter=if(motion)fadeIn(tween(125))+scaleIn(spring(.84f,520f),.78f,origin)+slideInVertically(tween(185,easing=LinearOutSlowInEasing)){it/8} else EnterTransition.None,
      exit=if(motion)fadeOut(tween(105))+scaleOut(tween(145),.92f,origin) else ExitTransition.None){
-     RecentMenu(vm){recent=false}
+     RecentMenu(vm,openHistory){recent=false}
     }
     Dock(slot,scrub,recent,Modifier.align(Alignment.BottomCenter),{recent=it}){i->
      recent=false
      // A scrub has already moved the old page out. Don't crossfade it back in on release.
      if(i!=slot&&scrub.preview>=0&&abs(departure.value)>.4f)pageSequence++
      val target=destinations[i].tab
-     if(target==3)vm.projectPage=null
-     vm.tab=target;vm.panel=""
+     if(target==Tabs.Projects)vm.projectPage=null
+     vm.tab=target;vm.panel=PocketPanel.None
     }
    }
   }
  }
+ BackHandler(recent){recent=false}
 }
 
 // The current page occupies its own slot. Other slots show one faint, filled dock glyph.
@@ -121,16 +140,19 @@ internal val destinations=listOf(
  }
 }
 
-@Composable private fun RecentMenu(vm:Pocket,close:()->Unit){
- Column(Modifier.widthIn(max=300.dp).fillMaxWidth().shadow(10.dp,rounded(24)).background(Panel).padding(10.dp)){
-  Text("Недавние чаты",fontSize=13.sp,color=Muted,modifier=Modifier.padding(12.dp,7.dp))
+@Composable private fun RecentMenu(vm:Pocket,openHistory:()->Unit,close:()->Unit){
+ Column(Modifier.widthIn(max=300.dp).fillMaxWidth().shadow(10.dp,rounded(24)).background(Panel)
+  .verticalScroll(rememberScrollState()).padding(10.dp)){
+  Text(stringResource(R.string.nav_recent),fontSize=13.sp,color=Muted,modifier=Modifier.padding(12.dp,7.dp).semantics{heading()})
+  if(vm.chats.isEmpty())Text(stringResource(R.string.nav_history_empty),fontSize=14.sp,color=Ink,modifier=Modifier.padding(12.dp,8.dp))
   for(chat in vm.chats.take(4))Row(Modifier.fillMaxWidth().clip(rounded(14)).clickable(onClick=touch{close();vm.open(chat)})
    .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
     Glyph(if(chat.projectId==null)R.drawable.ic_message_square else R.drawable.ic_folder,Muted,18)
     Text(chat.pretty,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
     vm.runs[chat.id]?.let{RunIndicator(it)}
    }
-  Item(R.drawable.ic_plus,"Новый чат",arrow=false){close();vm.newChat()}
+  if(vm.chats.isNotEmpty())Item(R.drawable.ic_history,stringResource(R.string.nav_history)){close();openHistory()}
+  Item(R.drawable.ic_square_pen,stringResource(R.string.nav_new_chat),arrow=false){close();vm.newChat()}
  }
 }
 
@@ -149,7 +171,7 @@ private fun magnetic(x:Float):Float{
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  var pressed by remember{mutableIntStateOf(-1)}
  var caption by remember{mutableIntStateOf(slot)}
- val intent=when{recent->0;pressed>=0->pressed;else->slot}
+ val intent=when{recent->chatSlot;pressed>=0->pressed;else->slot}
  val tracking=preview>=0&&!recent
  val target=if(tracking&&motion)scrub.position else intent.toFloat()
  // The two edges retain their own velocities through reversals and when the finger lifts.
@@ -158,14 +180,22 @@ private fun magnetic(x:Float):Float{
  val contact=animateFloatAsState(if(pressed>=0&&motion)1f else 0f,if(!motion)snap() else spring(.82f,640f),label="contact")
  val lift=animateFloatAsState(if(preview>=0&&motion)1f else 0f,if(!motion)snap() else spring(.83f,480f),label="lift")
  fun tick(){if(tactile)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)}
- BoxWithConstraints(modifier.fillMaxWidth().height(48.dp)){
+ val showRecent by rememberUpdatedState(onRecent)
+ val select by rememberUpdatedState(choose)
+ // A tap on the current chat tab also opens the switcher. A scrub still just navigates.
+ val tap by rememberUpdatedState<(Int)->Unit>{i->
+  if(i==chatSlot&&slot==chatSlot)onRecent(!recent) else choose(i)
+ }
+ BoxWithConstraints(modifier.fillMaxWidth().height(dockHeight)){
   val width=constraints.maxWidth.toFloat()
   val step=width/destinations.size
   val cell=maxWidth/destinations.size
-  val pill=minOf(cell-8.dp,66.dp)
-  val surface=Surface2
+  val pill=(cell-8.dp).coerceIn(0.dp,66.dp)
+  val titles=destinations.map{stringResource(it.title)}
+  val recentTitle=stringResource(R.string.nav_recent)
+  val surface=Blue
   val ink=Ink
-  val track=if(Ground.luminance()<.5f)ink.copy(alpha=.107f) else ink.copy(alpha=.079f)
+  val track=surface.copy(alpha=if(Ground.luminance()<.5f).18f else .13f)
   val highlight=if(Ground.luminance()<.5f)ink.copy(alpha=.062f) else ink.copy(alpha=.045f)
   Box(Modifier.align(Alignment.CenterStart).size(pill,39.dp).graphicsLayer{
    val gap=lead.value-tail.value
@@ -176,7 +206,7 @@ private fun magnetic(x:Float):Float{
    scaleX=1f+stretch*.65f-contact.value*.045f+lift.value*.09f
    scaleY=1f-stretch*.09f-contact.value*.055f+lift.value*.13f
   }.clip(CircleShape).drawBehind{
-   drawRect(track.compositeOver(surface.copy(alpha=.25f)))
+   drawRect(track)
    if(contact.value>0f)drawRect(highlight,alpha=contact.value)
   })
   Row(Modifier.fillMaxSize().selectableGroup().pointerInput(tactile,rtl,slot){
@@ -196,12 +226,12 @@ private fun magnetic(x:Float):Float{
     try{
      while(true){
       val deadline=if(!hint)minOf(210L,hold) else hold
-      val event=if(drag||menu||hint&&start!=0)awaitPointerEvent(PointerEventPass.Initial)
+      val event=if(drag||menu||hint&&start!=chatSlot)awaitPointerEvent(PointerEventPass.Initial)
        else withTimeoutOrNull((deadline-elapsed).coerceAtLeast(1L)){awaitPointerEvent(PointerEventPass.Initial)}
       if(event==null){
        elapsed=deadline
-       if(!hint){reveal(hit.toFloat());if(start!=0)tick()}
-       else{menu=true;onRecent(true);tick()}
+       if(!hint){reveal(hit.toFloat());if(start!=chatSlot)tick()}
+       else{menu=true;showRecent(true);tick()}
        continue
       }
       if(event.changes.size!=1)break
@@ -211,7 +241,7 @@ private fun magnetic(x:Float):Float{
       elapsed=p.uptimeMillis-first.uptimeMillis
       val x=pos(p.position.x)
       if(!drag&&abs(p.position.x-first.position.x)>viewConfiguration.touchSlop){
-       drag=true;menu=false;onRecent(false)
+       drag=true;menu=false;showRecent(false)
       }
       if(drag){
        if(abs(x-hit)>.55f){
@@ -223,19 +253,22 @@ private fun magnetic(x:Float):Float{
       if(!p.pressed){
        if(p.position.y in -size.height.toFloat()..size.height*2f){
         if(!hint)tick()
-        if(!menu)choose(hit)
-       }else onRecent(false)
+        if(!menu){if(drag)select(hit) else tap(hit)}
+       }else showRecent(false)
        break
       }
      }
     }finally{pressed=-1;scrub.finish()}
    }
   }){
-   destinations.forEachIndexed{i,dest->
-    Box(Modifier.weight(1f).fillMaxHeight().semantics(mergeDescendants=true){
-     role=Role.Tab;selected=i==slot;contentDescription=dest.title
-     onClick{choose(i);true}
-     if(i==0)onLongClick("Недавние чаты"){onRecent(true);true}
+   titles.forEachIndexed{i,title->
+    Box(Modifier.weight(1f).fillMaxHeight().onKeyEvent{event->
+     if(event.key!=Key.Enter&&event.key!=Key.Spacebar&&event.key!=Key.DirectionCenter)false
+     else{if(event.type==KeyEventType.KeyUp)tap(i);true}
+    }.focusable().clearAndSetSemantics{
+     role=Role.Tab;selected=i==slot;contentDescription=title
+     onClick(if(i==chatSlot&&i==slot)recentTitle else null){tap(i);true}
+     if(i==chatSlot)onLongClick(recentTitle){onRecent(true);true}
     },contentAlignment=Alignment.Center){DockIcon(i,i==intent,i==pressed,lead,lift)}
    }
   }
@@ -243,7 +276,7 @@ private fun magnetic(x:Float):Float{
   val anchor=animateFloatAsState(if(preview>=0)caption+(target-caption)*.28f else if(pressed>=0)pressed.toFloat() else caption.toFloat(),
    if(!motion)snap() else spring(.86f,720f,.001f),label="tooltip anchor")
   androidx.compose.animation.AnimatedVisibility(preview>=0&&!recent,
-   modifier=Modifier.align(Alignment.BottomStart).offset(y=(-59).dp).graphicsLayer{
+   modifier=Modifier.align(Alignment.BottomStart).offset(y=-(dockHeight+dockMargin)).graphicsLayer{
     val x=((anchor.value+.5f)*step-size.width/2).coerceIn(0f,(width-size.width).coerceAtLeast(0f))
     translationX=if(rtl)-x else x
     transformOrigin=TransformOrigin(.5f,1f)
@@ -256,7 +289,7 @@ private fun magnetic(x:Float):Float{
      else ((fadeIn(tween(120,40))+slideInHorizontally(tween(185,easing=LinearOutSlowInEasing)){dir*it/7}) togetherWith
       (fadeOut(tween(75))+slideOutHorizontally(tween(105)){-dir*it/7})) using SizeTransform{_,_->spring(.9f,580f)}
     },contentAlignment=Alignment.Center,label="tab label"){index->
-     Text(destinations[index].title,Modifier.padding(horizontal=15.dp,vertical=8.dp),fontSize=14.sp,lineHeight=18.sp,
+     Text(titles[index],Modifier.padding(horizontal=15.dp,vertical=8.dp),fontSize=14.sp,lineHeight=18.sp,
       color=Ground,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
    }
@@ -269,7 +302,7 @@ private fun magnetic(x:Float):Float{
  val motion=LocalLook.current.motion==Motion.FULL
  val fill=animateFloatAsState(if(selected)1f else 0f,if(motion)spring(.91f,495f,.002f) else snap(),label="glyph ink")
  val touch=animateFloatAsState(if(pressed&&motion)1f else 0f,if(motion)spring(.77f,810f) else snap(),label="glyph press")
- val ink=Ink
+ val ink=Blue
  val muted=lerp(Muted,Ink,.22f)
  Spacer(Modifier.size(24.dp).graphicsLayer{
   val near=1f-abs(position.value-index).coerceIn(0f,1f)
@@ -285,28 +318,29 @@ private fun Modifier.tabGlyph(index:Int,ink:Color,muted:Color=ink,fill:State<Flo
   val outline=Stroke(width=1.72f,cap=StrokeCap.Round,join=StrokeJoin.Round)
   val shape=Path()
   val detail=Path()
-  when(index){
-   0->{
+  val tab=destinations[index].tab
+  when(tab){
+   Tabs.Chat->{
     shape.apply{
-     moveTo(2.4f,15.6f);lineTo(2.4f,5.3f);quadraticBezierTo(2.4f,2.7f,5.1f,2.7f)
-     lineTo(13.9f,2.7f);quadraticBezierTo(16.6f,2.7f,16.6f,5.3f)
-     lineTo(16.6f,10.4f);quadraticBezierTo(16.6f,13f,13.9f,13f);lineTo(6f,13f);close()
+     moveTo(2.4f,15.6f);lineTo(2.4f,5.3f);quadraticTo(2.4f,2.7f,5.1f,2.7f)
+     lineTo(13.9f,2.7f);quadraticTo(16.6f,2.7f,16.6f,5.3f)
+     lineTo(16.6f,10.4f);quadraticTo(16.6f,13f,13.9f,13f);lineTo(6f,13f);close()
     }
     detail.apply{
-     moveTo(19.8f,8.6f);quadraticBezierTo(21.6f,9f,21.6f,11.1f);lineTo(21.6f,21.2f)
-     lineTo(18.1f,18.7f);lineTo(10.3f,18.7f);quadraticBezierTo(7.7f,18.7f,7.7f,16.2f)
+     moveTo(19.8f,8.6f);quadraticTo(21.6f,9f,21.6f,11.1f);lineTo(21.6f,21.2f)
+     lineTo(18.1f,18.7f);lineTo(10.3f,18.7f);quadraticTo(7.7f,18.7f,7.7f,16.2f)
     }
    }
-   1->{
+   Tabs.Projects->{
     shape.apply{
-     moveTo(4.5f,20.2f);quadraticBezierTo(2.2f,20.2f,2.2f,17.9f);lineTo(2.2f,6f)
-     quadraticBezierTo(2.2f,3.8f,4.5f,3.8f);lineTo(8f,3.8f);cubicTo(10f,3.8f,10f,6.6f,12.2f,6.6f)
-     lineTo(19.3f,6.6f);quadraticBezierTo(21.8f,6.6f,21.8f,9f);lineTo(21.8f,17.9f)
-     quadraticBezierTo(21.8f,20.2f,19.5f,20.2f);close()
+     moveTo(4.5f,20.2f);quadraticTo(2.2f,20.2f,2.2f,17.9f);lineTo(2.2f,6f)
+     quadraticTo(2.2f,3.8f,4.5f,3.8f);lineTo(8f,3.8f);cubicTo(10f,3.8f,10f,6.6f,12.2f,6.6f)
+     lineTo(19.3f,6.6f);quadraticTo(21.8f,6.6f,21.8f,9f);lineTo(21.8f,17.9f)
+     quadraticTo(21.8f,20.2f,19.5f,20.2f);close()
     }
     detail.addRoundRect(RoundRect(2.2f,9.3f,21.8f,20.2f,2.1f,2.1f))
    }
-   2->{
+   Tabs.Providers->{
     shape.apply{moveTo(2f,7.1f);lineTo(12f,2.5f);lineTo(22f,7.1f);lineTo(12f,11.7f);close()}
     detail.apply{moveTo(2f,12f);lineTo(12f,16.6f);lineTo(22f,12f)}
    }
@@ -334,16 +368,16 @@ private fun Modifier.tabGlyph(index:Int,ink:Color,muted:Color=ink,fill:State<Flo
     drawPath(path,color,style=outline)
    }
    scale(unit,unit,Offset.Zero){
-    when(index){
-     0->{
+    when(tab){
+     Tabs.Chat->{
       translate(.45f*k,.35f*k){drawPath(detail,color,style=outline)}
       translate(-.24f*k,-.42f*k){paint(shape)}
      }
-     1->{
+     Tabs.Projects->{
       paint(shape,if(fill==null).65f else .23f*k)
       if(k>0f)translate(0f,-.5f*k){drawPath(detail,color,alpha=k)}
      }
-     2->{
+     Tabs.Providers->{
       translate(0f,-.45f*k){paint(shape)}
       drawPath(detail,color,style=outline)
       translate(0f,4.85f+.35f*k){drawPath(detail,color,style=outline)}

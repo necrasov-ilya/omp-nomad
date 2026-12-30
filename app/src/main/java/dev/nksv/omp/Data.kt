@@ -38,7 +38,10 @@ internal fun requestBody(text:String,files:List<Attachment>)=
 // New messages keep explicit file metadata for replay. Read the marker suffix only in legacy chats.
 internal fun Line.requestParts():Pair<String,List<Attachment>>{
  val files=attachments?:body.lines().takeLastWhile{it.startsWith("⌁ ")&&validAttachmentName(it.drop(2))}
-  .takeLast(AttachmentLimit).map{Attachment(it.drop(2))}
+  .takeLast(AttachmentLimit).map{
+   val name=it.drop(2)
+   Attachment(name,name.substringAfterLast('.', "").lowercase() in imageExtensions)
+  }
  if(files.isEmpty())return body to emptyList()
  val suffix=requestBody("",files)
  return (if(body==suffix)"" else body.removeSuffix("\n"+suffix)) to files

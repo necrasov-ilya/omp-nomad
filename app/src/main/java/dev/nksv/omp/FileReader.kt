@@ -23,7 +23,7 @@ internal fun Pocket.openFile(relative:String){
  val dir=home
  if(workspaceBusy(dir.name)){toast("Дождитесь окончания работы с проектом");return}
  file=File(dir,relative)
- sheet="file"
+ sheet=PocketSheet.File
 }
 
 @Composable fun FilePreview(vm:Pocket){
@@ -31,7 +31,7 @@ internal fun Pocket.openFile(relative:String){
  val dir=vm.home
  val ctx=LocalContext.current
  val scope=rememberCoroutineScope()
- val close:()->Unit={vm.sheet="";vm.file=null}
+ val close:()->Unit={vm.sheet=PocketSheet.None;vm.file=null}
  var doc by remember(f){mutableStateOf<ProjectDocument?>(null)}
  var error by remember(f){mutableStateOf<String?>(null)}
  var size by remember(f){mutableLongStateOf(0)}
@@ -73,7 +73,7 @@ internal fun Pocket.openFile(relative:String){
    val attached=vm.attachments.any{it.name==path}
    TextButton(onClick=touch{
     if(!attached)vm.updateDraft(vm.draft+if(vm.draft.isEmpty())"Изучи файл $path " else " $path ")
-    close();vm.panel="";vm.tab=0
+    close();vm.panel=PocketPanel.None;vm.tab=Tabs.Chat
    }){Text(if(attached)"К сообщению" else "Упомянуть в чате",color=Sky)}
   }
  }

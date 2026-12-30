@@ -26,5 +26,4 @@
     <string name="voice_delete">Удалить модель</string>
     <string name="voice_delete_question">Удалить TinyASR с телефона?</string>
     <string name="voice_delete_detail">Черновики сохранятся. Для локальной диктовки потребуется снова скачать модель.</string>
-    <string name="voice_change">%1$s · Сменить язык</string>
 </resources>

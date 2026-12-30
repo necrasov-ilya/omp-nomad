@@ -23,6 +23,7 @@ class RuntimeTest{
   check(restored.requestParts()==(text to files))
   val prose=Line("user",text,attachments=emptyList())
   check(Line.read(prose.asJson()).requestParts()==(text to emptyList<Attachment>()))
+  check(Line("user","Смотри\n⌁ фото.JPG").requestParts()==("Смотри" to listOf(Attachment("фото.JPG",true))))
   check(Line("user","⌁ data.csv").requestParts()==("" to listOf(Attachment("data.csv"))))
   check(Line("user","Привет\n⌁ path/relative").requestParts().second.isEmpty())
   check(Line("user","⌁ ..").requestParts().second.isEmpty())

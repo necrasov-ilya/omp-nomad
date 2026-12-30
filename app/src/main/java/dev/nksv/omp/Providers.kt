@@ -112,7 +112,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }
  val both=available.count{it.id in openCodeIds}==2
  Column(Modifier.fillMaxSize()){
-  Head("Провайдеры",R.drawable.ic_align_left,drawer){ Round(R.drawable.ic_plus,"Свой сервер"){vm.prefsFor(customVendor)} }
+  Head("Провайдеры",R.drawable.ic_panel_left,drawer){ Round(R.drawable.ic_plus,"Свой сервер"){vm.prefsFor(customVendor)} }
   LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=22.dp)){
    item{
     Spacer(Modifier.height(9.dp))
@@ -179,7 +179,7 @@ private fun Vendor.keyHint()=when(id){
  val count=remember(vm.models,v.id){vm.models.count{it.source==v.id}}
  var saving by remember{mutableStateOf(false)}
  Sheet(vm,if(has)"Подключение" else "Новый провайдер",close={
-  if(!saving)vm.sheet=""
+  if(!saving)vm.sheet=PocketSheet.None
  }){
   val keyboard=LocalSoftwareKeyboardController.current
   val focus=LocalFocusManager.current
@@ -336,7 +336,7 @@ private fun LoginRoute.description()=when(providerId){
  Sheet(vm,"Выбрать модель"){
   if(accountList.isEmpty()){
    Message("Нет подключений","Добавьте провайдера, чтобы выбрать модель")
-   Primary("Провайдеры"){vm.sheet="";vm.tab=1}
+   Primary("Провайдеры"){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}
   }else{
    Field(search,"Поиск среди моделей",R.drawable.ic_search){search=it}
    LazyRow(Modifier.padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){

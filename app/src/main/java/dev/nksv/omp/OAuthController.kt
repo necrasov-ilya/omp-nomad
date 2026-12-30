@@ -74,7 +74,7 @@ class OAuthController(private val vm:Pocket){
   input=null;inputPrompt=null;url=null;instructions=""
  }
  private fun start(r:LoginRoute,disconnect:Boolean){
-  if(busy||vm.sheet!="connection"||vm.picked.id!=r.id)return
+  if(busy||vm.sheet!=PocketSheet.Connection||vm.picked.id!=r.id)return
   route=r;status=""
   error=when{
    vm.busy->"Дождитесь завершения запроса к модели."

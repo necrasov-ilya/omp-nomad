@@ -1,0 +1,143 @@
+package dev.nksv.omp
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.LooperMode
+
+class NavigationLogicTest {
+ @Test fun historyMatchesProjectOrNewestMessageOnlyOnce()=runBlocking{
+  val shared=ThreadData(title="План",projectId="a")
+  val notes=ThreadData(title="Дневник",lines=listOf(Line("user","Старая отметка"),
+   Line("agent","шум".repeat(3000)+"Новая\nотметка"+"текст".repeat(3000))))
+  val chats=listOf(shared,notes)
+  val projects=mapOf("a" to "Дача")
+  check(historyMatches(chats,projects," даЧа ").single().chat==shared)
+  val hit=historyMatches(chats,projects,"Отметка").single()
+  check(hit.chat==notes&&"Новая отметка" in hit.excerpt.orEmpty()&&hit.excerpt.orEmpty().length<150)
+  check(historyMatches(chats,projects,"  ").map{it.chat}==chats)
+  check(historyMatches(chats,projects,"офис").isEmpty())
+ }
+
+ @Test fun settingsSearchIgnoresOrderSpacingAndYo(){
+  check(settingMatches("Оформление фон акцент тёмная"," Темная   ФОН "))
+  check(!settingMatches("Оформление фон акцент тёмная","темная речь"))
+ }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35],qualifiers="w320dp-h568dp-320dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+class NavigationTest {
+ @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+
+ @Test fun iconOnlyDockKeepsAccessibleTargetsAndChatSwitchesOnTap(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(scale=maxScale,font=Lettering.MONO,motion=Motion.OFF)}
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  destinations.forEach{dest->
+   val title=ui.activity.getString(dest.title)
+   val tab=ui.onNodeWithContentDescription(title).assertIsDisplayed().assertHasClickAction()
+   val box=tab.getUnclippedBoundsInRoot()
+   check(box.bottom-box.top>=48.dp&&box.right-box.left>=48.dp)
+   ui.onNode(hasText(title) and hasAnyAncestor(hasContentDescription(title)),useUnmergedTree=true)
+    .assertDoesNotExist()
+  }
+  val chat=ui.onNodeWithContentDescription("Чат")
+  chat.performClick()
+  ui.onNodeWithText("Недавние чаты").assertIsDisplayed()
+  chat.performClick()
+  ui.onNodeWithText("Недавние чаты").assertDoesNotExist()
+  ui.onNodeWithContentDescription("Настройки").performClick().assertIsSelected()
+  ui.onNodeWithContentDescription("Поиск в настройках").performClick()
+  ui.onNode(hasSetTextAction()).performTextInput("микрофон tinyasr")
+  ui.onNodeWithText("Голосовой ввод").assertIsDisplayed()
+ }
+
+ @Config(qualifiers="w600dp-h800dp-320dpi")
+ @Test fun drawerSectionsStayInOneColumnOnWideScreens(){
+  val vm=Pocket(ui.activity)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Меню").performClick()
+  val rows=destinations.map{dest->
+   val row=ui.onNodeWithText(ui.activity.getString(dest.title)).assertIsDisplayed().assertHasClickAction()
+   if(dest.tab==vm.tab)row.assertIsSelected()
+   row.getUnclippedBoundsInRoot()
+  }
+  check(rows.size==4)
+  for((above,below) in rows.zipWithNext()){
+   check(above.left==below.left&&above.right==below.right&&above.bottom<=below.top)
+  }
+  ui.onNodeWithText("Проекты").performClick()
+  ui.onNodeWithContentDescription("Проекты").assertIsSelected()
+ }
+
+ @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Test fun lastDrawerSectionIsReachableAboveNewChatInLandscape(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(scale=maxScale,motion=Motion.OFF)}
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Меню").performClick()
+  val settings=ui.onNodeWithText("Настройки").performScrollTo().assertIsDisplayed()
+  val newChat=ui.onNodeWithText("Новый чат").assertIsDisplayed()
+  check(settings.getUnclippedBoundsInRoot().bottom<=newChat.getUnclippedBoundsInRoot().top)
+  settings.performClick()
+  ui.onNodeWithContentDescription("Настройки").assertIsSelected()
+ }
+
+ @Test fun historyShowsMatchAndOpensItsActions(){
+  val vm=Pocket(ui.activity)
+  val target=ThreadData(title="Образцы",lines=listOf(Line("user","Проверить слюду")))
+  vm.chats=listOf(ThreadData(title="Другой чат"),target)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Меню").performClick()
+  ui.onNodeWithText("Найти чат").assertIsDisplayed().performClick()
+  ui.onNodeWithText("Чат, сообщение, проект").performTextInput("СЛЮДУ")
+  ui.waitUntil(5000){ui.onAllNodesWithContentDescription("Действия · Образцы").fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("Другой чат").assertDoesNotExist()
+  ui.onNodeWithText("Проверить слюду").assertIsDisplayed()
+  ui.onNodeWithContentDescription("Действия · Образцы").performClick()
+  ui.runOnIdle{check(vm.active.id==target.id)}
+  ui.onNodeWithText("Переименовать").performScrollTo().assertIsDisplayed()
+ }
+
+ @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Test fun landscapeSearchKeepsResultsAndDraftAccessible(){
+  val vm=Pocket(ui.activity)
+  vm.active=ThreadData(lines=listOf(Line("user","План на завтра")))
+  vm.updateDraft("Уточни")
+  vm.attachments=listOf(Attachment("text.md"))
+  vm.filtering=true
+  vm.filter="План"
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("План на завтра").assertIsDisplayed()
+  ui.onNodeWithText("Готово").performClick()
+  ui.onNodeWithText("Уточни").assertIsDisplayed()
+  ui.onNodeWithContentDescription("Отправить").assertIsDisplayed()
+  ui.runOnIdle{check(vm.attachments.single().name=="text.md")}
+ }
+
+ @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Test fun firstProjectIsReachableInLandscapeAndDuplicateIsExplained(){
+  val vm=Pocket(ui.activity)
+  vm.tab=Tabs.Projects
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Новый проект").performScrollTo().assertIsDisplayed().performClick()
+  ui.onNodeWithText("Название проекта").performTextInput("Карта")
+  ui.onNodeWithText("Создать проект").performScrollTo().performClick()
+  ui.onNodeWithContentDescription("Проекты").performClick()
+  ui.onNodeWithText("Новый проект").performClick()
+  ui.onNodeWithText("Название проекта").performTextInput(" карта ")
+  ui.onNodeWithText("Проект с таким названием уже есть").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Создать проект").assertIsNotEnabled()
+ }
+}

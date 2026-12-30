@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
   if(vm.busy){
    val label=run?.label?:if(waiting)"Нужен ответ" else "Задачи"
    Row(face.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-    BoxWithConstraints(Modifier.weight(1f).clip(CircleShape).clickable(role=Role.Button,onClick=touch{vm.sheet="runs"})
+    BoxWithConstraints(Modifier.weight(1f).clip(CircleShape).clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runs})
      .semantics{contentDescription="Активные задачи";stateDescription="$label, ${vm.runs.size} из $RunLimit"}
      .heightIn(min=48.dp).padding(start=12.dp,end=if(hasMeter)0.dp else 12.dp)){
      val wide=maxWidth>=with(density){133.sp.toDp()}
