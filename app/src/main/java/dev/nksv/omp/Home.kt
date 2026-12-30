@@ -46,10 +46,22 @@ import java.nio.file.Files
 import java.util.Locale
 import kotlin.math.*
 
-@Composable fun Message(title:String,body:String){
- Column(Modifier.fillMaxWidth().padding(20.dp,28.dp),horizontalAlignment=Alignment.CenterHorizontally){
-  Text(title,color=Ink,fontSize=18.sp,fontWeight=Bold,textAlign=TextAlign.Center)
-  Text(body,Modifier.padding(top=6.dp),color=Muted,fontSize=14.sp,lineHeight=20.sp,textAlign=TextAlign.Center)
+@Composable internal fun Message(title:String,body:String="",hero:Boolean=false,actions:(@Composable ()->Unit)?=null){
+ Column(Modifier.fillMaxWidth().padding(16.dp,20.dp),horizontalAlignment=Alignment.CenterHorizontally){
+  Text(title,color=if(hero||actions!=null)Ink else Muted,fontSize=if(hero)23.sp else 16.sp,
+   lineHeight=if(hero)30.sp else 22.sp,fontWeight=if(hero||actions!=null)Medium else null,
+   letterSpacing=if(hero)(-.5).sp else 0.sp,textAlign=TextAlign.Center)
+  if(body.isNotBlank())Text(body,Modifier.widthIn(max=300.dp).padding(top=5.dp),color=Muted,
+   fontSize=14.sp,lineHeight=20.sp,textAlign=TextAlign.Center)
+  if(actions!=null){
+   Spacer(Modifier.height(6.dp))
+   actions()
+  }
+ }
+}
+@Composable internal fun EmptyAction(label:String,action:()->Unit){
+ TextButton(onClick=touch(action)){
+  Text(label,color=Sky,fontSize=14.sp,fontWeight=Medium,textAlign=TextAlign.Center)
  }
 }
 @Composable fun Confirm(title:String,text:String,action:String,cancel:()->Unit,ok:()->Unit){
@@ -256,7 +268,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   LaunchedEffect(query){results.scrollTo(0)}
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(if(searching)results else normal).padding(18.dp,8.dp),
    verticalArrangement=Arrangement.spacedBy(14.dp+RowGap)){
-   if(filtered.isEmpty())Message("Ничего не найдено","Попробуйте другое слово")
+   if(filtered.isEmpty())Message("Ничего не найдено")
    filtered.forEach{section->
     Group{
      section.forEachIndexed{i,setting->key(setting){

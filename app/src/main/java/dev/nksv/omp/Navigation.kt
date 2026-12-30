@@ -144,7 +144,7 @@ private val dockMargin=9.dp
  Column(Modifier.widthIn(max=300.dp).fillMaxWidth().shadow(10.dp,rounded(24)).background(Panel)
   .verticalScroll(rememberScrollState()).padding(10.dp)){
   Text(stringResource(R.string.nav_recent),fontSize=13.sp,color=Muted,modifier=Modifier.padding(12.dp,7.dp).semantics{heading()})
-  if(vm.chats.isEmpty())Text(stringResource(R.string.nav_history_empty),fontSize=14.sp,color=Ink,modifier=Modifier.padding(12.dp,8.dp))
+  if(vm.chats.isEmpty())Message(stringResource(R.string.nav_history_empty))
   for(chat in vm.chats.take(4))Row(Modifier.fillMaxWidth().clip(rounded(14)).clickable(onClick=touch{close();vm.open(chat)})
    .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
     Glyph(if(chat.projectId==null)R.drawable.ic_message_square else R.drawable.ic_folder,Muted,18)

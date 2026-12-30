@@ -69,7 +69,7 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
  Column(Modifier.fillMaxSize()){
   Head("Файлы проекта",onBack={vm.panel=PocketPanel.None}){Round(R.drawable.ic_plus,"Добавить файл",onTap=importer)}
   Column(Modifier.padding(horizontal=18.dp)){
-    Field(q,"Поиск в проекте",R.drawable.ic_search){q=it}
+    if(!rows.isNullOrEmpty()||q.isNotBlank())Field(q,"Поиск в проекте",R.drawable.ic_search){q=it}
     Row(Modifier.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
      Text(vm.project?.name?:vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
      Round(R.drawable.ic_refresh_cw,"Обновить список",Color.Transparent,Muted,40,18){vm.filesKey++}
@@ -77,10 +77,9 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
     val files=rows?.filter{it.relativeTo(home).path.contains(q.trim(),true)}
     when{
      files==null->CircularProgressIndicator(color=Sky)
-     files.isEmpty()&&q.isNotBlank()->Message("Ничего не найдено","Проверьте название файла")
-     files.isEmpty()->{
-      Message("Пока нет файлов","Добавьте файл с телефона или попросите OMP создать его. Исходные файлы на телефоне сохранятся.")
-      Primary("Добавить файл",icon=R.drawable.ic_paperclip){importer()}
+     files.isEmpty()&&q.isNotBlank()->Message("Ничего не найдено")
+     files.isEmpty()->Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+      Message("Пока нет файлов")
      }
      else->LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
       items(files,key={it.path}){file->

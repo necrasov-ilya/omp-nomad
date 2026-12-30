@@ -122,7 +122,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
     Spacer(Modifier.height(9.dp))
     Field(query,"Поиск по названию или модели",R.drawable.ic_search){query=it}
    }
-   if(saved.isEmpty()&&available.isEmpty())item{Message("Ничего не найдено","Попробуйте другое название")}
+   if(saved.isEmpty()&&available.isEmpty())item{Message("Ничего не найдено")}
    if(saved.isNotEmpty()){
     item{ProviderHeading("Мои подключения",saved.sumOf{groups[it.id].orEmpty().size})}
     items(saved,key={"saved."+it.id}){v->
@@ -365,8 +365,9 @@ private fun LoginRoute.description()=when(providerId){
  }
  Sheet(vm,"Выбрать модель"){
   if(accountList.isEmpty()){
-   Message("Нет подключений","Добавьте провайдера, чтобы выбрать модель")
-   Primary("Провайдеры"){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}
+   Message("Нет подключений"){
+    EmptyAction("Подключить провайдера"){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}
+   }
   }else{
    Field(search,"Поиск среди моделей",R.drawable.ic_search){search=it}
    LazyRow(Modifier.padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
@@ -375,7 +376,7 @@ private fun LoginRoute.description()=when(providerId){
     items(accountList){v-> Tag(v.name,v.id==source,v.icon){source=v.id;favorites=false}}
    }
    LazyColumn(Modifier.fillMaxWidth().heightIn(min=70.dp,max=(LocalConfiguration.current.screenHeightDp*.54f).dp).weight(1f,fill=false).selectableGroup(),state=list){
-    if(rows.isEmpty())item{Message(if(favorites)"Нет избранных моделей" else "Модели не найдены",if(favorites)"Нажмите звезду рядом с моделью" else "Измените запрос")}
+    if(rows.isEmpty())item{Message(if(favorites)"Нет избранных моделей" else "Модели не найдены")}
     items(rows,key={it.key}){m->
      val v=vendor(m.source)
      val checked=choice==m
