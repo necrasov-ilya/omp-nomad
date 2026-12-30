@@ -17,11 +17,11 @@ internal const val VoiceSeconds = 90
 internal data class VoiceMeter(val seconds: Int = 0, val level: Float = 0f)
 
 // Never send audio to the agent or create a temporary recording on disk.
-internal class VoiceRecorder(private val context: Context) {
+internal class VoiceRecorder(private val context: Context) : AudioInput {
  private val finished = AtomicBoolean()
- fun finish() { finished.set(true) }
+ override fun finish() { finished.set(true) }
 
- suspend fun record(onLevel: (VoiceMeter) -> Unit): ShortArray = withContext(Dispatchers.IO) {
+ override suspend fun record(onLevel: (VoiceMeter) -> Unit): ShortArray = withContext(Dispatchers.IO) {
   if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
    throw SecurityException()
   val rate = TinyAsr.sampleRate

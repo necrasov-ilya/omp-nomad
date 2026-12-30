@@ -600,4 +600,162 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Изменить уровень рассуждения").performClick()
   ui.onNodeWithContentDescription("Уровень рассуждения").assertIsDisplayed()
  }
+ private fun setupComposer():Pocket{
+  val vm=Pocket(ui.activity)
+  val model=Model("openai","test","6.3 Astra",thinking=listOf("medium","high","max"))
+  vm.accounts=setOf(model.source)
+  vm.models=listOf(model)
+  vm.select(model,"high")
+  vm.appearance.update{copy(theme=ThemeMode.OLED,motion=Motion.OFF)}
+  return vm
+ }
+
+ @Test fun longPromptExpandsWithoutMovingFilesOrLosingText(){
+  val vm=setupComposer()
+  val file=File(vm.home,"Проект.png")
+  val bitmap=Bitmap.createBitmap(900,600,Bitmap.Config.ARGB_8888)
+  val canvas=Canvas(bitmap)
+  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+  canvas.drawColor(0xff162643.toInt())
+  paint.color=0xff80aeff.toInt()
+  canvas.drawCircle(250f,275f,150f,paint)
+  paint.color=0xffbfdbff.toInt()
+  canvas.drawRect(420f,130f,714f,424f,paint)
+  file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
+  val files=listOf(Attachment(file.name,true),Attachment("План.md"))
+  vm.attachments=files
+  val text="Собери мобильный интерфейс для проекта.\n\n"+
+   "Сохрани цвета и пропорции из макета. На маленьких экранах оставь больше места для текста.\n\n"+
+   "Добавь лёгкую анимацию и проверь, что клавиатура ничего не перекрывает."
+  vm.updateDraft(text)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.waitUntil(10000){ui.onAllNodesWithContentDescription(file.name).fetchSemanticsNodes().isNotEmpty()}
+  val editor=ui.onNode(hasSetTextAction())
+  val before=editor.fetchSemanticsNode().boundsInRoot
+  val expand=ui.onNodeWithContentDescription("Развернуть поле ввода")
+  val send=ui.onNodeWithContentDescription("Отправить")
+  val y=send.getUnclippedBoundsInRoot().top
+  save("LongDraft")
+  expand.assertIsDisplayed().performClick()
+  check(editor.fetchSemanticsNode().boundsInRoot.height>before.height)
+  check(send.getUnclippedBoundsInRoot().top==y)
+  save("Expanded")
+  ui.onNodeWithContentDescription("Свернуть поле ввода").performClick()
+  ui.runOnIdle{check(vm.draft==text&&vm.attachments==files)}
+  editor.performTextReplacement("Короткий текст")
+  expand.assertDoesNotExist()
+  ui.onNodeWithContentDescription("Убрать "+file.name).performClick()
+  ui.runOnIdle{check(vm.draft=="Короткий текст"&&vm.attachments==files.drop(1))}
+ }
+
+ private class TestMic:AudioInput{
+  val end=kotlinx.coroutines.CompletableDeferred<Unit>()
+  val pcm=shortArrayOf(21,37,-12)
+  override fun finish(){end.complete(Unit)}
+  override suspend fun record(onLevel:(VoiceMeter)->Unit):ShortArray{
+   listOf(.1f,.2f,.37f,.8f,.55f,.26f,.18f,.33f,.23f,.69f,.57f,.4f,.12f,.1f,.33f,.55f,.18f).forEach{
+    onLevel(VoiceMeter(1,it))
+   }
+   end.await()
+   return pcm
+  }
+ }
+ @Test fun voiceButtonsAppendCancelAndSendWithoutReplacingAttachments(){
+  val vm=setupComposer()
+  val file=Attachment("Текст.txt")
+  vm.attachments=listOf(file)
+  vm.updateDraft("Уточни")
+  val recordings=mutableListOf<TestMic>()
+  val voice=Dictation(vm,vm.scope,{TestMic().also{recordings.add(it)}}){" ещё один момент "}
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    androidx.compose.material3.Surface(color=Ground){
+     ChatLayout(vm){
+      androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f))
+      ComposerBody(vm,voice,voice::start)
+     }
+    }
+   }
+  }
+  val mic=ui.onNodeWithContentDescription("Диктовать")
+  mic.performClick()
+  ui.onNodeWithText("Начать запись").assertDoesNotExist()
+  ui.onNodeWithContentDescription("Отменить запись").assertIsDisplayed()
+  save("Recording")
+  ui.onNodeWithContentDescription("Отменить запись").performClick()
+  ui.runOnIdle{check(vm.draft=="Уточни"&&recordings.single().end.isCompleted)}
+  mic.performClick()
+  ui.onNodeWithContentDescription("Вставить в черновик").performClick()
+  ui.runOnIdle{
+   check(vm.draft=="Уточни ещё один момент"&&!voice.active&&!vm.busy)
+   check(vm.attachments==listOf(file)&&recordings.last().pcm.all{it.toInt()==0})
+   vm.accounts=emptySet()
+  }
+  mic.performClick()
+  ui.onNodeWithContentDescription("Отправить").performTouchInput{click()}
+  ui.runOnIdle{
+   // Normal send path opens provider setup when disconnected and preserves the exact request.
+   check(vm.tab==Tabs.Providers&&vm.draft=="Уточни ещё один момент ещё один момент")
+   check(vm.attachments==listOf(file))
+  }
+ }
+
+ @Test fun cancelDuringDecodeAndLateAcknowledgementCannotClobberDraft(){
+  val vm=setupComposer()
+  val gate=kotlinx.coroutines.CompletableDeferred<String>()
+  val voice=Dictation(vm,vm.scope,{TestMic()}){gate.await()}
+  ui.runOnIdle{
+   vm.updateDraft("Сохрани")
+   voice.start();voice.finish(Delivery.Steer)
+   check(voice.phase==VoicePhase.Decoding)
+   voice.cancel()
+   gate.complete("не отправлять")
+   check(!voice.active&&vm.draft=="Сохрани")
+   val run=LiveRun(vm.active,1,vm.current)
+   vm.runs[run.id]=run
+   val input=Input(vm.draft,emptyList(),Delivery.Queue)
+   run.submitting=input
+   vm.updateDraft("Новый черновик")
+   vm.accepted(run,input)
+   check(vm.draft=="Новый черновик"&&run.waiting.size==1)
+   vm.recoverWaiting(run)
+   check(vm.draft=="Сохрани\n\nНовый черновик")
+  }
+ }
+
+ @Test fun pressDragAndReleaseUsesActualGestureAndCancelsAtOrigin(){
+  val vm=setupComposer()
+  val run=LiveRun(vm.active,1,vm.current)
+  val sent=mutableListOf<Delivery>()
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    androidx.compose.material3.Surface(color=Ground){
+     ChatLayout(vm){
+      androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f))
+      androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.End)){
+       SendButton(run){sent+=it}
+      }
+     }
+    }
+   }
+  }
+  val send=ui.onNodeWithContentDescription("Отправить")
+  send.performTouchInput{click()}
+  check(sent==listOf(Delivery.Steer))
+  fun hold(){
+   send.performTouchInput{down(center)}
+   ui.mainClock.advanceTimeBy(400)
+   ui.onNodeWithText("В очередь").assertIsDisplayed()
+  }
+  hold()
+  send.performTouchInput{up()}
+  ui.onNodeWithText("В очередь").assertDoesNotExist()
+  check(sent.size==1)
+  hold()
+  send.performTouchInput{moveBy(androidx.compose.ui.geometry.Offset(0f,-height*2.33f))}
+  save("Steering")
+  send.performTouchInput{up()}
+  ui.onNodeWithText("В очередь").assertDoesNotExist()
+  check(sent==listOf(Delivery.Steer,Delivery.Queue))
+ }
 }
