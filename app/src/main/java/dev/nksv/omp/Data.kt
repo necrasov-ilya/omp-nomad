@@ -84,7 +84,12 @@ data class Model(val source:String,val id:String,val name:String,val context:Int
  val key get()="$source/$id"
  val runtimeKey get()="${loginBySource[source]?.providerId?:source}/$id"
  val efforts get()=if(thinking.isEmpty()) listOf("inherit") else (listOf("inherit","off")+thinking.filter{it in levels}).distinct()
- val detail get()=listOfNotNull(if(context>0) (context/1000).toString()+"k" else null,if(vision)"Изображения" else null,if(thinking.isNotEmpty()) "Рассуждение" else null).joinToString("  ·  ")
+ val contextLabel get()=when{
+  context<=0->null
+  source==customVendor.id||context<1000->context.toString()
+  else->"${context/1000}k"
+ }
+ val detail get()=listOfNotNull(contextLabel,if(vision)"Изображения" else null,if(thinking.isNotEmpty()) "Рассуждение" else null).joinToString("  ·  ")
 }
 // Persist only the six public fields used by the picker, never headers, credentials or URLs.
 internal fun modelRows(models:List<Model>)=JSONArray(models.map{m->

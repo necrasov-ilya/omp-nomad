@@ -7,6 +7,23 @@ import java.nio.file.Paths
 import java.io.ByteArrayInputStream
 
 class RuntimeTest{
+ @Test fun customServerValidatesLimitsBeforeWritingAnyRuntimeModels(){
+  check(ServerLimits()==ServerLimits(65536,8192))
+  for(invalid in listOf(null,"","bad","-1","0","2.5","2147483648")){
+   check(ServerLimits.parse(invalid,"1")==null)
+   check(ServerLimits.parse("65536",invalid)==null)
+  }
+  check(ServerLimits.parse("1024","1024")==null)
+  check(ServerLimits.parse("1024","1025")==null)
+  val limits=checkNotNull(ServerLimits.parse(" 131072 ","16384"))
+  val ids=listOf("qwen-local","second")
+  val rows=limits.models(ids)
+  for(i in ids.indices){
+   val model=rows.getJSONObject(i)
+   check(model.getString("id")==ids[i]&&!model.getBoolean("reasoning"))
+   check(model.getInt("contextWindow")==131072&&model.getInt("maxTokens")==16384)
+  }
+ }
  @Test fun rpcFramesCrossBuffersAndStopBeforeReadingAnOversizedPayload(){
   val body="я".repeat(DEFAULT_BUFFER_SIZE*2)
   val lines=RpcLines(("ok\n"+body+"\nпоследний").reader(),body.length)

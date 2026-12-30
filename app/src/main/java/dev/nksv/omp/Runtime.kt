@@ -240,7 +240,7 @@ class PocketRuntime(val ctx:Context){
    config.parentFile!!.mkdirs()
    // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
    val provider=json("api" to "openai-completions","baseUrl" to c.base,
-    "models" to JSONArray(c.ids.map{json("id" to it,"name" to it,"reasoning" to false,"contextWindow" to CustomContextWindow,"maxTokens" to 8192)}))
+    "models" to c.limits.models(c.ids))
    if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
   }
@@ -263,7 +263,21 @@ class PocketRuntime(val ctx:Context){
  }
 }
 
-class Connection(val vendor:Vendor,val model:Model,val level:String,val keys:Map<String,String>,val access:Access,val base:String,val ids:List<String>,val options:AgentOptions)
+// One OpenAI-compatible endpoint can serve several model IDs. Old profiles keep the 0.1.5 defaults.
+data class ServerLimits(val contextWindow:Int=CustomContextWindow,val maxTokens:Int=8_192){
+ init{require(maxTokens in 1 until contextWindow)}
+ internal fun models(ids:List<String>)=JSONArray(ids.map{json("id" to it,"name" to it,
+  "reasoning" to false,"contextWindow" to contextWindow,"maxTokens" to maxTokens)})
+ companion object{
+  fun parse(context:String?,reply:String?):ServerLimits?{
+   val window=context?.trim()?.toIntOrNull()?:return null
+   val answer=reply?.trim()?.toIntOrNull()?:return null
+   return if(answer in 1 until window)ServerLimits(window,answer) else null
+  }
+ }
+}
+
+class Connection(val vendor:Vendor,val model:Model,val level:String,val keys:Map<String,String>,val access:Access,val base:String,val ids:List<String>,val options:AgentOptions,val limits:ServerLimits=ServerLimits())
 
 // readLine() checks the limit too late for a very large tool result without a newline.
 internal class RpcLines(private val input:Reader,private val limit:Int=1_100_000){

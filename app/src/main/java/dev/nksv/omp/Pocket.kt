@@ -29,6 +29,8 @@ private fun SharedPreferences.Editor.storeDraft(id:String,text:String,files:List
  else putString("draftFiles.$id",files.asFiles().toString())
 }
 private const val DraftDelayMs=300L
+private const val ServerContextKey="server.contextWindow"
+private const val ServerReplyKey="server.maxTokens"
 private val unsafeName=Regex("""[^\p{L}\p{N}_. -]""")
 private const val NameByteLimit=240 // Reserve space for the collision prefix on 255-byte file systems.
 private const val NameCharLimit=110
@@ -168,6 +170,7 @@ class Pocket(val ctx:Context){
  val home get()=engine.folder(active.workspaceId)
  val server get()=prefs.getString("server","").orEmpty()
  val customIds get()=prefs.getString("ids","").orEmpty().lines().filter{it.isNotBlank()}
+ val customLimits get()=ServerLimits.parse(prefs.getString(ServerContextKey,null),prefs.getString(ServerReplyKey,null))?:ServerLimits()
  fun toast(s:String){Toast.makeText(ctx,s.take(260),Toast.LENGTH_LONG).show()}
  fun boot(){
   if(readyUi)return
@@ -206,7 +209,8 @@ class Pocket(val ctx:Context){
   }
  }
  fun reloadCustom(){
-  models=models.filter{it.source!=customVendor.id}+customIds.map{Model(customVendor.id,it,it,CustomContextWindow)}
+  val limits=customLimits
+  models=models.filter{it.source!=customVendor.id}+customIds.map{Model(customVendor.id,it,it,limits.contextWindow)}
  }
  fun toggle(pref:String,on:Boolean){
   when(pref){
@@ -243,7 +247,7 @@ class Pocket(val ctx:Context){
    if(connected)pickModels(route.id) else sheet=PocketSheet.None
   }
  }
- fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,after:(String?)->Unit){
+ fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,limits:ServerLimits=customLimits,after:(String?)->Unit){
   scope.launch{
    try{
     if(v==customVendor&&!forget) {
@@ -255,8 +259,13 @@ class Pocket(val ctx:Context){
     require(secret.none{it.isISOControl()}){"Проверьте ключ"}
     withContext(disk){
      if(forget||secret.isNotBlank()||replacing)vault.write(v.id,if(forget)"" else secret)
-     if(v==customVendor)check(prefs.edit().putString("server",if(forget)"" else base)
-      .putString("ids",if(forget)"" else ids.joinToString("\n")).commit())
+     if(v==customVendor){
+      val edit=prefs.edit()
+      if(forget)edit.remove("server").remove("ids").remove(ServerContextKey).remove(ServerReplyKey)
+      else edit.putString("server",base).putString("ids",ids.joinToString("\n"))
+       .putString(ServerContextKey,limits.contextWindow.toString()).putString(ServerReplyKey,limits.maxTokens.toString())
+      check(edit.commit())
+     }
     }
     if(v==customVendor)reloadCustom()
     accounts=if(forget)accounts-v.id else accounts+v.id
@@ -584,7 +593,7 @@ class Pocket(val ctx:Context){
      keys=sessionKeys(v,access.search,vault::read)
      val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId)))
      engine.withRunHome{home->
-      val config=Connection(v,model,chat.level,keys,access,server,customIds,options(home))
+      val config=Connection(v,model,chat.level,keys,access,server,customIds,options(home),customLimits)
       var last=0L
       run.pipe.run({engine.session(config,chat.id,chat.workspaceId,home)},prompt){frame->
        val type=frame.optString("type")

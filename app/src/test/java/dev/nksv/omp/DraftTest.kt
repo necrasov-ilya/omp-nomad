@@ -28,6 +28,31 @@ class DraftTest{
   error("Pocket did not settle")
  }
 
+ @Test fun oldServerDefaultsMigrateThenPersistUntilDisconnect(){
+  check(Model(customVendor.id,"tiny","Tiny",512).detail=="512")
+  val vm=pocket()
+  val base="http://127.0.0.1:8080/v1"
+  vm.prefs.edit().putString("server",base).putString("ids","legacy").apply()
+  vm.reloadCustom()
+  check(vm.customLimits==ServerLimits()&&vm.models.single().context==65536)
+  val limits=ServerLimits(131072,16384)
+  val ids=listOf("first","second")
+  fun update(target:Pocket,forget:Boolean){
+   var done=false
+   var error:String?=null
+   target.saveProvider(customVendor,"",base,ids,forget,limits){error=it;done=true}
+   settle{done}
+   check(error==null){error.orEmpty()}
+  }
+  update(vm,false)
+  val restored=pocket()
+  restored.reloadCustom()
+  check(restored.customLimits==limits&&restored.models.map{it.id}==ids)
+  check(restored.models.all{it.context==limits.contextWindow})
+  update(restored,true)
+  check(restored.customLimits==ServerLimits()&&restored.models.isEmpty()&&restored.server.isEmpty())
+ }
+
  @Test fun delayedSaveNeverWritesIntoAnotherChatAndFilesSurviveRestart(){
   val vm=pocket()
   val a=chat()
