@@ -45,17 +45,19 @@ internal fun Pocket.openFile(relative:String){
    }}.onSuccess{vm.toast("Копия сохранена")}.onFailure{vm.toast("Не удалось сохранить файл")}
   }
  }
- LaunchedEffect(dir,f){
-  try{
-   val (data,bytes)=withContext(Dispatchers.IO){readDocument(dir,f) to f.length()}
-   doc=data;size=bytes
-  }catch(e:CancellationException){throw e}
-  catch(e:Exception){
-   error=if(e is IllegalStateException||e is IllegalArgumentException)e.message else null
-   if(error.isNullOrBlank())error="Проверьте файл или откройте его в другом приложении."
-  }
- }
  ReaderWindow(f.name,close,{Round(R.drawable.ic_download,"Сохранить копию"){save.launch(f.name)}}){
+  // The dialog has its own composition. Subscribe to the document state before
+  // a fast read can finish, and cancel the read when its window is dismissed.
+  LaunchedEffect(dir,f){
+   try{
+    val (data,bytes)=withContext(Dispatchers.IO){readDocument(dir,f) to f.length()}
+    doc=data;size=bytes
+   }catch(e:CancellationException){throw e}
+   catch(e:Exception){
+    error=if(e is IllegalStateException||e is IllegalArgumentException)e.message else null
+    if(error.isNullOrBlank())error="Проверьте файл или откройте его в другом приложении."
+   }
+  }
   Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
    when(val content=doc){
     null->if(error!=null)Message("Не удалось открыть файл",error!!) else CircularProgressIndicator(color=Sky)
