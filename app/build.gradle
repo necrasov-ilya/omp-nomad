@@ -59,6 +59,7 @@ android {
     buildToolsVersion '35.0.0'
     defaultConfig {
         applicationId "dev.nksv.omp"
+        manifestPlaceholders = [pocketLabel: "@string/app_name"]
         minSdk 29
         targetSdk 35
         versionCode 7
@@ -68,6 +69,14 @@ android {
         buildConfigField 'String', 'ALPINE_VERSION', groovy.json.JsonOutput.toJson(runtimePins.alpine.version)
         buildConfigField 'String', 'POCKET_ABI', "\"${pocketAbi}\""
         ndk { abiFilters.addAll(targets) }
+    }
+    // Keep an unsigned-by-the-original-key preview separate from the installed app and its data.
+    if (project.hasProperty("pocketPreview")) {
+        buildTypes.debug {
+            applicationIdSuffix ".preview"
+            versionNameSuffix "-preview"
+            manifestPlaceholders = [pocketLabel: "OMP Pocket Preview"]
+        }
     }
     if (releaseStore.isFile() && releasePassword.isFile()) {
         signingConfigs {
