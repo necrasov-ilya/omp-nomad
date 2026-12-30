@@ -7,12 +7,15 @@ internal const val RunLimit=3
 
 // Owned by the main thread. The RPC reader submits events to the originating run,
 // never to whichever chat is on screen when the event gets delivered.
-internal class LiveRun(chat:ThreadData,val slot:Int){
+internal class LiveRun(chat:ThreadData,val slot:Int,val model:Model?=null){
  val id=chat.id
  val workspace=chat.workspaceId
  val startedAt=chat.time
  val token=uuid()
  val pipe=Pipe()
+ val inbox=Inbox()
+ var submitting by mutableStateOf<Input?>(null)
+ var waiting by mutableStateOf(listOf<Input>())
  var reply:Line?=null
  var progress by mutableStateOf("Запускаю")
  private val queue=ArrayDeque<JSONObject>()
