@@ -2,11 +2,8 @@ package dev.nksv.omp
 
 import android.app.*
 import android.content.*
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Base64
 import android.widget.Toast
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
@@ -524,7 +521,8 @@ class Pocket(val ctx:Context){
    resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}
   }.getOrNull()
   val name=safeFile(display?:uri.lastPathSegment?.substringAfterLast('/')?:"file.txt")
-  val image=runCatching{resolver.getType(uri)?.startsWith("image/")==true}.getOrDefault(false)
+  val mime=runCatching{resolver.getType(uri)}.getOrNull()
+  val image=mime?.startsWith("image/")==true||((mime==null||mime=="application/octet-stream")&&name.substringAfterLast('.',"").lowercase() in imageExtensions)
   val dir=engine.folder(workspaceId)
   check(!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
   var file=File(dir,name)
@@ -656,21 +654,7 @@ private fun Pocket.makePrompt(text:String,files:List<Attachment>,model:Model,fol
  for(a in files)check(safeProjectEntry(folder,File(folder,a.name))){ctx.getString(R.string.draft_file_missing,a.name)}
  val body=if(files.isEmpty())text else text+"\n\nФайлы проекта в рабочей папке\n"+files.joinToString("\n"){"• "+it.name}
  val obj=json("id" to "turn","type" to "prompt","message" to body)
- val images=JSONArray()
- var size=body.toByteArray().size
- if(model.vision)for(a in files.filter{it.image}.take(VisionAttachmentLimit)){
-  val f=File(folder,a.name)
-  if(Files.isSymbolicLink(f.toPath()))continue
-  val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-  BitmapFactory.decodeFile(f.path,opt);opt.inJustDecodeBounds=false
-  while(maxOf(opt.outWidth,opt.outHeight)/opt.inSampleSize.coerceAtLeast(1)>1200)opt.inSampleSize=opt.inSampleSize.coerceAtLeast(1)*2
-  val b=BitmapFactory.decodeFile(f.path,opt)?:continue
-  val stream=ByteArrayOutputStream()
-  b.compress(Bitmap.CompressFormat.JPEG,82,stream);b.recycle()
-  val data=Base64.encodeToString(stream.toByteArray(),Base64.NO_WRAP)
-  if(data.length+size<940000){images.put(json("type" to "image","mimeType" to "image/jpeg","data" to data));size+=data.length}
- }
- if(images.length()>0)obj.put("images",images)
+ if(model.vision)obj.addPreviews(folder,files)
  return obj
 }
 
