@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.*
  return { type ->
   when {
    vm.importing -> vm.toast(vm.ctx.getString(R.string.import_wait))
-   vm.workspaceBusy(vm.active.workspaceId) -> vm.toast(vm.ctx.getString(R.string.import_busy))
+   vm.importBlocked -> vm.toast(vm.ctx.getString(R.string.import_busy))
    vm.attachments.size >= AttachmentLimit -> vm.toast(vm.ctx.getString(R.string.import_full, AttachmentLimit))
    else -> {
     owner = vm.externalInputOwner()

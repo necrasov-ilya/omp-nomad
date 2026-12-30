@@ -147,6 +147,7 @@ class Pocket(val ctx:Context){
  val pending get()=activeRun?.pending
  val busy get()=runs.isNotEmpty()
  val busyLabel get()=if(runs.size==1)runs.values.first().label else "Активные задачи: ${runs.size} из $RunLimit"
+ internal val importBlocked get()=runs.values.any{it.workspace==active.workspaceId&&it.id!=active.id}
  fun workspaceBusy(id:String)=runs.values.any{it.workspace==id}
  var importing by mutableStateOf(false)
  var visible by mutableStateOf(false)
@@ -482,7 +483,7 @@ class Pocket(val ctx:Context){
   if(items.isEmpty()||importing)return
   val room=AttachmentLimit-attachments.size
   if(room<=0){toast(ctx.getString(R.string.import_full,AttachmentLimit));return}
-  if(workspaceBusy(active.workspaceId)){toast(ctx.getString(R.string.import_busy));return}
+  if(importBlocked){toast(ctx.getString(R.string.import_busy));return}
   val selected=items.distinct()
   val owner=active
   importing=true
@@ -525,9 +526,8 @@ class Pocket(val ctx:Context){
   val image=mime?.startsWith("image/")==true||((mime==null||mime=="application/octet-stream")&&name.substringAfterLast('.',"").lowercase() in imageExtensions)
   val dir=engine.folder(workspaceId)
   check(!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
-  var file=File(dir,name)
-  var i=0
-  while(!file.createNewFile()){i++;file=File(dir,"$i-$name")}
+  // Only expose a fully copied file to a running agent. Hard links never replace a target.
+  val file=File.createTempFile("import-",".tmp",ctx.cacheDir)
   try{
    requireNotNull(resolver.openInputStream(uri)){ctx.getString(R.string.draft_file_open_error)}.use{src->
     Files.newOutputStream(file.toPath(),java.nio.file.StandardOpenOption.WRITE,java.nio.file.LinkOption.NOFOLLOW_LINKS).use{out->
@@ -542,11 +542,96 @@ class Pocket(val ctx:Context){
      }
     }
    }
-   return Attachment(file.name,image)
-  }catch(e:Exception){file.delete();throw e}
+   var index=0
+   while(true){
+    val target=File(dir,if(index==0)name else "$index-$name")
+    check(!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
+    try{
+     Files.createLink(target.toPath(),file.toPath())
+     return Attachment(target.name,image)
+    }catch(_:java.nio.file.FileAlreadyExistsException){index++}
+   }
+  }finally{file.delete()}
+ }
+ internal fun sendTo(run:LiveRun?,mode:Delivery){
+  if(run!==activeRun||run?.stopping==true){
+   toast("Задача уже завершена. Сообщение осталось в черновике.")
+   return
+  }
+  if(run==null){send();return}
+  if(run.submitting!=null||importing)return
+  val model=run.model?:return
+  val text=draft.trim()
+  if(text.isBlank()&&attachments.isEmpty())return
+  if(text.startsWith('/')&&agentCommands.any{it.text.substringBefore(' ')==text.takeWhile{c->!c.isWhitespace()&&c!=':'}}){
+   toast("Отправьте команду после завершения задачи")
+   return
+  }
+  flushDraft()
+  val input=Input(draft,attachments,mode)
+  run.submitting=input
+  scope.launch{
+   try{
+    if(!run.pipe.awaitInput())return@launch
+    val sent=withContext(Dispatchers.IO){
+     val frame=input.prepare(makePrompt(text,input.files,model,engine.folder(run.workspace)))
+     run.inbox.add(input,frame)
+     run.pipe.submit(frame)
+    }
+    if(!sent)error("OMP не принял сообщение. Черновик сохранён.")
+   }catch(e:Exception){
+    run.inbox.remove(input.id)
+    if(run.submitting===input){
+     run.submitting=null
+     toast(e.message?:"Не удалось отправить сообщение")
+    }
+   }
+  }
+ }
+
+ // Clear only the snapshot acknowledged by this run, even if the user switched chats.
+ internal fun accepted(run:LiveRun,input:Input){
+  if(runs[run.id]!==run||run.submitting!==input)return
+  run.submitting=null
+  run.waiting=run.waiting+input
+  if(active.id==run.id){
+   if(draft==input.text)draft=""
+   draftFiles=draftFiles-input.files.toSet()
+   saveDraft()
+  }else{
+   val body=prefs.getString("draft."+run.id,"").orEmpty()
+   val files=prefs.draftAttachments(run.id)
+   prefs.edit().storeDraft(run.id,if(body==input.text)"" else body,files-input.files.toSet()).apply()
+  }
+ }
+ internal fun delivered(run:LiveRun,input:Input,previous:Line,next:Line){
+  if(runs[run.id]!==run)return
+  accepted(run,input)
+  run.waiting=run.waiting-input
+  run.reply=next
+  replace(chats.first{it.id==run.id}.continueWith(previous,input,next))
+  if(active.id==run.id)goBottom++
+ }
+ internal fun recoverWaiting(run:LiveRun){
+  if(run.waiting.isEmpty())return
+  val here=active.id==run.id
+  val body=if(here)draft else prefs.getString("draft."+run.id,"").orEmpty()
+  val files=if(here)attachments else prefs.draftAttachments(run.id)
+  val merged=(run.waiting.map{it.text}+body).filter{it.isNotBlank()}.joinToString("\n\n")
+  val all=(run.waiting.flatMap{it.files}+files).distinctBy{it.name}
+  if(merged.length<=DraftLimit&&all.size<=AttachmentLimit){
+   if(here){draft=merged;draftFiles=all;saveDraft()}
+   else prefs.edit().storeDraft(run.id,merged,all).apply()
+   toast("Неотправленные сообщения вернулись в черновик")
+  }else{
+   val chat=chats.first{it.id==run.id}
+   replace(chat.copy(lines=chat.lines+run.waiting.map{it.line.copy(note="Не отправлено")}))
+   toast("Черновик заполнен. Неотправленные сообщения сохранены в чате.")
+  }
+  run.waiting=emptyList()
  }
  fun send(){
-  if(activeBusy)return
+  if(activeBusy){sendTo(activeRun,Delivery.Steer);return}
   if(importing){toast(ctx.getString(R.string.import_wait));return}
   if(oauth.busy){toast(ctx.getString(R.string.draft_oauth_busy));return}
   flushDraft()
@@ -575,13 +660,15 @@ class Pocket(val ctx:Context){
    toast("Android запретил запуск службы OMP. Проверьте ограничения приложения.")
    return
   }
-  val run=LiveRun(chat,slot)
+  val run=LiveRun(chat,slot,model)
   filtering=false;filter=""
   runs[chat.id]=run
   replace(chat);draft="";draftFiles=emptyList();saveDraft();goBottom++
   val access=Access(editing,approval,advancedTools,nativeMemory,search.resolve(model))
   val options=features.optionsFor(chat.workspaceId,access.editing)
-  val state=Collector(row,showThinking)
+  val thinking=showThinking
+  var state=Collector(row,thinking)
+  var latest:Input?=null
   scope.launch{
    var keys=emptyMap<String,String>()
    var err=""
@@ -595,6 +682,34 @@ class Pocket(val ctx:Context){
       var last=0L
       run.pipe.run({engine.session(config,chat.id,chat.workspaceId,home)},prompt){frame->
        val type=frame.optString("type")
+       val id=frame.optString("id")
+       if(type=="response"&&id!="turn"&&id!="usage"){
+        val input=run.inbox.find(id)?:return@run
+        if(frame.optBoolean("success")&&frame.optJSONObject("data")?.optBoolean("agentInvoked",true)!=false){
+         scope.launch{accepted(run,input)}
+        }else{
+         run.inbox.remove(id)
+         val reason=keys.values.fold(frame.optString("error","OMP не принял сообщение").take(300)){msg,key->msg.sanitize(key)}
+         scope.launch{
+          if(run.submitting===input)run.submitting=null
+          toast(reason)
+         }
+        }
+        return@run
+       }
+       if(type=="message_start"){
+        val message=frame.optJSONObject("message")
+        if(message?.optString("role")=="user"){
+         val input=run.inbox.takeUser(message)
+         if(input!=null){
+          val previous=state.line.redact(keys.values)
+          val next=Line("agent",model=model.name)
+          latest=input
+          state=Collector(next,thinking)
+          scope.launch{delivered(run,input,previous,next)}
+         }
+        }
+       }
        if(type=="extension_ui_request"){
         when(frame.optString("method")){
          "select","confirm","editor","input","form","cancel"->scope.launch{
@@ -618,6 +733,7 @@ class Pocket(val ctx:Context){
     }
    }catch(e:Exception){err=e.message?.take(900)?:"Нет ответа от OMP"}
    finally{
+    run.pipe.endInput()
     val stopped=run.pipe.stopped.get()
     val line=state.line
     val info=when{stopped->"Остановлено";err.isNotBlank()->err;else->state.failure}
@@ -627,7 +743,9 @@ class Pocket(val ctx:Context){
     // Keep edits to the title and pin made during generation, even off screen.
     val saved=chats.first{it.id==chat.id}
     replace(saved.withReply(result).copy(running=false))
-    if(info.isNotBlank()&&result.body.isBlank()&&!stopped)restoreFailedDraft(chat.id,original,a)
+    if(run.submitting!=null)toast("Сообщение осталось в черновике")
+    if(info.isNotBlank()&&result.body.isBlank()&&!stopped)restoreFailedDraft(chat.id,latest?.text?:original,latest?.files?:a)
+    recoverWaiting(run)
     filesKey++
     if(!busy)ctx.stopService(Intent(ctx,RunService::class.java))
     RunService.finished(ctx,chat.id,visible,stopped,info.isNotBlank())

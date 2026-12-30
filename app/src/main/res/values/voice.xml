@@ -7,7 +7,6 @@
     <string name="voice_downloading">Загрузка модели · %1$d %%</string>
     <string name="voice_installed">Модель на устройстве</string>
     <string name="voice_language">Язык диктовки</string>
-    <string name="voice_start">Начать запись</string>
     <string name="voice_recording">Идёт запись · %1$s из %2$s</string>
     <string name="voice_finish">Вставить в черновик</string>
     <string name="voice_stop">Отменить запись</string>

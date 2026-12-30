@@ -36,9 +36,9 @@ import androidx.compose.ui.unit.*
   if(selected==null){
    Head(stringResource(R.string.nav_projects),R.drawable.ic_panel_left,drawer)
    if(vm.projects.isEmpty())Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-    Glyph(R.drawable.ic_folder_open,Sky,54)
-    Message("Первый проект","Объедините чаты в одной папке. В новом диалоге OMP увидит файлы предыдущего.")
-    Box(Modifier.widthIn(max=300.dp)){Primary("Новый проект",icon=R.drawable.ic_folder_plus){edit(null)}}
+    Message("Пока нет проектов"){
+     EmptyAction("Новый проект"){edit(null)}
+    }
    }else{
     val groups=remember(vm.chats){vm.chats.groupBy{it.projectId}}
     val ordered=remember(vm.projects,groups){vm.projects.sortedByDescending{groups[it.id]?.firstOrNull()?.time?:0}}
@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.*
      }}
      Section("Чаты")
     }
-    if(history.isEmpty())item{Message("Нет переписки","Отправьте сообщение в новом чате проекта.")}
+    if(history.isEmpty())item{Message("В проекте пока нет чатов")}
     items(history,key={it.id}){chat->
      Item(if(chat.pinned)R.drawable.ic_pin else R.drawable.ic_message_square,chat.pretty,
       extra=vm.runs[chat.id]?.label.orEmpty()){vm.open(chat)}

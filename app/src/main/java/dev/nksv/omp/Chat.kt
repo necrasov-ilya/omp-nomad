@@ -85,28 +85,17 @@ import kotlin.math.*
  }
 }
 @Composable fun Welcome(vm:Pocket){
- val chosen=remember(vm.chosen,vm.models,vm.accounts){vm.current?.takeIf{it.source in vm.accounts}}
- Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-  Wordmark(Modifier.width(125.dp))
-  Spacer(Modifier.height(28.dp))
-  Text("Что соберём?",fontSize=28.sp,color=Ink,fontWeight=Medium,letterSpacing=(-.8).sp,textAlign=TextAlign.Center)
-  Spacer(Modifier.height(10.dp))
-  Text(when{vm.accounts.isEmpty()->"Подключи модель, чтобы начать диалог.";chosen==null->"Выбери модель для первого сообщения.";else->"Опиши задачу или добавь файлы проекта."},
-    textAlign=TextAlign.Center,color=Muted,fontSize=15.sp,lineHeight=21.sp)
-  Spacer(Modifier.height(26.dp))
-  if(chosen==null||vm.accounts.isEmpty()){
-   Box(Modifier.widthIn(max=300.dp)){
-    Primary(if(vm.accounts.isEmpty())"Подключить провайдера" else "Выбрать модель",icon=if(vm.accounts.isEmpty())R.drawable.ic_layers else R.drawable.ic_zap){
-     if(vm.accounts.isEmpty())vm.tab=Tabs.Providers else vm.pickModels()
-    }
+ val connected=vm.accounts.isNotEmpty()
+ val ready=connected&&vm.current?.source in vm.accounts
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+  horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+  if(ready)Message("Что соберём?",hero=true)
+  else Message("Что соберём?",hero=true){
+   EmptyAction(if(connected)"Выбрать модель" else "Подключить провайдера"){
+    if(connected)vm.pickModels() else vm.tab=Tabs.Providers
    }
-  }else{
-   Tag("Открыть файлы",icon=R.drawable.ic_folder){vm.panel=PocketPanel.Files}
+   if(vm.project==null)EmptyAction("Мои проекты"){vm.projectPage=null;vm.tab=Tabs.Projects}
   }
-  if(vm.project==null)TextButton({vm.projectPage=null;vm.tab=Tabs.Projects},modifier=Modifier.padding(top=6.dp)){
-   Text("Мои проекты",fontSize=15.sp,color=Sky)
-  }
-  Spacer(Modifier.height(46.dp))
  }
 }
 @Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean){

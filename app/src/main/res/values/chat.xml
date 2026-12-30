@@ -15,7 +15,7 @@
     <string name="edit_effort">Изменить уровень рассуждения</string>
     <string name="message_hint">Задача для OMP</string>
     <string name="message_files">Что сделать с файлами?</string>
-    <string name="message_next">Следующее сообщение</string>
+    <string name="message_next">Уточнить задачу</string>
     <string name="send_message">Отправить</string>
     <string name="stop_task">Остановить</string>
     <string name="importing">Добавляю файлы</string>

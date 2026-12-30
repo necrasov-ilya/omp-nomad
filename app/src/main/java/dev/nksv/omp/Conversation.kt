@@ -64,6 +64,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
     Glyph(R.drawable.ic_chevron_right,Muted,16)
    }
   }
+  if(user.note.isNotBlank())Text(user.note,color=Alarm,fontSize=12.sp)
   if(message.isNotEmpty())SelectionContainer{Text(message,Modifier.pane(Bubble,22).padding(horizontal=16.dp,vertical=12.dp+RowGap),color=Ink,fontSize=16.sp,lineHeight=23.sp)}
  }
 }
@@ -126,7 +127,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
     }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy)
    }
   }
-  if(rows.isEmpty())item{Message("Нет совпадений","Попробуйте другое слово")}
+  if(rows.isEmpty())item{Message("Нет совпадений")}
   item("end"){Spacer(Modifier.height(1.dp))}
  }
  if(!follow&&list.canScrollForward&&term.isEmpty())Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){

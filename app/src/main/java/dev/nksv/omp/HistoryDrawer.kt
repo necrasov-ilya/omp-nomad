@@ -92,8 +92,9 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
      Text(stringResource(R.string.nav_search_busy),color=Muted,fontSize=14.sp,modifier=Modifier.padding(14.dp).semantics{liveRegion=LiveRegionMode.Polite})
     }else if(sections.first.isEmpty()&&sections.second.isEmpty()){
      if(visible)item{
-      Text(stringResource(if(term.isEmpty())R.string.nav_history_empty else R.string.nav_no_matches),
-       color=Muted,fontSize=14.sp,modifier=Modifier.padding(14.dp).semantics{liveRegion=LiveRegionMode.Polite})
+      Box(Modifier.semantics{liveRegion=LiveRegionMode.Polite}){
+       Message(stringResource(if(term.isEmpty())R.string.nav_history_empty else R.string.nav_no_matches))
+      }
      }
     }else{
      for((title,rows) in listOf(R.string.nav_pinned to sections.first,R.string.nav_chats to sections.second)){

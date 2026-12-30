@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
 
 data class Setup(val label:String="Подготовка OMP",val percent:Int=0,val error:String="",val ready:Boolean=false)
 
@@ -310,12 +311,36 @@ class Pipe {
  @Volatile private var output:BufferedWriter?=null
  @Volatile private var process:Process?=null
  val stopped=AtomicBoolean(false)
+ private val startedInput=CompletableDeferred<Boolean>()
+ internal suspend fun awaitInput()=startedInput.await()
+ internal fun endInput(){startedInput.complete(false)}
+ private var accepting=false
+ @Synchronized private fun allowInput(){
+  accepting=true
+  startedInput.complete(true)
+ }
+ private val outstanding=mutableSetOf<String>()
+ // Register and write under the same lock used to close a settled session. A late
+ // tap must either reach this process or stay in its draft, never start another run.
+ @Synchronized internal fun submit(frame:JSONObject):Boolean{
+  if(!accepting||stopped.get()||output==null)return false
+  val id=frame.getString("id")
+  if(!outstanding.add(id))return false
+  try{write(frame)}catch(e:IOException){outstanding.remove(id);throw e}
+  return true
+ }
+ @Synchronized private fun settle():Boolean{
+  if(outstanding.isNotEmpty())return false
+  accepting=false
+  return true
+ }
  @Synchronized fun write(obj:JSONObject){
   val w=output?:return
   w.write(obj.toString());w.newLine();w.flush()
  }
  fun cancel(){
   stopped.set(true)
+  endInput()
   val p=process?:return
   thread(isDaemon=true){runCatching{write(json("type" to "abort","id" to "cancel"))}}
   thread(isDaemon=true){if(!p.waitFor(3,TimeUnit.SECONDS))p.destroyForcibly()}
@@ -329,6 +354,8 @@ class Pipe {
   val compact=request.optString("type")=="compact"
   // Named compaction modes acknowledge the slash command before the journal is saved.
   val slashCompact=request.optString("type")=="prompt"&&request.optString("message").takeWhile{!it.isWhitespace()&&it!=':'}=="/compact"
+  var settled=false
+  var primaryReturned=false
   var localAck=false
   var hasOutput=false
   var error=""
@@ -367,12 +394,26 @@ class Pipe {
        write(json("type" to "set_event_filter","id" to "stream","events" to JSONObject.NULL,"messageUpdates" to "delta"))
        write(request)
       }
+      "agent_start"->{
+       settled=false
+       if(!compact&&!slashCompact)allowInput()
+       handler(a)
+      }
       "response"->if(a.optString("id")=="turn"){
        started.set(true)
        if(!a.optBoolean("success")){error=a.optString("error","OMP отклонил запрос");finished=true}
        else if(compact||a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false) {
         localAck=true
         if(!slashCompact||hasOutput){handler(a);finished=true}
+       }else if(!slashCompact)allowInput()
+      }else{
+       val id=a.optString("id")
+       if(synchronized(this){id in outstanding}){
+        handler(a)
+        if(!a.optBoolean("success")||a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false){
+         synchronized(this){outstanding.remove(id)}
+         if(settled)finished=settle()
+        }
        }
       }
       "command_output"->{
@@ -380,11 +421,17 @@ class Pipe {
        hasOutput=true
        if(slashCompact&&localAck)finished=true
       }
-      "session_settled"->if(sent&&!compact&&!slashCompact)finished=true
+      "session_settled"->if(sent&&!compact&&!slashCompact){settled=true;finished=settle()}
       "prompt_result"->if(!compact&&!slashCompact){
        // A yield can precede OMP's automatic recovery. Settle the attempt with the collector.
        handler(a)
-       if(a.optBoolean("sessionSettled"))finished=true
+       val id=a.optString("id")
+       if(id=="turn"||id.isEmpty())primaryReturned=true
+       synchronized(this){outstanding.remove(id)}
+       // All results of a shared yield can say settled. The original prompt is
+       // often reported last, even when a follow-up was consumed last.
+       settled=primaryReturned&&a.optBoolean("sessionSettled")
+       if(settled)finished=settle()
       }
       else->handler(a)
      }
@@ -407,7 +454,9 @@ class Pipe {
      error(logs.toString().takeLast(600).ifBlank{"Процесс OMP прервался до сохранения сессии"})
    }
   } finally{
+   endInput()
    timer.interrupt();output=null
+   synchronized(this){accepting=false;outstanding.clear()}
    if(p.isAlive)p.destroyForcibly().waitFor()
    process=null
   }
