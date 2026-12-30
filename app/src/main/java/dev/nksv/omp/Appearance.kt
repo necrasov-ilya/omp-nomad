@@ -37,7 +37,7 @@ private val tileShape=RoundedCornerShape(14.dp)
  var sampleScale by remember(look.scale){mutableIntStateOf(look.scale)}
  val config=LocalConfiguration.current
  val pin=config.screenHeightDp>=620&&LocalDensity.current.fontScale<=1.4f
- val close={vm.panel=""}
+ val close={vm.panel=PocketPanel.None}
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
   Head("Оформление",onBack=close){
    IconButton(onClick=touch{reset=true},enabled=look!=DefaultLook){

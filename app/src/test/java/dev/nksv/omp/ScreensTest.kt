@@ -76,7 +76,7 @@ class ScreensTest {
  }
  @Test fun appearanceKeepsPersonalChoicesWhenChangingStylesAndSavingPower(){
   val vm=Pocket(ui.activity)
-  vm.tab=2
+  vm.tab=Tabs.Settings
   ui.setContent { PocketTheme(vm.appearance){Root(vm)} }
   fun tap(label:String)=ui.onNodeWithText(label).performClick()
   tap("Оформление")
@@ -123,11 +123,11 @@ class ScreensTest {
   tap("Тёмная")
   ui.onNodeWithContentDescription("Назад").performClick()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
-  ui.runOnIdle{check(vm.panel.isEmpty()&&Appearance(vm.prefs).look==saved)}
+  ui.runOnIdle{check(vm.panel==PocketPanel.None&&Appearance(vm.prefs).look==saved)}
  }
  @Test fun themesChangeTheSceneButKeepReadingAndMotionPreferences(){
   val vm=Pocket(ui.activity)
-  vm.tab=2;vm.panel="appearance"
+  vm.tab=Tabs.Settings;vm.panel=PocketPanel.Appearance
   vm.appearance.update{copy(scale=110,motion=Motion.OFF,font=Lettering.SERIF)}
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithText("Стиль").performClick()
@@ -194,7 +194,7 @@ class ScreensTest {
   vm.models=listOf(account,api)
   vm.accounts=setOf(account.source,api.source)
   vm.chosen=account.key
-  vm.tab=2
+  vm.tab=Tabs.Settings
   ui.setContent { PocketTheme(vm.appearance){Root(vm)} }
   fun tap(label:String)=ui.onNodeWithText(label).performClick()
   tap("Поиск в интернете")
@@ -207,7 +207,7 @@ class ScreensTest {
   ui.runOnIdle{check(vm.search.resolve(vm.current)==null)}
   tap("Авто")
   ui.onNodeWithText("Авто · Exa").assertIsDisplayed()
-  ui.runOnIdle{vm.tab=0;vm.chosen=account.key}
+  ui.runOnIdle{vm.tab=Tabs.Chat;vm.chosen=account.key}
   ui.onNodeWithContentDescription("Поиск в интернете: Авто · ChatGPT").assertDoesNotExist()
   ui.onNodeWithContentDescription("Добавить").performClick()
   ui.onNodeWithText("Авто · ChatGPT").assertIsDisplayed()
@@ -239,7 +239,7 @@ class ScreensTest {
   vm.accounts=setOf(m.source);vm.models=listOf(m,plain)
   vm.select(m,"medium");vm.updateDraft("Сверь размеры и сохрани результат")
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
-  val control=ui.onNodeWithContentDescription("Модель и уровень рассуждения")
+  val control=ui.onNodeWithContentDescription("Изменить уровень рассуждения")
   val editor=ui.onNode(hasSetTextAction())
   check(control.fetchSemanticsNode().boundsInRoot.top>=editor.fetchSemanticsNode().boundsInRoot.bottom)
   save("Composer")
@@ -273,7 +273,7 @@ class ScreensTest {
   val draft=vm.active
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithContentDescription("Отправить").performClick()
-  ui.onNodeWithText("Все три места заняты.",substring=true).assertIsDisplayed()
+  ui.onNodeWithText("Лимит активных задач",substring=true).assertIsDisplayed()
   save("Tasks",true)
   ui.onNode(hasText("Проект 2") and hasText("Нужен ответ")).performClick()
   ui.onNodeWithText("Ответить позже").performClick()
@@ -340,7 +340,7 @@ class ScreensTest {
   status.assertIsDisplayed()
   ui.onNodeWithText("Прочитать конфигурацию").assertIsDisplayed()
   save("Progress")
-  ui.runOnIdle{vm.pickedLine=line;vm.sheet="steps"}
+  ui.runOnIdle{vm.pickedLine=line;vm.sheet=PocketSheet.Steps}
   val journal=hasScrollToIndexAction() and hasAnyDescendant(hasText("Рассуждения"))
   val thought=ui.onNode(hasText("В папке приложения есть файл сборки.") and hasAnyAncestor(journal))
   thought.assertIsDisplayed()
@@ -469,8 +469,8 @@ class ScreensTest {
   ui.onNodeWithText("Go").performClick()
   ui.waitForIdle()
   save("Connection",true)
-  check(vm.picked.name=="OpenCode Go"&&vm.sheet=="connection")
-  ui.runOnIdle {vm.sheet="";vm.tab=0}
+  check(vm.picked.name=="OpenCode Go"&&vm.sheet==PocketSheet.Connection)
+  ui.runOnIdle {vm.sheet=PocketSheet.None;vm.tab=Tabs.Chat}
   ui.onNodeWithText("Мои проекты").performClick()
   ui.onNodeWithText("Новый проект").performClick()
   ui.onNodeWithText("Название проекта").performTextInput("Атлас")
@@ -499,7 +499,7 @@ class ScreensTest {
   ui.runOnIdle{check(vm.approval==Approval.Automatic)}
   ui.onNodeWithText("Полный").performClick()
   ui.onNodeWithText("Разрешить").performClick()
-  ui.runOnIdle{check(vm.approval==Approval.Full);vm.toggle("editing",false);check(vm.approval==Approval.Manual);vm.sheet=""}
+  ui.runOnIdle{check(vm.approval==Approval.Full);vm.toggle("editing",false);check(vm.approval==Approval.Manual);vm.sheet=PocketSheet.None}
   ui.onNodeWithText("Рассуждения").performScrollTo().performClick()
   ui.runOnIdle{check(vm.showThinking)}
   ui.onNodeWithText("Агент OMP").performClick()
@@ -520,7 +520,7 @@ class ScreensTest {
   ui.onNodeWithText("Акцент").assertIsDisplayed()
   save("Appearance")
   ui.onNodeWithText("OLED").performClick()
-  ui.runOnIdle{vm.panel="";vm.newChat();vm.accounts=setOf(vm.picked.id)
+  ui.runOnIdle{vm.panel=PocketPanel.None;vm.newChat();vm.accounts=setOf(vm.picked.id)
    val candidate=vm.models.first{it.source==vm.picked.id&&"high" in it.thinking}
    vm.chosen=candidate.key;vm.effort="high";vm.pickModels()}
   ui.onNodeWithText("Готово").assertIsDisplayed()
@@ -546,5 +546,58 @@ class ScreensTest {
   ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
   save("Drawer")
+ }
+ @Test fun dictationAndFilesStayAvailableWithAnUnsentMessage(){
+  val vm=Pocket(ui.activity)
+  vm.updateDraft("Уточни")
+  val photo=Attachment("фото.jpg",true)
+  vm.attachments=listOf(photo)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val mic=ui.onNodeWithContentDescription("Диктовать")
+  val send=ui.onNodeWithContentDescription("Отправить")
+  check(mic.getUnclippedBoundsInRoot().right<=send.getUnclippedBoundsInRoot().left)
+  mic.assertIsDisplayed().performClick()
+  val download=ui.activity.getString(R.string.voice_size,TinyAsr.downloadMb)
+  ui.waitUntil(10000){ui.onAllNodesWithText(download).fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("TinyASR от Telegram").assertIsDisplayed()
+  ui.onNodeWithText("Диктовать через Android").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Русский").performClick().assertIsSelected()
+  ui.onNodeWithText(download).assertIsDisplayed()
+  save("Voice",true)
+  ui.onNodeWithContentDescription("Закрыть").performClick()
+  ui.runOnIdle{
+   check(!TinyAsr(vm.ctx).installed())
+   check(vm.draft=="Уточни"&&vm.attachments==listOf(photo)&&!vm.busy)
+  }
+  ui.onNodeWithContentDescription("Добавить").performClick()
+  val first=ui.onNodeWithText("Фото").assertIsDisplayed().getUnclippedBoundsInRoot()
+  val second=ui.onNodeWithText("Файлы").assertIsDisplayed().getUnclippedBoundsInRoot()
+  check(first.right<=second.left)
+  save("Attachments",true)
+  ui.onNodeWithText("Из проекта").performClick()
+  ui.onNodeWithText("Файлы проекта").assertIsDisplayed()
+  ui.onNodeWithContentDescription("Назад").performClick()
+  mic.assertIsDisplayed()
+  send.assertIsDisplayed()
+ }
+
+ @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ fun compactComposerKeepsSeparateModelAndReasoningControls(){
+  val vm=Pocket(ui.activity)
+  val m=Model("openai","test","Тестовая модель с очень длинным названием",thinking=listOf("low","high"))
+  vm.accounts=setOf(m.source)
+  vm.models=listOf(m)
+  vm.select(m,"high")
+  vm.appearance.update{copy(scale=maxScale,motion=Motion.OFF)}
+  vm.updateDraft("Текст черновика")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val actions=listOf("Добавить","Выбрать модель","Изменить уровень рассуждения","Диктовать","Отправить")
+  val bounds=actions.map{ui.onNodeWithContentDescription(it).assertIsDisplayed().getUnclippedBoundsInRoot()}
+  for((a,b) in bounds.zipWithNext())check(a.right<=b.left){"Кнопки пересекаются $a $b"}
+  ui.onNodeWithContentDescription("Выбрать модель").performClick()
+  ui.onNodeWithText("Готово").performScrollTo().assertIsDisplayed().performClick()
+  check(vm.effort=="high"&&vm.draft=="Текст черновика")
+  ui.onNodeWithContentDescription("Изменить уровень рассуждения").performClick()
+  ui.onNodeWithContentDescription("Уровень рассуждения").assertIsDisplayed()
  }
 }

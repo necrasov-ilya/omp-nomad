@@ -1,9 +1,12 @@
 package dev.nksv.omp
 
+import androidx.compose.ui.res.stringResource
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.*
@@ -77,7 +80,16 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
      if(mode==Approval.Full&&vm.approval!=mode)confirm=true else vm.setAccess(mode)
     }
     Text(vm.approval.explanation,Modifier.padding(6.dp,14.dp),fontSize=15.sp,lineHeight=21.sp,color=if(vm.approval==Approval.Full)Alarm else Ink)
-    if(vm.approval==Approval.Automatic)Text("Без запроса, например, pwd, ls -la и git --version. Составные команды и подстановки требуют проверки.",Modifier.padding(6.dp,4.dp),fontSize=13.sp,lineHeight=19.sp,color=Muted)
+    if(vm.approval==Approval.Automatic){
+     var expanded by remember{mutableStateOf(false)}
+     TextButton(onClick={expanded=!expanded}){
+      Text(if(expanded)stringResource(R.string.nav_hide_commands) else stringResource(R.string.nav_show_commands,inspectionCommands.size))
+     }
+     if(expanded)Group{
+      Text(inspectionCommands.joinToString("\n"),Modifier.padding(14.dp),fontFamily=Mono,fontSize=14.sp,lineHeight=21.sp,color=Ink)
+     }
+     Text(stringResource(R.string.nav_commands_hint),Modifier.padding(6.dp,4.dp),fontSize=13.sp,lineHeight=19.sp,color=Muted)
+    }
    }
    Text("Настройка действует со следующего запроса во всех чатах. Рабочая папка не изолирует процесс от данных приложения.",Modifier.padding(6.dp,12.dp),fontSize=13.sp,lineHeight=19.sp,color=Muted)
   }
@@ -91,7 +103,7 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
   Item(R.drawable.ic_database,"Память OMP","Mnemopi хранит диалоги локально и подбирает контекст для новых чатов этой папки. Найденный текст получит модель.",toggle=vm.nativeMemory){vm.toggle("nativeMemory",!vm.nativeMemory)}
   Rule()
   Item(R.drawable.ic_git_branch,"Субагенты и JavaScript","Инструменты task, wait и eval. Субагенты используют выбранную модель и расходуют дополнительные токены.",toggle=vm.advancedTools){vm.toggle("advanced",!vm.advancedTools)}
-  if(!vm.busy)Item(R.drawable.ic_trash_2,"Очистить память OMP",vm.project?.name?:"Текущая папка",tint=Alarm,arrow=false){vm.sheet="forgetMemory"}
+  if(!vm.busy)Item(R.drawable.ic_trash_2,"Очистить память OMP",vm.project?.name?:"Текущая папка",tint=Alarm,arrow=false){vm.sheet=PocketSheet.ForgetMemory}
  }
  if(!vm.editing)Text("Эти инструменты приостановлены в режиме чтения.",fontSize=13.sp,lineHeight=18.sp,color=Muted)
 }

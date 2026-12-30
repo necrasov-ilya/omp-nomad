@@ -15,10 +15,10 @@ internal sealed interface ProjectDocument {
  data class Source(val text:String,val format:String):ProjectDocument
 }
 
-private val images=setOf("jpg","jpeg","png","webp","gif","bmp","heic","avif")
+internal val imageExtensions=setOf("jpg","jpeg","png","webp","gif","bmp","heic","avif")
 private val office=setOf("doc","docx","xlsx","pptx","odt")
 internal fun fileIcon(extension:String)=when(extension.lowercase()){
- in images,"svg"->R.drawable.ic_image
+ in imageExtensions,"svg"->R.drawable.ic_image
  in office,"pdf","txt","md","markdown","csv","tsv"->R.drawable.ic_file_text
  "htm","html"->R.drawable.ic_globe
  else->R.drawable.ic_file_code_2
@@ -30,9 +30,9 @@ internal fun readDocument(dir:File,file:File):ProjectDocument{
  if(ext=="pdf")return ProjectDocument.Pdf
  val size=file.length()
  check(size>0){"Файл пуст"}
- check(size<=25L*1024*1024){"Файл больше 25 МБ. Сохраните копию для просмотра."}
+ check(size<=MaxFileBytes){"Файл больше $MaxFileMiB МБ. Сохраните копию для просмотра."}
  fun stream()=Files.newInputStream(file.toPath(),NOFOLLOW_LINKS)
- if(ext in images){
+ if(ext in imageExtensions){
   val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
   stream().use{BitmapFactory.decodeStream(it,null,options)}
   check(options.outWidth>0&&options.outHeight>0){"Не удалось прочитать изображение"}

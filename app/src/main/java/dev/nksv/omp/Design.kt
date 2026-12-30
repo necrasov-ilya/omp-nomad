@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package dev.nksv.omp
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.*
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.*
@@ -181,8 +183,13 @@ private fun typography(family:FontFamily):Typography{
 }
 @Composable fun Round(icon:Int,label:String,bg:Color=Surface2,tint:Color=Ink,size:Int=48,glyph:Int=22,onTap:()->Unit){
  val face=if(bg==Surface2)Modifier.pane(bg,size/2) else Modifier.clip(CircleShape).background(bg)
- Box(Modifier.size(size.dp).then(face).clickable(role=Role.Button,onClick=touch(onTap)),contentAlignment=Alignment.Center){
-  Glyph(icon,tint,glyph,label)
+ TooltipBox(positionProvider=TooltipDefaults.rememberPlainTooltipPositionProvider(),
+  tooltip={PlainTooltip{Text(label)}},state=rememberTooltipState()){
+  // Reserve independent touch targets even on dense rows of small glyphs.
+  Box(Modifier.minimumInteractiveComponentSize().size(size.dp).then(face)
+   .clickable(role=Role.Button,onClick=touch(onTap)),contentAlignment=Alignment.Center){
+   Glyph(icon,tint,glyph,label)
+  }
  }
 }
 @Composable fun Head(title:String,leftIcon:Int=R.drawable.ic_arrow_left,onBack:()->Unit,right:@Composable ()->Unit={}){
@@ -281,7 +288,7 @@ private fun typography(family:FontFamily):Typography{
 @Composable fun Rule(){HorizontalDivider(color=LineColor,modifier=Modifier.padding(start=48.dp))}
 @Composable fun Item(icon:Int,title:String,detail:String="",tint:Color=Ink,extra:String="",arrow:Boolean=true,toggle:Boolean?=null,action:()->Unit){
  val click=touch(action)
- val hit=if(toggle==null)Modifier.clickable(onClick=click) else Modifier.toggleable(toggle,role=Role.Switch){click()}
+ val hit=if(toggle==null)Modifier.clickable(role=Role.Button,onClick=click) else Modifier.toggleable(toggle,role=Role.Switch){click()}
  val stackExtra=extra.isNotEmpty()&&(LocalDensity.current.fontScale>1.25f||LocalConfiguration.current.screenWidthDp<360)
  Row(Modifier.fillMaxWidth().then(hit).heightIn(min=56.dp+RowGap*2).padding(horizontal=15.dp,vertical=(if(toggle==null)13.dp else 5.dp)+RowGap),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
@@ -302,17 +309,17 @@ private fun typography(family:FontFamily):Typography{
  var visible by remember{mutableStateOf(false)}
  Row(Modifier.fillMaxWidth().pane(Surface2,if(lines==1)28 else 20).padding(start=16.dp,end=6.dp).heightIn(min=maxOf(48.dp,50.dp+RowGap)),verticalAlignment=Alignment.CenterVertically){
   if(icon!=0){Glyph(icon,Muted,20);Spacer(Modifier.width(10.dp))}
-  BasicTextField(value,onChange,Modifier.weight(1f).padding(vertical=11.dp),
+  BasicTextField(value,onChange,Modifier.weight(1f).semantics{if(value.isNotEmpty())contentDescription=hint}.padding(vertical=11.dp),
    textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.5.sp,lineHeight=22.sp),
    cursorBrush=SolidColor(Sky),maxLines=lines,singleLine=lines==1,
    keyboardOptions=KeyboardOptions(autoCorrectEnabled=false,keyboardType=if(password)KeyboardType.Password else KeyboardType.Text),
    visualTransformation=if(password&&!visible)PasswordVisualTransformation() else VisualTransformation.None,
    decorationBox={inner->Box{if(value.isEmpty())Text(hint,color=Quiet,fontSize=15.sp,lineHeight=21.sp,maxLines=lines,overflow=TextOverflow.Ellipsis);inner()}})
-  if(password)Round(if(visible)R.drawable.ic_eye_off else R.drawable.ic_eye,"Показать или скрыть ключ",Color.Transparent,Muted,42,19){visible=!visible}
+  if(password)Round(if(visible)R.drawable.ic_eye_off else R.drawable.ic_eye,stringResource(if(visible)R.string.nav_hide_key else R.string.nav_show_key),Color.Transparent,Muted,42,19){visible=!visible}
   else if(value.isNotEmpty())Round(R.drawable.ic_x,"Очистить",Color.Transparent,Muted,40,17){onChange("")}
  }
 }
-@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=""},content:@Composable ColumnScope.()->Unit){
+@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},content:@Composable ColumnScope.()->Unit){
  val state=rememberModalBottomSheetState(skipPartiallyExpanded=true)
  val corner=(30*LocalRadius.current).dp
  val gap=if(LocalConfiguration.current.screenHeightDp<600)16.dp else 20.dp
@@ -375,9 +382,6 @@ fun shortModel(s:String):String=s.substringAfterLast(" / ").take(80)
 fun nameFor(count:Int):String{
  val word=when{count%100 in 11..14->"моделей";count%10==1->"модель";count%10 in 2..4->"модели";else->"моделей"}
  return "$count $word"
-}
-fun share(ctx:Context,s:String){
- ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,s),null))
 }
 fun copy(ctx:Context,s:String){ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OMP",s))}
 

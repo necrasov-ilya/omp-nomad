@@ -48,15 +48,15 @@ class MainActivity:ComponentActivity(){
   }
  }
  override fun onStart(){super.onStart();vm.visible=true}
- override fun onStop(){vm.visible=false;super.onStop()}
+ override fun onStop(){vm.flushDraft();vm.visible=false;super.onStop()}
  override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);receive(intent)}
  private fun receive(data:Intent){
   if(data.action==OPEN_TASK){
    data.data?.schemeSpecificPart?.let(vm::showChat)
    data.action=null
   }else if(data.action==Intent.ACTION_SEND&&data.type=="text/plain"){
-   data.getStringExtra(Intent.EXTRA_TEXT)?.let{if(vm.draft!=it)vm.updateDraft((vm.draft+"\n"+it).trim())}
-   vm.tab=0;data.action=null
+   data.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(vm::acceptSharedText)
+   data.action=null
   }
  }
 }

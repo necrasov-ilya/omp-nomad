@@ -6,7 +6,6 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder.LITTLE_ENDIAN
 
-private const val MAX_DOC_BYTES=25*1024*1024
 private const val DAMAGED="Файл DOC повреждён или загружен не полностью. Скачайте его заново."
 private const val ENCRYPTED="Файл DOC зашифрован. Сохраните копию без пароля."
 private const val TOO_LONG="Слишком много текста для предпросмотра DOC. Разделите документ на части."
@@ -58,7 +57,7 @@ private class WordOle(input:DataInputStream){
  }
  private fun ByteBuffer.entry(at:Int):Entry{
   val size=getInt(at+120)
-  validDoc(size in 0..MAX_DOC_BYTES && getInt(at+124)==0)
+  validDoc(size in 0..MaxFileBytes && getInt(at+124)==0)
   return Entry(getInt(at+116),size)
  }
 
@@ -71,14 +70,14 @@ private class WordOle(input:DataInputStream){
   validDoc((version==3 && shift==9 || version==4 && shift==12) && h.getShort(32).toInt()==6 && h.getInt(56)==4096)
   unit=1 shl shift
   if(unit>512)input.readFully(ByteArray(unit-512))
-  while(sectors.size<MAX_DOC_BYTES/unit-1){
+  while(sectors.size<MaxFileBytes/unit-1){
    val block=ByteBuffer.allocate(unit).order(LITTLE_ENDIAN)
    val n=input.read(block.array())
    if(n<0)break
    input.readFully(block.array(),n,unit-n)
    sectors.add(block)
   }
-  check(input.read()<0){"Для предпросмотра выберите DOC не больше 25 МБ."}
+  check(input.read()<0){"Для предпросмотра выберите DOC не больше $MaxFileMiB МБ."}
   used=BooleanArray(sectors.size)
 
   // MS-CFB: the header holds the first 109 FAT sector IDs; the rest are in the DIFAT.

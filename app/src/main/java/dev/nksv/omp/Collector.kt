@@ -19,7 +19,9 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
  private val thoughts=mutableListOf<Thought>()
  private var roundStart=0
  private var roundOffset=0
- private var textLeft=400_000
+ // Progress comments must never consume the budget for the actual answer.
+ private val answerLimit=400_000
+ private var narrationLeft=400_000
  private var thoughtLeft=100_000
  private val block=StringBuilder()
  private var thinking=false
@@ -39,10 +41,10 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
   return result.copy(body=body.toString(),thoughts=parts)
  }
  private fun record(text:String,after:Int,narration:Boolean){
-  val part=text.trim().take(if(narration)textLeft else thoughtLeft)
+  val part=text.trim().take(if(narration)narrationLeft else thoughtLeft)
   if(part.isEmpty())return
   thoughts.add(Thought(part,after,narration))
-  if(narration)textLeft-=part.length else thoughtLeft-=part.length
+  if(narration)narrationLeft-=part.length else thoughtLeft-=part.length
  }
  private fun finishThinking(content:String=""){
   if(!thinking)return
@@ -57,7 +59,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
  private fun rewind(){
   while(thoughts.size>roundStart){
    val part=thoughts.removeAt(thoughts.lastIndex)
-   if(part.narration)textLeft+=part.text.length else thoughtLeft+=part.text.length
+   if(part.narration)narrationLeft+=part.text.length else thoughtLeft+=part.text.length
   }
  }
  private fun begin(){
@@ -77,7 +79,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
   when(event.optString("type")){
    "text_delta"->{
     finishThinking()
-    body.append(event.optString("delta").take(textLeft-body.length))
+    body.append(event.optString("delta").take(answerLimit-body.length))
    }
    "thinking_start","thinking_delta","thinking_end"->{
     val type=event.optString("type")
@@ -122,8 +124,8 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
     }
     if(text.isBlank())continue
     if(type=="text"&&!callsTool&&i>lastThought&&!b.isCommentary()){
-     if(body.isNotEmpty()&&body.length<textLeft)body.append('\n')
-     body.append(text.take(textLeft-body.length))
+     if(body.isNotEmpty()&&body.length<answerLimit)body.append('\n')
+     body.append(text.take(answerLimit-body.length))
     }else{
      val delta=streamed.getOrNull(index++)
      if(delta?.narration==narration)offset=maxOf(offset,delta.after)
@@ -171,7 +173,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
      step.copy(output=text,phase=if(failed)"error" else "done",provider=provider,plan=plan)
     })
    }
-   "command_output"->body.append(j.optString("text").take(textLeft-body.length))
+   "command_output"->body.append(j.optString("text").take(answerLimit-body.length))
    "response"->{
     val data=j.optJSONObject("data")
     if(j.optString("command")=="get_session_stats"||j.optString("id")=="usage"){
@@ -180,7 +182,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
     }else if(body.isBlank()){
      val message=if(j.optString("command")=="compact")data?.optString("summary").orEmpty().ifBlank{"Контекст сжат"}
       else data?.optString("message").orEmpty().ifBlank{"Команда выполнена"}
-     body.clear().append(message.take(textLeft))
+     body.clear().append(message.take(answerLimit))
     }
    }
   }

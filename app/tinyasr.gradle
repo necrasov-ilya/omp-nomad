@@ -1,0 +1,43 @@
+def manifest = rootProject.file('tools/tinyasr.json')
+def pack = new groovy.json.JsonSlurper().parse(manifest).pack
+def json = groovy.json.JsonOutput.toJson(pack)
+android.defaultConfig.buildConfigField 'String', 'TINY_ASR_PACK', groovy.json.JsonOutput.toJson(json)
+
+def generated = layout.buildDirectory.dir('generated/tinyasr')
+def sources = generated.map { it.dir('source') }
+def notices = generated.map { it.dir('assets') }
+android.sourceSets.main.assets.srcDir(notices)
+def python = System.getProperty('os.name').startsWith('Windows') ? ['py', '-3'] : ['python3']
+def script = rootProject.file('tools/tinyasr.py')
+def prepareSources = tasks.register('prepareTinyAsrSources', Exec) {
+    workingDir(rootProject.projectDir)
+    inputs.files(script, manifest, rootProject.file('tools/pack.py'), rootProject.file('tools/runtime.json'))
+    outputs.dirs(sources, notices)
+    commandLine(python + ['-B', script, 'sources', generated.get().asFile])
+    environment('OMP_POCKET_OFFLINE', gradle.startParameter.offline.toString())
+}
+
+// An ABI change should reuse all the native libraries already built for this checkout.
+def builds = android.defaultConfig.ndk.abiFilters.collect { abi ->
+    def libs = generated.map { it.dir("$abi/jniLibs") }
+    android.sourceSets.main.jniLibs.srcDir(libs)
+    def suffix = abi == 'x86_64' ? 'X64' : 'Arm64'
+    tasks.register("buildTinyAsr$suffix", Exec) {
+        dependsOn prepareSources
+        def ndk = System.getenv('ANDROID_NDK_HOME') ?: new File(android.sdkDirectory, 'ndk/27.2.12479018').path
+        def api = android.defaultConfig.minSdk
+        workingDir(rootProject.projectDir)
+        inputs.files(script, rootProject.file('tools/tinyasr.c'))
+        inputs.dir(sources)
+        inputs.property('ndk', ndk)
+        inputs.property('api', api)
+        outputs.dir(libs)
+        commandLine(python + ['-B', script, abi, generated.get().asFile, ndk, api.toString()])
+    }
+}
+def prepareTinyAsr = tasks.register('prepareTinyAsr') {
+    group = 'build setup'
+    description = 'Build the pinned TinyASR engine for the selected Android ABIs.'
+    dependsOn builds
+}
+tasks.named('prepareRuntime') { dependsOn prepareTinyAsr }

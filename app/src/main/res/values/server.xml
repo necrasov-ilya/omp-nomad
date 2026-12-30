@@ -1,0 +1,8 @@
+<resources>
+    <string name="server_tokens">Лимиты в токенах</string>
+    <string name="server_context">Окно контекста</string>
+    <string name="server_reply">Максимум на ответ</string>
+    <string name="server_limits_hint">Укажите параметры для всех моделей сервера. В окно входят история, запрос и ответ.</string>
+    <string name="server_limits_invalid">Введите целые положительные числа. Лимит ответа должен быть меньше окна контекста.</string>
+    <string name="server_limits_reset">Вернуть стандартные лимиты</string>
+</resources>

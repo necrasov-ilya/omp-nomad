@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
@@ -35,7 +36,7 @@ import kotlinx.coroutines.delay
   if(vm.busy){
    val label=run?.label?:if(waiting)"Нужен ответ" else "Задачи"
    Row(face.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-    BoxWithConstraints(Modifier.weight(1f).clip(CircleShape).clickable(role=Role.Button,onClick=touch{vm.sheet="runs"})
+    BoxWithConstraints(Modifier.weight(1f).clip(CircleShape).clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runs})
      .semantics{contentDescription="Активные задачи";stateDescription="$label, ${vm.runs.size} из $RunLimit"}
      .heightIn(min=48.dp).padding(start=12.dp,end=if(hasMeter)0.dp else 12.dp)){
      val wide=maxWidth>=with(density){133.sp.toDp()}
@@ -114,9 +115,9 @@ import kotlinx.coroutines.delay
    }
    val full=vm.runs.size==RunLimit
    Text(when{
-    full->"Все три места заняты. Дождитесь ответа или остановите одну из задач."
-    !vm.busy->"Все задачи завершены. Ответы сохранены в чатах."
-    else->"Можно запустить до трёх задач, по одной в каждом чате."
+    full->stringResource(R.string.tasks_full,RunLimit)
+    !vm.busy->stringResource(R.string.tasks_complete)
+    else->stringResource(R.string.tasks_available,RunLimit)
    },Modifier.padding(horizontal=5.dp),color=Muted,fontSize=14.sp,lineHeight=20.sp)
    if(!full)Primary("Новый чат",icon=R.drawable.ic_square_pen){vm.newChat()}
   }

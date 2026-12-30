@@ -67,7 +67,7 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
  var rows by remember(home){mutableStateOf<List<File>?>(null)}
  LaunchedEffect(home,vm.filesKey){rows=withContext(Dispatchers.IO){projectEntries(home)}}
  Column(Modifier.fillMaxSize()){
-  Head("Файлы проекта",onBack={vm.panel=""}){Round(R.drawable.ic_plus,"Добавить файл",onTap=importer)}
+  Head("Файлы проекта",onBack={vm.panel=PocketPanel.None}){Round(R.drawable.ic_plus,"Добавить файл",onTap=importer)}
   Column(Modifier.padding(horizontal=18.dp)){
     Field(q,"Поиск в проекте",R.drawable.ic_search){q=it}
     Row(Modifier.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){

@@ -1,0 +1,29 @@
+<resources>
+    <string name="voice_title">Голосовой ввод</string>
+    <string name="voice_mic">Диктовать</string>
+    <string name="voice_local">TinyASR от Telegram</string>
+    <string name="voice_description">Речь распознаётся на телефоне. Аудио остаётся в памяти только на время диктовки. Текст можно проверить перед отправкой.</string>
+    <string name="voice_size">Скачать с Hugging Face · %1$d МБ</string>
+    <string name="voice_downloading">Загрузка модели · %1$d %%</string>
+    <string name="voice_installed">Модель на устройстве</string>
+    <string name="voice_language">Язык диктовки</string>
+    <string name="voice_start">Начать запись</string>
+    <string name="voice_recording">Идёт запись · %1$s из %2$s</string>
+    <string name="voice_finish">Вставить в черновик</string>
+    <string name="voice_stop">Отменить запись</string>
+    <string name="voice_cancel">Отмена</string>
+    <string name="voice_processing">Распознаю на телефоне…</string>
+    <string name="voice_no_speech">Не расслышал речь. Проверьте язык и попробуйте ещё раз.</string>
+    <string name="voice_paused">Запись отменена при выходе из приложения.</string>
+    <string name="voice_permission">Разрешите доступ к микрофону для диктовки.</string>
+    <string name="voice_settings">Открыть настройки приложения</string>
+    <string name="voice_unavailable">Микрофон недоступен. Проверьте, не занят ли он другим приложением.</string>
+    <string name="voice_failed">Не удалось распознать речь. Проверьте модель и попробуйте ещё раз.</string>
+    <string name="voice_download_error">Не удалось скачать модель. Проверьте соединение и свободное место.</string>
+    <string name="voice_system">Диктовать через Android</string>
+    <string name="voice_system_hint">Системная служба может передавать звук в сеть.</string>
+    <string name="voice_no_service">На телефоне нет службы голосового ввода Android.</string>
+    <string name="voice_delete">Удалить модель</string>
+    <string name="voice_delete_question">Удалить TinyASR с телефона?</string>
+    <string name="voice_delete_detail">Черновики сохранятся. Для локальной диктовки потребуется снова скачать модель.</string>
+</resources>

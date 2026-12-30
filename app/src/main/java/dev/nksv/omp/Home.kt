@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 package dev.nksv.omp
 
+import androidx.compose.ui.res.stringResource
+
 import android.content.*
 import android.content.res.Configuration
 import android.net.Uri
@@ -61,43 +63,35 @@ import kotlin.math.*
  val keyboard=LocalSoftwareKeyboardController.current
  val focus=LocalFocusManager.current
  val open:()->Unit={keyboard?.hide();focus.clearFocus();scope.launch{drawer.open()};Unit}
- val close:()->Unit={scope.launch{drawer.close()};Unit}
- val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{u->vm.attach(u)}}
- val photo=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{u->vm.attach(u)}}
- val speech=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){res->
-  val voice=res.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-  if(!voice.isNullOrBlank())vm.updateDraft((vm.draft+" "+voice).trim())
- }
- val dictate:()->Unit={
-  runCatching {speech.launch(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))}
-    .onFailure{vm.toast("Голосовой ввод недоступен. Можно использовать микрофон клавиатуры.")};Unit
- }
- val importer:()->Unit={pick.launch(arrayOf("*/*"))}
+ val close:()->Unit={keyboard?.hide();focus.clearFocus();scope.launch{drawer.close()};Unit}
+ val pick=rememberImport(vm)
+ val systemVoice=rememberSystemVoice(vm)
+ val dictate:()->Unit={keyboard?.hide();focus.clearFocus();vm.sheet=PocketSheet.Dictate}
+ val importer:()->Unit={pick("*/*")}
  val visibleIme=WindowInsets.ime.getBottom(LocalDensity.current)>0
- BackHandler(vm.panel!=""||vm.tab!=0||vm.filter.isNotEmpty()||drawer.isOpen){
+ BackHandler(vm.panel!=PocketPanel.None||vm.tab!=Tabs.Chat){
   when{
-   drawer.isOpen->close()
-   vm.panel.isNotEmpty()->vm.panel=""
-   vm.tab==3&&vm.projectPage!=null->vm.projectPage=null
-   vm.filter.isNotEmpty()->vm.filter=""
-   else->vm.tab=0
+   vm.panel!=PocketPanel.None->vm.panel=PocketPanel.None
+   vm.tab==Tabs.Projects&&vm.projectPage!=null->vm.projectPage=null
+   else->vm.tab=Tabs.Chat
   }
  }
  Surface(Modifier.fillMaxSize(),color=Ground){
- ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet.isEmpty(),scrimColor=Color.Black.copy(.48f),drawerContent={Drawer(vm,close)}){
+ ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawer.isOpen||drawer.targetValue==DrawerValue.Open,close)}){
   PageBackground{
    // The appearance panel draws to the edge and reserves the last inset inside its scroll area.
    val safe=WindowInsets.safeDrawing
-   val bounds=if(vm.panel=="appearance")safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top) else safe
-   Box(Modifier.fillMaxSize().windowInsetsPadding(bounds)){
-    PocketScaffold(vm,!visibleIme&&vm.panel.isEmpty()){panel,tab->
+   val bounds=if(vm.panel==PocketPanel.Appearance)safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top) else safe
+   val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
+   Box(Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
+    PocketScaffold(vm,!visibleIme&&vm.panel==PocketPanel.None,open){panel,tab->
     when{
-     panel=="appearance"->AppearancePanel(vm)
-     panel=="agent"->AgentSettings(vm)
-     panel=="files"->FilesPage(vm,importer)
-     tab==1->Providers(vm,open)
-     tab==2->Settings(vm,open)
-     tab==3->Projects(vm,open)
+     panel==PocketPanel.Appearance->AppearancePanel(vm)
+     panel==PocketPanel.Agent->AgentSettings(vm)
+     panel==PocketPanel.Files->FilesPage(vm,importer)
+     tab==Tabs.Providers->Providers(vm,open)
+     tab==Tabs.Settings->Settings(vm,open)
+     tab==Tabs.Projects->Projects(vm,open)
      else->Chat(vm,open,dictate)
     }
     }
@@ -105,119 +99,87 @@ import kotlin.math.*
   }
  }
  }
+ // Dispatch Back to the visible drawer before any search UI underneath it.
+ BackHandler(drawer.isOpen){close()}
  key(vm.sheet){
  when(vm.sheet){
-  "models"->Models(vm)
-  "runs"->RunSheet(vm)
-  "project"->ProjectEditor(vm)
-  "access"->AccessSheet(vm)
-  "search"->SearchSheet(vm)
-  "shortcuts"->AgentShortcuts(vm)
-  "forgetMemory"->Confirm("Очистить память OMP?","Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","Очистить",{vm.sheet=""}){vm.clearMemory()}
-  "connection"->ConnectionSheet(vm)
-  "runtime"->RuntimeSheet(vm)
-  "add"->Sheet(vm,""){
-   Column(Modifier.verticalScroll(rememberScrollState())){
-    SearchItem(vm)
-    Item(R.drawable.ic_zap,"Команды и Magic Words",arrow=false){vm.sheet="shortcuts"}
-    if(vm.editing&&vm.approval==Approval.Full){
-     Item(R.drawable.ic_alert_triangle,"Полный доступ","Команды и изменения без подтверждения",tint=Alarm){vm.sheet="access"}
-    }else Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
-    Item(R.drawable.ic_image,"Фото",arrow=false){vm.sheet="";photo.launch(arrayOf("image/*"))}
-    Item(R.drawable.ic_paperclip,"Файлы",arrow=false){vm.sheet="";importer()}
-    Item(R.drawable.ic_folder_open,"Файлы проекта",arrow=false){vm.sheet="";vm.panel="files"}
-    Item(R.drawable.ic_layers,"Провайдеры",arrow=false){vm.sheet="";vm.tab=1}
-   }
-  }
-  "menu"->ChatMenu(vm)
-  "rename"->Rename(vm)
-  "steps"->Steps(vm)
-  "file"->FilePreview(vm)
-  "about"->About(vm)
-  "catalog"->Catalog(vm)
+  PocketSheet.None->Unit
+  PocketSheet.Models->Models(vm)
+  PocketSheet.Runs->RunSheet(vm)
+  PocketSheet.Project->ProjectEditor(vm)
+  PocketSheet.Access->AccessSheet(vm)
+  PocketSheet.Search->SearchSheet(vm)
+  PocketSheet.Shortcuts->AgentShortcuts(vm)
+  PocketSheet.ForgetMemory->Confirm("Очистить память OMP?","Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","Очистить",{vm.sheet=PocketSheet.None}){vm.clearMemory()}
+  PocketSheet.Connection->ConnectionSheet(vm)
+  PocketSheet.Runtime->RuntimeSheet(vm)
+  PocketSheet.Add->AddSheet(vm,pick)
+  PocketSheet.Voice,PocketSheet.Dictate->VoiceSheet(vm,systemVoice)
+  PocketSheet.Menu->ChatMenu(vm)
+  PocketSheet.Rename->Rename(vm)
+  PocketSheet.Steps->Steps(vm)
+  PocketSheet.File->FilePreview(vm)
+  PocketSheet.About->About(vm)
+  PocketSheet.Catalog->Catalog(vm)
  }
  }
  vm.pendingDelete?.let{d->
   val details=if(d.projectId==null)"История и локальные файлы будут удалены." else "Общие файлы проекта сохранятся."
   Confirm("Удалить чат?","«${d.pretty}». $details","Удалить",{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
  }
- if(vm.tab==0&&vm.panel.isEmpty()&&vm.sheet.isEmpty()&&!drawer.isOpen&&vm.activeRun?.deferred==false){
+ if(vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.sheet==PocketSheet.None&&!drawer.isOpen&&vm.activeRun?.deferred==false){
   vm.pending?.let{j->key(vm.active.id,j){RequestSheet(vm,j)}}
  }
  }
 }
-@Composable private fun Drawer(vm:Pocket,close:()->Unit){
- var query by remember{mutableStateOf("")}
- var search by remember{mutableStateOf(false)}
- ModalDrawerSheet(Modifier.fillMaxWidth(.86f).widthIn(max=386.dp),drawerContainerColor=Panel,drawerShape=RoundedCornerShape(topEnd=26.dp,bottomEnd=26.dp)){
-  Column(Modifier.padding(horizontal=14.dp).fillMaxSize()){
-   Spacer(Modifier.height(13.dp))
-   destinations.forEach{dest->
-    Row(Modifier.fillMaxWidth().padding(vertical=1.dp).clip(rounded(25)).background(if(vm.tab==dest.tab&&vm.panel=="")Surface2 else Color.Transparent)
-     .clickable(onClick=touch{vm.tab=dest.tab;vm.projectPage=null;vm.panel="";close()}).padding(horizontal=14.dp).heightIn(min=48.dp),
-      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(17.dp)){
-     Glyph(dest.icon);Text(dest.title,fontSize=16.sp,fontWeight=Medium,color=Ink)
-    }
-   }
-   HorizontalDivider(Modifier.padding(vertical=15.dp,horizontal=9.dp),color=LineColor)
-   if(search)Field(query,"Поиск в истории",R.drawable.ic_search){query=it}
-   val chats=vm.chats.filter{c->c.pretty.contains(query,true)||c.lines.any{it.body.contains(query,true)}}
-   LazyColumn(Modifier.weight(1f)){
-    for(pinned in listOf(true,false)){
-     val group=chats.filter{it.pinned==pinned}
-     if(group.isNotEmpty()){
-      item{Text(if(pinned)"Закреплённое" else "Чаты",fontWeight=Medium,color=Ink,fontSize=15.sp,modifier=Modifier.padding(13.dp,13.dp))}
-      items(group,key={it.id}){chat->
-       Row(Modifier.fillMaxWidth().clip(rounded(16)).background(if(vm.active.id==chat.id)Surface2 else Color.Transparent)
-        .combinedClickable(onClick={vm.open(chat);close()},onLongClick={if(!vm.importing){vm.open(chat);close();vm.sheet="menu"}})
-        .heightIn(min=48.dp).padding(12.dp,5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-         if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,17)
-         Column(Modifier.weight(1f)){
-          Text(chat.pretty,color=Ink,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-          vm.projects.find{it.id==chat.projectId}?.let{Text(it.name,color=Muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
-         }
-         vm.runs[chat.id]?.let{RunIndicator(it)}
-       }
-      }
-     }
-    }
-    if(chats.isEmpty())item{Text(if(search)"Совпадений нет" else "Здесь появятся ваши чаты",color=Quiet,fontSize=14.sp,modifier=Modifier.padding(14.dp))}
-   }
-   Row(Modifier.fillMaxWidth().padding(bottom=12.dp,top=8.dp),verticalAlignment=Alignment.CenterVertically){
-    Row(Modifier.clip(CircleShape).background(Blue).clickable(onClick=touch{vm.newChat();close()}).padding(horizontal=14.dp).height(49.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     Glyph(R.drawable.ic_square_pen,OnBlue,19);Text("Новый чат",color=OnBlue,fontWeight=Medium,fontSize=14.sp)
-    }
-    Spacer(Modifier.weight(1f))
-    Round(R.drawable.ic_search,"Найти чат"){search=!search;query=""}
-   }
-  }
- }
-}
-
 @Composable private fun RuntimeStatus(vm:Pocket){
  val s=vm.setup
  val status=when{
   s.error.isNotBlank()->Alarm
-  !s.ready||vm.busy||vm.engine.updates.busy->Color(0xFFFF982E)
+  !s.ready||vm.busy||vm.engine.updates.busy->Blue
   else->Mint
  }
  val label=when{
   vm.engine.updates.busy->"Обновление"
   vm.busy->vm.busyLabel
+  !s.ready&&s.percent>0->"${s.label} · ${s.percent}%"
   else->s.label
  }
- Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{vm.sheet="runtime"})
-  .semantics{stateDescription=label}.padding(horizontal=16.dp,vertical=18.dp),
+ Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
+  .padding(horizontal=16.dp,vertical=12.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   Wordmark(Modifier.width(75.dp))
   Dot(status,8)
-  Spacer(Modifier.weight(1f))
-  Text("Среда OMP",fontSize=14.sp,color=Muted)
+  Column(Modifier.weight(1f)){
+   Text("Среда OMP",fontSize=15.5.sp,lineHeight=20.sp,fontWeight=Medium,color=Ink)
+   Text(label,fontSize=13.sp,lineHeight=18.sp,color=if(s.error.isNotBlank())Alarm else Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
+  }
   Glyph(R.drawable.ic_chevron_right,Muted,17)
  }
 }
 
 private class Setting(val keywords:String,val draw:@Composable ()->Unit)
+
+@Composable private fun NotificationSetting(vm:Pocket){
+ val manager=remember(vm){vm.ctx.getSystemService(android.app.NotificationManager::class.java)}
+ val enabled=remember(manager,vm.notificationRevision){manager.areNotificationsEnabled()}
+ val launch=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){vm.notificationRevision++}
+ Item(R.drawable.ic_clock,"Уведомления",extra=if(enabled)"Включены" else "Выключены"){
+  runCatching{
+   launch.launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,vm.ctx.packageName))
+  }.recoverCatching{
+   launch.launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",vm.ctx.packageName,null)))
+  }.onFailure{vm.toast(vm.ctx.getString(R.string.nav_notifications_hint))}
+ }
+}
+
+private val whitespace=Regex("\\s+")
+private fun String.searchable()=lowercase().replace('ё','е')
+internal fun settingMatches(keywords:String,query:String):Boolean{
+ val haystack=keywords.searchable()
+ return query.trim().searchable().split(whitespace).all{it in haystack}
+}
 
 @Composable private fun Settings(vm:Pocket,drawer:()->Unit){
  var query by remember{mutableStateOf("")}
@@ -228,30 +190,30 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
   listOf(
    listOfNotNull(
     Setting("Среда OMP на телефоне обновление"){RuntimeStatus(vm)},
-    if(vm.busy)Setting("Активные задачи"){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet="runs"}} else null
+    if(vm.busy)Setting("Активные задачи"){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet=PocketSheet.Runs}} else null
    ),
    listOf(
-    Setting("Оформление тема палитра акцент шрифт стиль материал стекло фон анимации размер текста"){
-     Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel="appearance"}
+    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение"){
+     Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel=PocketPanel.Appearance}
     },
-    Setting("Уведомления"){
-     val manager=vm.ctx.getSystemService(android.app.NotificationManager::class.java)
-     Item(R.drawable.ic_clock,"Уведомления",extra=if(manager.areNotificationsEnabled())"Включены" else "Выключены"){
-      vm.ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,vm.ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-     }
-    },
-    Setting("Виброотклик"){Item(R.drawable.ic_vibrate,"Виброотклик",toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
+    Setting("Уведомления оповещения разрешения Android"){NotificationSetting(vm)},
+    Setting("Виброотклик вибрация тактильный"){Item(R.drawable.ic_vibrate,"Виброотклик",toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
    ),
    listOf(
     Setting("Агент OMP память правила Magic Words контекст субагенты"){
-     Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel="agent"}
+     Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel=PocketPanel.Agent}
     },
-    Setting("Поиск в интернете веб search ChatGPT Codex Exa DuckDuckGo Parallel Firecrawl Brave Tavily Kagi"){SearchItem(vm)},
-    Setting("Доступ к командам изменения подтверждение ручной авто полный"){
-     Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet="access"}
+    Setting("Поиск в интернете веб search ChatGPT Codex "+SearchService.entries.joinToString(" "){it.title}){SearchItem(vm)},
+    Setting("Доступ к командам изменения чтение подтверждение вручную ручной авто полный разрешения"){
+     val full=vm.editing&&vm.approval==Approval.Full
+     Item(if(full)R.drawable.ic_alert_triangle else R.drawable.ic_shield_check,"Доступ к командам",
+      tint=if(full)Alarm else Ink,extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet=PocketSheet.Access}
     }
    ),
    listOf(
+    Setting("Голосовой ввод диктовка микрофон распознавание речи звук TinyASR Telegram Android"){
+     Item(R.drawable.ic_mic,stringResource(R.string.voice_title),stringResource(R.string.nav_voice_detail)){vm.sheet=PocketSheet.Voice}
+    },
     Setting("Рассуждения пояснения модели"){
      Item(R.drawable.ic_brain,"Рассуждения","Показывать и сохранять пояснения модели в новых ответах",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
     },
@@ -261,17 +223,19 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
     Setting("Расход токенов"){Item(R.drawable.ic_activity,"Расход токенов",toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}}
    ),
    listOf(
-    Setting("Файлы проекта"){Item(R.drawable.ic_folder_open,"Файлы проекта",vm.project?.name?:vm.active.pretty){vm.panel="files"}},
-    Setting("Провайдеры подключения"){Item(R.drawable.ic_layers,"Провайдеры",extra=vm.accounts.size.toString()){vm.tab=1}},
-    Setting("Модель"){Item(R.drawable.ic_brain,"Модель",extra=vm.current?.name?:"Выбрать"){vm.pickModels()}},
-    Setting("Каталог моделей"){Item(R.drawable.ic_book_open,"Каталог моделей",extra=vm.models.size.toString()){vm.sheet="catalog"}}
+    Setting("Файлы проекта"){Item(R.drawable.ic_folder_open,"Файлы проекта",vm.project?.name?:vm.active.pretty){vm.panel=PocketPanel.Files}},
+    Setting("Провайдеры подключения ключ API сервер OAuth аккаунт подписка "+vendors.joinToString(" "){it.name}){
+     Item(R.drawable.ic_layers,"Провайдеры",extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_connect) else vm.accounts.size.toString()){vm.tab=Tabs.Providers}
+    },
+    Setting("Модель"){Item(R.drawable.ic_brain,"Модель",extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_disconnected) else vm.current?.name?:"Выбрать"){vm.pickModels()}},
+    Setting("Каталог моделей"){Item(R.drawable.ic_book_open,"Каталог моделей",extra=vm.models.size.toString()){vm.sheet=PocketSheet.Catalog}}
    ),
-   listOf(Setting("О приложении версия лицензии"){Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet="about"}})
+   listOf(Setting("О приложении версия лицензии"){Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet=PocketSheet.About}})
   )
  }
  val filtered=remember(query,sections){
   val word=query.trim()
-  if(word.isEmpty())sections else sections.mapNotNull{group->group.filter{it.keywords.contains(word,true)}.ifEmpty{null}}
+  if(word.isEmpty())sections else sections.mapNotNull{group->group.filter{settingMatches(it.keywords,word)}.ifEmpty{null}}
  }
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
   Row(Modifier.fillMaxWidth().padding(18.dp,9.dp),verticalAlignment=Alignment.CenterVertically){
@@ -282,7 +246,7 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
     Box(Modifier.weight(1f).focusRequester(focus)){Field(query,"Поиск в настройках"){query=it}}
     LaunchedEffect(Unit){focus.requestFocus()}
    }else{
-    Round(R.drawable.ic_align_left,"Меню",onTap=drawer)
+    Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
     Text("Настройки",Modifier.weight(1f).semantics{heading()},textAlign=TextAlign.Center,fontSize=18.sp,fontWeight=Medium,color=Ink)
     Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
    }
@@ -309,6 +273,12 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
 
 @Composable fun RuntimeSheet(vm:Pocket){
  val s=vm.setup
+ val image by produceState<Pair<String?,Long?>>(null to null,vm.engine,s.ready){
+  value=withContext(Dispatchers.IO){vm.engine.imageDetails()}
+ }
+ val version by produceState(BUNDLED_OMP,vm.engine,s.ready,vm.engine.updates.version){
+  value=withContext(Dispatchers.IO){runCatching{vm.engine.ompVersion}.getOrDefault(BUNDLED_OMP)}
+ }
  Sheet(vm,"Среда OMP"){
   Column(Modifier.verticalScroll(rememberScrollState())){
    Row(Modifier.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -318,9 +288,11 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
    if(!s.ready && s.error.isBlank())LinearProgressIndicator(progress={s.percent/100f},modifier=Modifier.fillMaxWidth())
    if(s.error.isNotBlank())SelectionContainer{Text(s.error,color=Alarm,fontSize=13.sp,lineHeight=18.sp)}
    Section("Компоненты")
-   Text("OMP ${vm.engine.ompVersion}   /   Alpine 3.24.2   /   ${vm.engine.arch.label}\nBash, Git и curl",fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
+   val alpine="Alpine ${image.first?:BuildConfig.ALPINE_VERSION}"
+   Text("OMP $version   /   $alpine   /   ${vm.engine.arch.label}\nBash, Git и curl",fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
    Spacer(Modifier.height(14.dp))
-   Text("Образ занимает около 386 МБ после распаковки. После задачи OMP завершает работу. История и файлы остаются на устройстве.",color=Muted,fontSize=14.sp,lineHeight=20.sp)
+   val size=image.second?.let{stringResource(R.string.nav_runtime_size,android.text.format.Formatter.formatShortFileSize(vm.ctx,it))+" "}.orEmpty()
+   Text(size+stringResource(R.string.nav_runtime_storage),color=Muted,fontSize=14.sp,lineHeight=20.sp)
    Spacer(Modifier.height(20.dp))
    if(s.ready)UpdateControls(vm)
    var reset by remember{mutableStateOf(false)}
@@ -350,20 +322,28 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
 }
 @Composable fun Catalog(vm:Pocket){
  var search by remember{mutableStateOf("")}
- val models=remember(search,vm.models){vm.models.filter{it.key.contains(search,true)||it.name.contains(search,true)||vendor(it.source).matchesProvider(search)}}
+ val term=search.trim()
+ val models=remember(term,vm.models){vm.models.filter{it.key.contains(term,true)||it.name.contains(term,true)||vendor(it.source).matchesProvider(term)}}
  Sheet(vm,"Каталог моделей"){
   Field(search,"Название или ID",R.drawable.ic_search){search=it}
   Text(nameFor(models.size),color=Muted,fontSize=13.sp,modifier=Modifier.padding(vertical=13.dp))
+  if(models.isEmpty())Message(stringResource(R.string.nav_no_models),stringResource(R.string.nav_model_hint))
   LazyColumn(Modifier.heightIn(max=(LocalConfiguration.current.screenHeightDp*.59).dp)){
    items(models,key={it.key}){m->
     val v=vendor(m.source)
-    Row(Modifier.fillMaxWidth().clip(rounded(16)).clickable(onClick=touch{if(v.id in vm.accounts)vm.select(m,"inherit")else vm.prefsFor(v)}).padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    val connected=v.id in vm.accounts
+    val favorite=m.key in vm.favourites
+    Row(Modifier.fillMaxWidth().clip(rounded(16))
+     .clickable(role=Role.Button,onClickLabel=stringResource(if(connected)R.string.choose_model else R.string.nav_connect_provider),
+      onClick=touch{if(connected)vm.select(m,"inherit")else vm.prefsFor(v)})
+     .padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
      Brand(v,38)
      Column(Modifier.weight(1f)){
       Text(m.name,fontSize=15.sp,color=Ink,maxLines=2,overflow=TextOverflow.Ellipsis)
       Text(v.name+"  ·  "+m.detail,fontSize=12.sp,lineHeight=16.sp,color=Muted)
      }
-     Round(R.drawable.ic_star,"Избранное",Color.Transparent,if(m.key in vm.favourites)Color(0xFFFFCF78) else Quiet,40,18){vm.favorite(m)}
+     val action=if(favorite)R.string.nav_unfavorite else R.string.nav_favorite
+     Round(R.drawable.ic_star,stringResource(action,m.name),if(favorite)Bubble else Color.Transparent,if(favorite)Blue else Quiet,40,18){vm.favorite(m)}
     }
    }
   }

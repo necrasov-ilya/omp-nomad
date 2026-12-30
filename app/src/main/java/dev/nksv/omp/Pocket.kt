@@ -2,11 +2,8 @@ package dev.nksv.omp
 
 import android.app.*
 import android.content.*
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Base64
 import android.widget.Toast
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
@@ -18,8 +15,30 @@ import java.nio.file.Files
 class PocketApp:Application(){
  val vm by lazy { Pocket(this) }
 }
-data class Attachment(val name:String,val image:Boolean=false)
-fun safeFile(name:String)=name.replace(Regex("""[^\p{L}\p{N}_. -]"""),"_").take(110).trim().trim('.').ifBlank{"document.txt"}
+// Keep only file names relative to this chat’s workspace. The imported bytes already live there.
+private fun SharedPreferences.draftAttachments(id:String):List<Attachment>{
+ val raw=getString("draftFiles.$id",null)?:return emptyList()
+ return runCatching{JSONArray(raw).readFiles()}.getOrDefault(emptyList())
+}
+private fun SharedPreferences.Editor.storeDraft(id:String,text:String,files:List<Attachment>)=apply{
+ if(text.isEmpty())remove("draft.$id") else putString("draft.$id",text)
+ if(files.isEmpty())remove("draftFiles.$id")
+ else putString("draftFiles.$id",files.asFiles().toString())
+}
+private const val DraftDelayMs=300L
+private const val ServerContextKey="server.contextWindow"
+private const val ServerReplyKey="server.maxTokens"
+private val unsafeName=Regex("""[^\p{L}\p{N}_. -]""")
+private const val NameByteLimit=240 // Reserve space for the collision prefix on 255-byte file systems.
+private const val NameCharLimit=110
+fun safeFile(name:String):String{
+ val safe=name.replace(unsafeName,"_").trim{it.isWhitespace()||it=='.'}.ifBlank{"document.txt"}
+ val ext=safe.substringAfterLast('.',"").takeIf{it.length in 1..16}?.let{".$it"}.orEmpty()
+ var stem=safe.dropLast(ext.length).take(NameCharLimit-ext.length)
+ val remaining=NameByteLimit-ext.toByteArray().size
+ while(stem.toByteArray().size>remaining)stem=stem.dropLast(1)
+ return stem.dropLastWhile{it.isHighSurrogate()}.trimEnd()+ext
+}
 fun validBase(text:String):Boolean=runCatching{
  val u=URI(text)
  val h=u.host?.lowercase()?:return@runCatching false
@@ -40,7 +59,7 @@ class Pocket(val ctx:Context){
  internal fun chooseSearch(choice:SearchChoice){
   prefs.edit().putString("webSearch",choice.encode()).apply()
   search=choice
-  sheet=""
+  sheet=PocketSheet.None
  }
  internal fun saveSearchKey(service:SearchService,secret:String,choice:SearchChoice?,after:(String?)->Unit){
   scope.launch{
@@ -81,15 +100,15 @@ class Pocket(val ctx:Context){
  var tactile by mutableStateOf(prefs.getBoolean("touch",true))
  var showSteps by mutableStateOf(prefs.getBoolean("steps",false))
  var showStats by mutableStateOf(prefs.getBoolean("stats",true))
- var tab by mutableIntStateOf(0)
- var panel by mutableStateOf("")
- private var currentSheet by mutableStateOf("")
- var sheet:String
+ internal var tab by mutableStateOf(Tabs.Chat)
+ internal var panel by mutableStateOf(PocketPanel.None)
+ private var currentSheet by mutableStateOf(PocketSheet.None)
+ internal var sheet:PocketSheet
   get()=currentSheet
   set(value){
    // A system Back, swipe or notification can replace the sheet without its close callback.
    // Starting the provider's browser leaves the sheet in place.
-   if(currentSheet=="connection"&&value!="connection")oauth.cancel()
+   if(currentSheet==PocketSheet.Connection&&value!=PocketSheet.Connection)oauth.cancel()
    currentSheet=value
   }
  var picked by mutableStateOf(vendors.first())
@@ -100,21 +119,28 @@ class Pocket(val ctx:Context){
  internal fun openJournal(line:Line,step:Int=-1){
   pickedLine=line
   journalStep=step
-  sheet="steps"
+  sheet=PocketSheet.Steps
  }
  var file by mutableStateOf<File?>(null)
  var filesKey by mutableIntStateOf(0)
  var filtering by mutableStateOf(false)
  var filter by mutableStateOf("")
  var chats by mutableStateOf<List<ThreadData>>(emptyList())
- var projects by mutableStateOf(JSONArray(prefs.getString("projects","[]")).objects(Project::read));private set
+ var projects by mutableStateOf(savedProjects(prefs.getString("projects",null)));private set
  var projectPage by mutableStateOf<String?>(null)
  var editingProject by mutableStateOf<Project?>(null)
  val project get()=projects.find{it.id==active.projectId}
  var active by mutableStateOf(ThreadData())
- var draft by mutableStateOf("")
- var attachments by mutableStateOf<List<Attachment>>(emptyList())
- private val draftFiles=mutableMapOf<String,List<Attachment>>()
+ var draft by mutableStateOf("");private set
+ private var draftJob:Job?=null
+ private var draftFiles by mutableStateOf<List<Attachment>>(emptyList())
+ var attachments:List<Attachment>
+  get()=draftFiles
+  set(value){
+   if(value==draftFiles)return
+   draftFiles=value
+   saveDraft()
+  }
  internal val runs=mutableStateMapOf<String,LiveRun>()
  internal val activeRun get()=runs[active.id]
  val activeBusy get()=activeRun!=null
@@ -141,30 +167,33 @@ class Pocket(val ctx:Context){
  val home get()=engine.folder(active.workspaceId)
  val server get()=prefs.getString("server","").orEmpty()
  val customIds get()=prefs.getString("ids","").orEmpty().lines().filter{it.isNotBlank()}
+ val customLimits get()=ServerLimits.parse(prefs.getString(ServerContextKey,null),prefs.getString(ServerReplyKey,null))?:ServerLimits()
  fun toast(s:String){Toast.makeText(ctx,s.take(260),Toast.LENGTH_LONG).show()}
  fun boot(){
   if(readyUi)return
   readyUi=true
+  val initialId=active.id
   load=scope.launch{
    val (m,c)=withContext(disk){
+    clearOldExports(ctx)
     val stored=loginRoutes.flatMap{route->
-     prefs.getString("models.${route.id}",null)?.let{JSONArray(it).readModels().filter{m->m.source==route.id}}.orEmpty()
+     savedModels(prefs.getString("models.${route.id}",null),route.id)
     }
     (catalog(ctx)+stored) to archive.read()
    }
    models=m
    accounts=accounts+m.mapNotNull{loginBySource[it.source]?.id}
    reloadCustom()
-   chats=c
-   val last=prefs.getString("last",null)
-   if(active.lines.isEmpty()&&draft.isBlank()){
-    val lastProject=prefs.getString("lastProject",null)?.takeIf{id->projects.any{it.id==id}}
-    active=c.firstOrNull{it.id==last}?:runCatching{ThreadData(id=java.util.UUID.fromString(last).toString(),projectId=lastProject)}.getOrDefault(active)
-   }
-   if(draft.isBlank())draft=prefs.getString("draft."+active.id,"").orEmpty()
-   val had=c.firstOrNull{it.id==last}
+   chats=(chats+c).distinctBy{it.id}.sortedByDescending{it.time}
    if(server.isNotBlank())accounts=accounts+customVendor.id
-   if(had!=null)restoreSelection(had)
+   if(active.id==initialId&&active.lines.isEmpty()&&draft.isEmpty()&&attachments.isEmpty()&&!importing){
+    val last=prefs.getString("last",null)
+    val lastProject=prefs.getString("lastProject",null)?.takeIf{id->projects.any{it.id==id}}
+    val saved=chats.firstOrNull{it.id==last}
+    active=saved?:runCatching{ThreadData(id=java.util.UUID.fromString(last).toString(),projectId=lastProject)}.getOrDefault(active)
+    readDraft()
+    if(saved!=null)restoreSelection(saved)
+   }
   }
   prepare()
  }
@@ -177,7 +206,8 @@ class Pocket(val ctx:Context){
   }
  }
  fun reloadCustom(){
-  models=models.filter{it.source!=customVendor.id}+customIds.map{Model(customVendor.id,it,it,65536)}
+  val limits=customLimits
+  models=models.filter{it.source!=customVendor.id}+customIds.map{Model(customVendor.id,it,it,limits.contextWindow)}
  }
  fun toggle(pref:String,on:Boolean){
   when(pref){
@@ -210,11 +240,11 @@ class Pocket(val ctx:Context){
   this.models=this.models.filterNot{it.source==route.id}+models
   accounts=if(connected)accounts+route.id else accounts-route.id
   clearMissingSelection()
-  if(sheet=="connection"&&picked.id==route.id){
-   if(connected)pickModels(route.id) else sheet=""
+  if(sheet==PocketSheet.Connection&&picked.id==route.id){
+   if(connected)pickModels(route.id) else sheet=PocketSheet.None
   }
  }
- fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,after:(String?)->Unit){
+ fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,limits:ServerLimits=customLimits,after:(String?)->Unit){
   scope.launch{
    try{
     if(v==customVendor&&!forget) {
@@ -226,14 +256,19 @@ class Pocket(val ctx:Context){
     require(secret.none{it.isISOControl()}){"Проверьте ключ"}
     withContext(disk){
      if(forget||secret.isNotBlank()||replacing)vault.write(v.id,if(forget)"" else secret)
-     if(v==customVendor)check(prefs.edit().putString("server",if(forget)"" else base)
-      .putString("ids",if(forget)"" else ids.joinToString("\n")).commit())
+     if(v==customVendor){
+      val edit=prefs.edit()
+      if(forget)edit.remove("server").remove("ids").remove(ServerContextKey).remove(ServerReplyKey)
+      else edit.putString("server",base).putString("ids",ids.joinToString("\n"))
+       .putString(ServerContextKey,limits.contextWindow.toString()).putString(ServerReplyKey,limits.maxTokens.toString())
+      check(edit.commit())
+     }
     }
     if(v==customVendor)reloadCustom()
     accounts=if(forget)accounts-v.id else accounts+v.id
     clearMissingSelection()
     after(null)
-    if(forget)sheet="" else pickModels(v.id)
+    if(forget)sheet=PocketSheet.None else pickModels(v.id)
    }catch(e:Exception){after(e.message?:"Не удалось сохранить подключение")}
   }
  }
@@ -247,19 +282,104 @@ class Pocket(val ctx:Context){
   recent=(listOf(m.key)+recent).distinct().take(12)
   prefs.edit().putString("chosen",chosen).putString("effort",lvl).putString("recent",recent.joinToString("\n")).apply()
   if(active.lines.isNotEmpty()||chats.any{it.id==active.id})replace(active.copy(model=chosen,level=effort))
-  sheet="";panel="";tab=0
+  sheet=PocketSheet.None;panel=PocketPanel.None;tab=Tabs.Chat
  }
  fun prefsFor(v:Vendor){
   if(v.id!=picked.id)oauth.cancel()
-  picked=v;sheet="connection"
+  picked=v;sheet=PocketSheet.Connection
  }
  fun pickModels(source:String=""){
-  if(accounts.isEmpty()){panel="";sheet="";tab=1;return}
-  pickerSource=source;sheet="models"
+  if(accounts.isEmpty()){panel=PocketPanel.None;sheet=PocketSheet.None;tab=Tabs.Providers;return}
+  pickerSource=source;sheet=PocketSheet.Models
  }
  fun updateDraft(text:String){
-  draft=text.take(70000)
-  prefs.edit().putString("last",active.id).putString("lastProject",active.projectId).putString("draft."+active.id,draft).apply()
+  draft=text.take(DraftLimit)
+  // Avoid rewriting all preferences for every keystroke. A chat change or onStop flushes immediately.
+  draftJob?.cancel()
+  draftJob=scope.launch{delay(DraftDelayMs);draftJob=null;saveDraft()}
+ }
+ private fun readDraft(){
+  draft=prefs.getString("draft."+active.id,"").orEmpty()
+  draftFiles=prefs.draftAttachments(active.id)
+ }
+ private fun saveDraft(){
+  draftJob?.cancel();draftJob=null
+  prefs.edit().putString("last",active.id).putString("lastProject",active.projectId)
+   .storeDraft(active.id,draft,draftFiles).apply()
+ }
+ internal fun flushDraft(){
+  if(draftJob!=null)saveDraft()
+ }
+ fun insertRequest(row:Line){
+  if(importing){toast(ctx.getString(R.string.import_wait));return}
+  val index=active.lines.indexOfLast{it.id==row.id}
+  if(index<=0)return
+  val user=active.lines.subList(0,index).lastOrNull{it.who=="user"}?:return
+  val (text,files)=user.requestParts()
+  val combined=(attachments+files).distinctBy{it.name}
+  val merged=when{
+   text.isBlank()||text==draft->draft
+   draft.isEmpty()->text
+   else->draft+"\n"+text
+  }
+  if(combined.size>AttachmentLimit){toast(ctx.getString(R.string.draft_limit_files,AttachmentLimit));return}
+  if(merged.length>DraftLimit){toast(ctx.getString(R.string.draft_limit_insert));return}
+  draft=merged;draftFiles=combined;saveDraft()
+  filtering=false;filter="";goBottom++
+ }
+ internal fun acceptSharedText(text:String){
+  scope.launch{
+   // On a cold share the last chat and its draft may still be loading.
+   load?.join()
+   if(draft!=text&&text.isNotBlank()){
+    val merged=if(draft.isEmpty())text else draft+"\n"+text
+    if(merged.length>DraftLimit)toast(ctx.getString(R.string.draft_limit_share))
+    else {updateDraft(merged);flushDraft()}
+   }
+   tab=Tabs.Chat;panel=PocketPanel.None;sheet=PocketSheet.None
+  }
+ }
+ // Android can reclaim this process while its document or voice picker is open.
+ internal fun externalInputOwner():String{
+  if(load?.isActive==true&&draft.isEmpty()&&attachments.isEmpty())
+   prefs.getString("last",null)?.let{return it}
+  saveDraft()
+  return active.id
+ }
+ internal fun acceptPickedFiles(chatId:String?,files:List<Uri>){
+  if(files.isEmpty())return
+  scope.launch{
+   load?.join()
+   if(active.id==chatId)attach(files)
+   else toast(ctx.getString(R.string.import_chat_changed))
+  }
+ }
+ internal fun acceptSystemVoice(chatId:String,text:String){
+  scope.launch{
+   load?.join()
+   appendDictation(chatId,text)
+  }
+ }
+ fun appendDictation(chatId:String,text:String):Boolean{
+  val phrase=text.trim()
+  if(phrase.isEmpty())return false
+  val here=active.id==chatId
+  if(!here&&chats.none{it.id==chatId}){
+   toast(ctx.getString(R.string.draft_voice_missing))
+   return false
+  }
+  val before=if(here)draft else prefs.getString("draft.$chatId","").orEmpty()
+  val merged=before+(if(before.isEmpty()||before.last().isWhitespace())"" else " ")+phrase
+  if(merged.length>DraftLimit){
+   toast(ctx.getString(R.string.draft_voice_full))
+   return false
+  }
+  if(here){updateDraft(merged);flushDraft()}
+  else {
+   prefs.edit().putString("draft.$chatId",merged).apply()
+   toast(ctx.getString(R.string.draft_voice_restored))
+  }
+  return true
  }
  fun replace(c:ThreadData){
   if(c.id==active.id)active=c
@@ -267,19 +387,18 @@ class Pocket(val ctx:Context){
   scope.launch(disk){runCatching{ archive.put(c) }.onFailure{scope.launch{toast("Не удалось сохранить историю")}}}
  }
  fun open(t:ThreadData){
-  if(importing&&active.id!=t.id){toast("Дождитесь добавления файла");return}
+  if(importing&&active.id!=t.id){toast(ctx.getString(R.string.import_wait));return}
   if(active.id!=t.id){
+   flushDraft()
    if(active.lines.isEmpty()&&(draft.isNotBlank()||attachments.isNotEmpty()))
     replace(active.copy(title=active.title.ifEmpty{"Черновик"},model=chosen,level=effort))
-   if(attachments.isNotEmpty())draftFiles[active.id]=attachments
    val chat=chats.firstOrNull{it.id==t.id}?:t
    active=runs[t.id]?.reply?.let(chat::withReply)?:chat
-   attachments=draftFiles.remove(t.id).orEmpty()
-   draft=prefs.getString("draft."+t.id,"").orEmpty()
+   readDraft()
    restoreSelection(chat)
   }
   activeRun?.deferred=false
-  filtering=false;filter="";sheet="";tab=0;panel="";goBottom++
+  filtering=false;filter="";sheet=PocketSheet.None;tab=Tabs.Chat;panel=PocketPanel.None;goBottom++
   prefs.edit().putString("last",t.id).putString("lastProject",t.projectId).apply()
  }
  fun newChat(projectId:String?=active.projectId)=open(ThreadData(projectId=projectId))
@@ -294,12 +413,12 @@ class Pocket(val ctx:Context){
   if(projects.any{it.id!=old?.id&&it.name.equals(title,true)}){toast("Проект с таким названием уже есть");return}
   val p=old?.copy(name=title)?:Project(title)
   if(old==null){
-   if(importing){toast("Дождитесь добавления файла");return}
+   if(importing){toast(ctx.getString(R.string.import_wait));return}
    if(!engine.folder(p.id).isDirectory){toast("Не удалось создать папку");return}
    saveProjects(listOf(p)+projects)
    newChat(p.id)
   }else saveProjects(projects.map{if(it.id==p.id)p else it})
-  sheet=""
+  sheet=PocketSheet.None
  }
  fun removeProject(project:Project){
   if(workspaceBusy(project.id)||importing){toast("Дождитесь завершения задания");return}
@@ -312,20 +431,22 @@ class Pocket(val ctx:Context){
   deleteWorkspace(project.id)
  }
  private fun resetActive(projectId:String?){
-  prefs.edit().remove("draft."+active.id).apply()
-  draft="";attachments=emptyList()
+  draftJob?.cancel();draftJob=null
+  prefs.edit().storeDraft(active.id,"",emptyList()).apply()
+  draft="";draftFiles=emptyList()
+  filtering=false;filter=""
   active=ThreadData(projectId=projectId)
   prefs.edit().putString("last",active.id).putString("lastProject",projectId).apply()
  }
  fun remove(t:ThreadData){
-  if(t.id in runs||importing)return
+  if(importing){toast(ctx.getString(R.string.import_wait));return}
+  if(t.id in runs)return
   if(active.id==t.id)resetActive(t.projectId)
   chats=chats.filter{it.id!=t.id}
   deleteSession(t)
  }
  private fun deleteSession(t:ThreadData){
-  draftFiles.remove(t.id)
-  prefs.edit().remove("draft."+t.id).apply()
+  prefs.edit().storeDraft(t.id,"",emptyList()).apply()
   scope.launch(disk){
    archive.delete(t.id)
    erase(File(engine.user,"chats/"+t.id))
@@ -343,7 +464,7 @@ class Pocket(val ctx:Context){
   if(busy)return
   val dir=File(engine.user,"memory/"+active.workspaceId)
   erase(dir)
-  sheet=""
+  sheet=PocketSheet.None
   toast(if(dir.exists())"Не удалось очистить память" else "Память этой папки очищена")
  }
  fun stop(){activeRun?.stop()}
@@ -356,56 +477,95 @@ class Pocket(val ctx:Context){
     .onFailure{run.pipe.cancel()}
   }
  }
- fun attach(uri:Uri){
-  if(importing)return
-  if(workspaceBusy(active.workspaceId)){toast("Дождитесь окончания работы с папкой");return}
+ fun attach(uri:Uri)=attach(listOf(uri))
+ fun attach(items:List<Uri>){
+  if(items.isEmpty()||importing)return
+  val room=AttachmentLimit-attachments.size
+  if(room<=0){toast(ctx.getString(R.string.import_full,AttachmentLimit));return}
+  if(workspaceBusy(active.workspaceId)){toast(ctx.getString(R.string.import_busy));return}
+  val selected=items.distinct()
+  val owner=active
   importing=true
-  val t=active
   scope.launch{
-   try {
-    val a=withContext(Dispatchers.IO){
-     val resolver=ctx.contentResolver
-     val name=safeFile(resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}?:"file.txt")
-     val dir=engine.folder(t.workspaceId)
-     var f=File(dir,name)
-     var i=0
-     while(f.exists()||Files.isSymbolicLink(f.toPath())){i++;f=File(dir,"$i-$name")}
-     try{
-      requireNotNull(resolver.openInputStream(uri)).use{src->f.outputStream().use{out->
-       val b=ByteArray(65536);var size=0
-       while(true){val n=src.read(b);if(n<0)break;size+=n;require(size<=25*1024*1024){"Файл больше 25 МБ"};out.write(b,0,n)}
-      }}
-     }catch(e:Exception){f.delete();throw e}
-     Attachment(f.name,resolver.getType(uri)?.startsWith("image/")==true)
+   val added=mutableListOf<Attachment>()
+   val errors=mutableListOf<String>()
+   try{
+    // Copy sequentially. A failed item must not roll back the other files or their chips.
+    for(uri in selected){
+     if(attachments.size>=AttachmentLimit)break
+     val item=try{withContext(Dispatchers.IO){importFile(owner.workspaceId,uri)}}
+     catch(e:CancellationException){throw e}
+     catch(e:Exception){
+      errors+=if(e is IllegalArgumentException||e is IllegalStateException)e.message.orEmpty() else ctx.getString(R.string.draft_file_denied)
+      continue
+     }
+     if(owner.id!=active.id)return@launch
+     added+=item
+     attachments=attachments+item
+     filesKey++
+     if(added.size==1&&active.lines.isEmpty())replace(active.copy(title=active.title.ifBlank{"Файлы проекта"}))
     }
-    if(t.id==active.id){
-     attachments=(attachments+a).takeLast(8);filesKey++
-     if(active.lines.isEmpty())replace(active.copy(title=active.title.ifBlank{"Файлы проекта"}))
-     toast("Добавлен файл "+a.name)
-    }
-   }catch(e:Exception){toast(e.message?:"Ошибка добавления")}
-   finally{importing=false}
+    val skipped=selected.size-added.size-errors.size
+    toast(buildString{
+     if(added.size==1&&errors.isEmpty()&&skipped==0)append(ctx.getString(R.string.draft_file_added,added.first().name))
+     else append(ctx.getString(R.string.draft_files_added,added.size))
+     if(errors.isNotEmpty())append(' ').append(ctx.getString(R.string.draft_files_failed,errors.size,errors.first()))
+     if(skipped>0)append(' ').append(ctx.getString(R.string.draft_files_skipped,skipped,AttachmentLimit))
+    })
+   }finally{importing=false}
   }
  }
+ private fun importFile(workspaceId:String,uri:Uri):Attachment{
+  val resolver=ctx.contentResolver
+  val display=runCatching{
+   resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}
+  }.getOrNull()
+  val name=safeFile(display?:uri.lastPathSegment?.substringAfterLast('/')?:"file.txt")
+  val mime=runCatching{resolver.getType(uri)}.getOrNull()
+  val image=mime?.startsWith("image/")==true||((mime==null||mime=="application/octet-stream")&&name.substringAfterLast('.',"").lowercase() in imageExtensions)
+  val dir=engine.folder(workspaceId)
+  check(!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
+  var file=File(dir,name)
+  var i=0
+  while(!file.createNewFile()){i++;file=File(dir,"$i-$name")}
+  try{
+   requireNotNull(resolver.openInputStream(uri)){ctx.getString(R.string.draft_file_open_error)}.use{src->
+    Files.newOutputStream(file.toPath(),java.nio.file.StandardOpenOption.WRITE,java.nio.file.LinkOption.NOFOLLOW_LINKS).use{out->
+     val buffer=ByteArray(64*1024)
+     var size=0
+     while(true){
+      val n=src.read(buffer)
+      if(n<0)break
+      size+=n
+      require(size<=MaxFileBytes){ctx.getString(R.string.draft_file_too_big,MaxFileMiB)}
+      out.write(buffer,0,n)
+     }
+    }
+   }
+   return Attachment(file.name,image)
+  }catch(e:Exception){file.delete();throw e}
+ }
  fun send(){
-  if(activeBusy||importing)return
-  if(oauth.busy)return
+  if(activeBusy)return
+  if(importing){toast(ctx.getString(R.string.import_wait));return}
+  if(oauth.busy){toast(ctx.getString(R.string.draft_oauth_busy));return}
+  flushDraft()
   if(engine.updates.busy){toast("Дождитесь обновления OMP");return}
   val text=draft.trim()
   if(text.isEmpty()&&attachments.isEmpty())return
   val slot=(1..RunLimit).firstOrNull{n->runs.values.none{it.slot==n}}
-  if(slot==null){sheet="runs";return}
+  if(slot==null){sheet=PocketSheet.Runs;return}
   val model=current
   if(model==null || model.source !in accounts){
-   if(accounts.isEmpty()){tab=1;panel="";toast("Подключите провайдера. Черновик сохранён.")}else pickModels()
+   if(accounts.isEmpty()){tab=Tabs.Providers;panel=PocketPanel.None;toast("Подключите провайдера. Черновик сохранён.")}else pickModels()
    return
   }
-  if(!setup.ready){if(setup.error.isNotBlank())sheet="runtime" else toast("Подождите, пока среда запустится");return}
+  if(!setup.ready){if(setup.error.isNotBlank())sheet=PocketSheet.Runtime else toast("Подождите, пока среда запустится");return}
   val a=attachments;val original=draft
-  val shown=(listOf(text)+a.map{"⌁ "+it.name}).filter{it.isNotBlank()}.joinToString("\n")
+  val shown=requestBody(text,a)
   val row=Line("agent",model=model.name)
   val chat=active.copy(title=if(active.lines.isEmpty()&&active.title in listOf("","Файлы проекта","Черновик"))shown.lines().first().take(58) else active.pretty,
-   lines=active.lines+Line("user",shown)+row,time=System.currentTimeMillis(),running=true,model=model.key,level=effort)
+   lines=active.lines+Line("user",shown,attachments=a)+row,time=System.currentTimeMillis(),running=true,model=model.key,level=effort)
   if(!busy)try{
    ctx.startForegroundService(Intent(ctx,RunService::class.java))
   }catch(e:IllegalStateException){
@@ -416,8 +576,9 @@ class Pocket(val ctx:Context){
    return
   }
   val run=LiveRun(chat,slot)
+  filtering=false;filter=""
   runs[chat.id]=run
-  replace(chat);updateDraft("");attachments=emptyList();goBottom++
+  replace(chat);draft="";draftFiles=emptyList();saveDraft();goBottom++
   val access=Access(editing,approval,advancedTools,nativeMemory,search.resolve(model))
   val options=features.optionsFor(chat.workspaceId,access.editing)
   val state=Collector(row,showThinking)
@@ -430,7 +591,7 @@ class Pocket(val ctx:Context){
      keys=sessionKeys(v,access.search,vault::read)
      val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId)))
      engine.withRunHome{home->
-      val config=Connection(v,model,chat.level,keys,access,server,customIds,options(home))
+      val config=Connection(v,model,chat.level,keys,access,server,customIds,options(home),customLimits)
       var last=0L
       run.pipe.run({engine.session(config,chat.id,chat.workspaceId,home)},prompt){frame->
        val type=frame.optString("type")
@@ -466,7 +627,7 @@ class Pocket(val ctx:Context){
     // Keep edits to the title and pin made during generation, even off screen.
     val saved=chats.first{it.id==chat.id}
     replace(saved.withReply(result).copy(running=false))
-    if(info.isNotBlank()&&result.body.isEmpty()&&!stopped)restoreFailedDraft(chat.id,original,a)
+    if(info.isNotBlank()&&result.body.isBlank()&&!stopped)restoreFailedDraft(chat.id,original,a)
     filesKey++
     if(!busy)ctx.stopService(Intent(ctx,RunService::class.java))
     RunService.finished(ctx,chat.id,visible,stopped,info.isNotBlank())
@@ -480,34 +641,20 @@ class Pocket(val ctx:Context){
   run.reply=reply
   if(active.id==run.id)active=active.withReply(reply)
  }
- private fun restoreFailedDraft(id:String,text:String,files:List<Attachment>){
+ internal fun restoreFailedDraft(id:String,text:String,files:List<Attachment>){
   if(active.id==id){
-   if(draft.isBlank()&&attachments.isEmpty()){updateDraft(text);attachments=files}
-  }else if(prefs.getString("draft.$id","").isNullOrBlank()&&id !in draftFiles){
-   prefs.edit().putString("draft.$id",text).apply()
-   if(files.isNotEmpty())draftFiles[id]=files
+   if(draft.isBlank()&&attachments.isEmpty()){draft=text;draftFiles=files;saveDraft()}
+  }else if(prefs.getString("draft.$id","").isNullOrBlank()&&prefs.draftAttachments(id).isEmpty()){
+   prefs.edit().storeDraft(id,text,files).apply()
   }
  }
 }
 
-private fun makePrompt(text:String,files:List<Attachment>,model:Model,folder:File):JSONObject{
+private fun Pocket.makePrompt(text:String,files:List<Attachment>,model:Model,folder:File):JSONObject{
+ for(a in files)check(safeProjectEntry(folder,File(folder,a.name))){ctx.getString(R.string.draft_file_missing,a.name)}
  val body=if(files.isEmpty())text else text+"\n\nФайлы проекта в рабочей папке\n"+files.joinToString("\n"){"• "+it.name}
  val obj=json("id" to "turn","type" to "prompt","message" to body)
- val images=JSONArray()
- var size=body.toByteArray().size
- if(model.vision)for(a in files.filter{it.image}.take(3)){
-  val f=File(folder,a.name)
-  if(Files.isSymbolicLink(f.toPath()))continue
-  val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-  BitmapFactory.decodeFile(f.path,opt);opt.inJustDecodeBounds=false
-  while(maxOf(opt.outWidth,opt.outHeight)/opt.inSampleSize.coerceAtLeast(1)>1200)opt.inSampleSize=opt.inSampleSize.coerceAtLeast(1)*2
-  val b=BitmapFactory.decodeFile(f.path,opt)?:continue
-  val stream=ByteArrayOutputStream()
-  b.compress(Bitmap.CompressFormat.JPEG,82,stream);b.recycle()
-  val data=Base64.encodeToString(stream.toByteArray(),Base64.NO_WRAP)
-  if(data.length+size<940000){images.put(json("type" to "image","mimeType" to "image/jpeg","data" to data));size+=data.length}
- }
- if(images.length()>0)obj.put("images",images)
+ if(model.vision)obj.addPreviews(folder,files)
  return obj
 }
 

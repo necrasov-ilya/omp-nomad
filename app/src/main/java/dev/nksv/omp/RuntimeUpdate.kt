@@ -15,8 +15,8 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
-internal const val BUNDLED_OMP="19.8.9"
-private const val REPO="can1357/oh-my-pi"
+internal const val BUNDLED_OMP=BuildConfig.BUNDLED_OMP
+private const val REPO=BuildConfig.OMP_REPO
 private const val LATEST="https://api.github.com/repos/$REPO/releases/latest"
 internal enum class GuestArch(val abi:String,val label:String,val asset:String,val machine:Int,val suffix:String){
  ARM64("arm64-v8a","ARM64","omp-linux-musl-arm64",183,""),

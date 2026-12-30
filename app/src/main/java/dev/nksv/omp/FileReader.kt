@@ -23,7 +23,7 @@ internal fun Pocket.openFile(relative:String){
  val dir=home
  if(workspaceBusy(dir.name)){toast("Дождитесь окончания работы с проектом");return}
  file=File(dir,relative)
- sheet="file"
+ sheet=PocketSheet.File
 }
 
 @Composable fun FilePreview(vm:Pocket){
@@ -31,7 +31,7 @@ internal fun Pocket.openFile(relative:String){
  val dir=vm.home
  val ctx=LocalContext.current
  val scope=rememberCoroutineScope()
- val close:()->Unit={vm.sheet="";vm.file=null}
+ val close:()->Unit={vm.sheet=PocketSheet.None;vm.file=null}
  var doc by remember(f){mutableStateOf<ProjectDocument?>(null)}
  var error by remember(f){mutableStateOf<String?>(null)}
  var size by remember(f){mutableLongStateOf(0)}
@@ -45,17 +45,19 @@ internal fun Pocket.openFile(relative:String){
    }}.onSuccess{vm.toast("Копия сохранена")}.onFailure{vm.toast("Не удалось сохранить файл")}
   }
  }
- LaunchedEffect(dir,f){
-  try{
-   val (data,bytes)=withContext(Dispatchers.IO){readDocument(dir,f) to f.length()}
-   doc=data;size=bytes
-  }catch(e:CancellationException){throw e}
-  catch(e:Exception){
-   error=if(e is IllegalStateException||e is IllegalArgumentException)e.message else null
-   if(error.isNullOrBlank())error="Проверьте файл или откройте его в другом приложении."
-  }
- }
  ReaderWindow(f.name,close,{Round(R.drawable.ic_download,"Сохранить копию"){save.launch(f.name)}}){
+  // The dialog has its own composition. Subscribe to the document state before
+  // a fast read can finish, and cancel the read when its window is dismissed.
+  LaunchedEffect(dir,f){
+   try{
+    val (data,bytes)=withContext(Dispatchers.IO){readDocument(dir,f) to f.length()}
+    doc=data;size=bytes
+   }catch(e:CancellationException){throw e}
+   catch(e:Exception){
+    error=if(e is IllegalStateException||e is IllegalArgumentException)e.message else null
+    if(error.isNullOrBlank())error="Проверьте файл или откройте его в другом приложении."
+   }
+  }
   Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
    when(val content=doc){
     null->if(error!=null)Message("Не удалось открыть файл",error!!) else CircularProgressIndicator(color=Sky)
@@ -73,7 +75,7 @@ internal fun Pocket.openFile(relative:String){
    val attached=vm.attachments.any{it.name==path}
    TextButton(onClick=touch{
     if(!attached)vm.updateDraft(vm.draft+if(vm.draft.isEmpty())"Изучи файл $path " else " $path ")
-    close();vm.panel="";vm.tab=0
+    close();vm.panel=PocketPanel.None;vm.tab=Tabs.Chat
    }){Text(if(attached)"К сообщению" else "Упомянуть в чате",color=Sky)}
   }
  }
