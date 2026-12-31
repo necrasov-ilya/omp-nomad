@@ -184,24 +184,37 @@ class ScreensTest {
   ui.onNodeWithText("Файлы проекта").assertDoesNotExist()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
  }
- @Test fun webSearchFollowsSubscriptionAndKeepsKeylessChoice(){
+ @Test fun webSearchKeepsChatGptOnOpenCodeAndPreservesKeylessChoice(){
   val vm=Pocket(ui.activity)
   val account=Model("oauth-openai-codex","gpt-6-luna","GPT")
   val api=account.copy(source="openai")
-  vm.models=listOf(account,api)
-  vm.accounts=setOf(account.source,api.source)
-  vm.chosen=account.key
+  val code=Model("opencode-go","glm-5.3","GLM-5.3")
+  vm.models=listOf(code,account,api)
+  vm.accounts=setOf(code.source,account.source,api.source)
+  vm.chosen=code.key
   vm.tab=Tabs.Settings
   ui.setContent { PocketTheme(vm.appearance){Root(vm)} }
   fun tap(label:String)=ui.onNodeWithText(label).performClick()
   tap("Поиск в интернете")
   tap("ChatGPT")
-  ui.runOnIdle{check(vm.search.resolve(vm.current)?.selector=="web/hosted");vm.chosen=api.key}
-  ui.onNodeWithText("На паузе").assertIsDisplayed()
+  ui.runOnIdle{
+   check(vm.current==code&&vm.tab==Tabs.Settings&&vm.sheet==PocketSheet.None)
+   check(vm.searchRoute()?.selector==account.runtimeKey&&Pocket(ui.activity).search==vm.search)
+  }
+  ui.onNodeWithText("ChatGPT").assertIsDisplayed()
   tap("Поиск в интернете")
+  ui.onNode(hasText("ChatGPT") and isSelected()).assertIsDisplayed()
+  ui.onNodeWithText("на паузе",substring=true).assertDoesNotExist()
+  save("Search",true)
   tap("OpenAI API")
   tap("Отмена")
-  ui.runOnIdle{check(vm.search.resolve(vm.current)==null)}
+  ui.runOnIdle{
+   check(vm.current==code&&vm.search.source==account.source)
+   vm.chosen=account.key
+   check(vm.searchRoute()?.selector=="web/hosted")
+   vm.chosen=api.key
+   check(vm.searchRoute()?.selector==account.runtimeKey)
+  }
   tap("Авто")
   ui.onNodeWithText("Авто · Exa").assertIsDisplayed()
   ui.runOnIdle{vm.tab=Tabs.Chat;vm.chosen=account.key}
@@ -209,7 +222,6 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Настройки").performClick()
   ui.onNodeWithText("Авто · ChatGPT").assertIsDisplayed()
   tap("Поиск в интернете")
-  save("Search",true)
   tap("Exa")
   tap("Ключ API")
   ui.onNodeWithText("Использовать Exa").assertIsNotEnabled()
@@ -220,13 +232,29 @@ class ScreensTest {
   tap("Использовать Exa")
   ui.runOnIdle{
    val saved=Pocket(ui.activity).search
-   check(saved==SearchChoice(SearchService.Exa)&&saved.resolve(account)?.keyless==true)
+   check(saved==SearchChoice(SearchService.Exa)&&vm.searchRoute(saved)?.keyless==true)
    check(!vm.vault.has(SearchService.Exa.vaultId))
   }
   tap("Поиск в интернете")
   tap("Выключен")
-  ui.runOnIdle{check(vm.search.resolve(account)==null)}
+  ui.runOnIdle{
+   check(vm.searchRoute()==null)
+   vm.chosen=code.key
+   vm.oauthChanged(loginBySource.getValue(account.source),emptyList())
+  }
   ui.onNodeWithContentDescription("Поиск в интернете: Exa").assertDoesNotExist()
+  tap("Поиск в интернете")
+  tap("Подключить")
+  ui.runOnIdle{
+   check(vm.sheet==PocketSheet.Connection&&vm.picked.id==account.source&&vm.current==code)
+   vm.oauthChanged(loginBySource.getValue(account.source),listOf(account))
+   check(vm.sheet==PocketSheet.Search&&vm.current==code)
+  }
+  tap("ChatGPT")
+  ui.runOnIdle{
+   vm.oauthChanged(loginBySource.getValue(account.source),emptyList())
+   check(vm.current==code&&vm.searchRoute()==null&&Pocket(ui.activity).search==SearchChoice())
+  }
  }
  @Test fun effortIsAdjustedBelowTheDraftWithoutChangingModel(){
   val vm=Pocket(ui.activity)

@@ -198,7 +198,7 @@ class PocketRuntime(val ctx:Context){
   val cmd=mutableListOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
     "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")
   if(login!=null){
-   // Mount only this OMP account. Do not mount any OAuth stores in API-key sessions.
+   // This is the one login selected for chat or explicitly chosen for web search.
    val agent=File(ctx.noBackupFilesDir,"accounts/${login.id}/agent").apply{mkdirs()}
    cmd.addAll(listOf("-b",agent.path+":/opt/pocket-agent"))
   }
@@ -272,6 +272,7 @@ class PocketRuntime(val ctx:Context){
   binds.add(File(dir,"tmp").apply{mkdirs()}.path+":/tmp")
   persist("chats/$chatId")
   if(c.access.enableMemory)persist("memory/$workspaceId")
+  val login=sessionLogin(c.model,c.access.search)
   if(c.vendor==customVendor){
    val config=File(home,".omp/agent/models.yml")
    config.parentFile!!.mkdirs()
@@ -280,6 +281,9 @@ class PocketRuntime(val ctx:Context){
     "models" to c.limits.models(c.ids))
    if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
+   // PI_CODING_AGENT_DIR supersedes ~/.omp/agent. Make the custom endpoint
+   // visible there for this run only, without saving it in the login profile.
+   if(login!=null)binds.add("${config.path}:/opt/pocket-agent/models.yml")
   }
   val access=c.access
   val policy=File(home,"approval.yml")
@@ -295,7 +299,6 @@ class PocketRuntime(val ctx:Context){
   args.addAll(listOf("--config","/home/pocket/approval.yml","--tools",access.tools(c.options.tools).joinToString(","),"--approval-mode",access.mode.mode))
   if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
-  val login=loginBySource[c.model.source]
   return launch(root,folder(workspaceId),args,c.keys,home=home,login=login,binds=binds)
  }
 }

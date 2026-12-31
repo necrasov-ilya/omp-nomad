@@ -62,7 +62,7 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
      "bank" to workspaceId,"noEmbeddings" to true,"llmMode" to "none","retainEveryNTurns" to 1,
      "autoRecall" to true,"autoRetain" to true))
    }
-   if(enableAgents)put("modelRoles",json("task" to model,"smol" to model,"slow" to model,"judge" to model))
+   if(enableAgents||search?.account!=null)put("modelRoles",json("task" to model,"smol" to model,"slow" to model,"judge" to model))
    search?.configure(this)
   }
  }

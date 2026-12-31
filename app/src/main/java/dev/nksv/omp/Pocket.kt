@@ -56,6 +56,16 @@ class Pocket(val ctx:Context){
  val vault=Vault(ctx)
  internal var search by mutableStateOf(SearchChoice.read(prefs.getString("webSearch",null)))
   private set
+ internal val searchAccounts get()=current.let{model->
+  searchProfiles.filter{it.source in accounts&&it.availableFor(model)}
+ }
+ internal fun searchRoute(choice:SearchChoice=search)=choice.resolve(current,accounts)
+ internal val searchSummary get()=search.summary(current,accounts)
+ private var connectingForSearch=false
+ internal fun connectSearchChatGPT(){
+  prefsFor(vendor("oauth-openai-codex"))
+  connectingForSearch=true
+ }
  internal fun chooseSearch(choice:SearchChoice){
   prefs.edit().putString("webSearch",choice.encode()).apply()
   search=choice
@@ -115,7 +125,10 @@ class Pocket(val ctx:Context){
   set(value){
    // A system Back, swipe or notification can replace the sheet without its close callback.
    // Starting the provider's browser leaves the sheet in place.
-   if(currentSheet==PocketSheet.Connection&&value!=PocketSheet.Connection)oauth.cancel()
+   if(currentSheet==PocketSheet.Connection&&value!=PocketSheet.Connection){
+    connectingForSearch=false
+    oauth.cancel()
+   }
    currentSheet=value
   }
  var picked by mutableStateOf(vendors.first())
@@ -245,6 +258,10 @@ class Pocket(val ctx:Context){
   effort=if(chosen.isEmpty())"inherit" else chat.level
  }
  private fun clearMissingSelection(){
+  if(search.service==SearchService.ModelAccount&&search.source !in accounts){
+   search=SearchChoice()
+   prefs.edit().remove("webSearch").apply()
+  }
   if(current?.source !in accounts){
    fastFor=null
    chosen="";effort="inherit";prefs.edit().remove("chosen").remove("effort").apply()
@@ -260,7 +277,8 @@ class Pocket(val ctx:Context){
   accounts=if(connected)accounts+route.id else accounts-route.id
   clearMissingSelection()
   if(sheet==PocketSheet.Connection&&picked.id==route.id){
-   if(connected)pickModels(route.id) else sheet=PocketSheet.None
+   if(connectingForSearch)sheet=PocketSheet.Search
+   else if(connected)pickModels(route.id) else sheet=PocketSheet.None
   }
  }
  fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,limits:ServerLimits=customLimits,after:(String?)->Unit){
@@ -308,7 +326,10 @@ class Pocket(val ctx:Context){
   if(!composingInProject)tab=Tabs.Chat
  }
  fun prefsFor(v:Vendor){
-  if(v.id!=picked.id)oauth.cancel()
+  if(v.id!=picked.id){
+   connectingForSearch=false
+   oauth.cancel()
+  }
   picked=v;sheet=PocketSheet.Connection
  }
  fun pickModels(source:String=""){
@@ -919,7 +940,7 @@ class Pocket(val ctx:Context){
   runs[chat.id]=run
   draftExpanded=false;orchestration=false
   replace(chat);draft="";draftFiles=emptyList();saveDraft();goBottom++
-  val access=Access(editing,approval,advancedTools,nativeMemory,search.resolve(model))
+  val access=Access(editing,approval,advancedTools,nativeMemory,searchRoute())
   val options=features.optionsFor(chat.workspaceId,access.editing,chat.projectId?.let{File(engine.workspace,it)})
   val thinking=showThinking
   var state=Collector(row,thinking)
