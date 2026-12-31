@@ -94,7 +94,8 @@ class ProjectComposerTest{
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(theme=ThemeMode.DARK,motion=Motion.FULL)}
   var ground=0
-  ui.setContent{PocketTheme(vm.appearance){ground=Ground.toArgb();Root(vm)}}
+  var panel=0
+  ui.setContent{PocketTheme(vm.appearance){ground=Ground.toArgb();panel=Panel.toArgb();Root(vm)}}
   val header=ui.onNodeWithContentDescription("Меню").fetchSemanticsNode().boundsInWindow.center.y.toInt()
   fun colors()=ui.runOnIdle{
    val v=ui.activity.window.decorView
@@ -102,6 +103,11 @@ class ProjectComposerTest{
    v.draw(Canvas(frame))
    frame.getPixel(v.width/2,header) to frame.getPixel(v.width/2,v.height/4)
   }
+  val (graphiteHeader,graphiteChat)=colors()
+  check(graphiteHeader==panel&&graphiteChat==ground&&panel!=ground)
+  // Keep the transition check on a palette with a canvas distinct from its background.
+  ui.runOnIdle{vm.appearance.update{copy(pack=ThemePack.NORD)}}
+  ui.mainClock.advanceTimeBy(600)
   val (top,chat)=colors()
   check(top==ground&&top!=android.graphics.Color.BLACK&&chat!=top)
   val dock=ui.onNodeWithContentDescription("Чат")
