@@ -5,12 +5,13 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -20,10 +21,9 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.*
 import java.util.Locale
-import kotlin.math.*
 
 internal interface AudioInput {
- suspend fun record(onLevel:(VoiceMeter)->Unit):ShortArray
+ suspend fun record(feed:SpeechFeed,onLevel:(VoiceMeter)->Unit):Int
  fun finish()
 }
 
@@ -32,7 +32,7 @@ internal enum class VoicePhase { Idle, Recording, Decoding }
 // One owner and one child job per recording. Cancel also invalidates a native
 // decode already in flight, so its result cannot modify a later draft.
 internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
- private val recorder:()->AudioInput,private val transcribe:suspend (ShortArray)->String){
+ private val recorder:()->AudioInput,private val transcribe:suspend (SpeechFeed)->String){
  private val owner=vm.active.id
  private var job:Job?=null
  private var input:AudioInput?=null
@@ -42,6 +42,8 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  val active get()=phase!=VoicePhase.Idle
  var seconds by mutableIntStateOf(0);private set
  var wave by mutableStateOf(VoiceWave());private set
+ var partial by mutableStateOf("");private set
+ var thinking by mutableStateOf(false);private set
 
  fun start(){
   if(active||owner!=vm.active.id||vm.sheet!=PocketSheet.None)return
@@ -52,44 +54,59 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
   seconds=0
   wave=VoiceWave()
   phase=VoicePhase.Recording
-  job=scope.launch{
+  job=scope.launch(start=CoroutineStart.LAZY){
+   val session=coroutineContext.job
+   val pause=SpeechPause()
+   val feed=SpeechFeed{text->
+    launch(Dispatchers.Main.immediate){
+     if(job===session&&phase==VoicePhase.Recording&&owner==vm.active.id)partial=text
+    }
+   }
    try{
-    val samples=mic.record{value->
-     launch(Dispatchers.Main.immediate){
-      if(input===mic&&phase==VoicePhase.Recording){
-       seconds=value.seconds
-       wave.append(value.level)
+    val phrase=coroutineScope{
+     val result=async{transcribe(feed)}
+     val used=mic.record(feed){value->
+      launch(Dispatchers.Main.immediate){
+       if(job===session&&phase==VoicePhase.Recording){
+        seconds=value.seconds
+        wave.append(value.level)
+        thinking=pause.update(value.level,feed.processed)
+       }
       }
      }
-    }
-    val phrase=try{
      ensureActive()
      phase=VoicePhase.Decoding
-     if(samples.isEmpty())"" else transcribe(samples)
-    }finally{samples.fill(0)}
+     thinking=false
+     feed.finish(used)
+     if(used==0){result.cancel();""}else result.await()
+    }
     ensureActive()
-    if(owner!=vm.active.id||input!==mic)return@launch
+    if(owner!=vm.active.id||job!==session)return@launch
     if(phrase.isBlank())vm.toast(vm.ctx.getString(R.string.voice_no_speech))
     else if(vm.appendDictation(owner,phrase)){
      delivery?.let{mode->if(vm.sheet==PocketSheet.None)vm.sendTo(target,mode)}
     }
    }catch(e:CancellationException){throw e}
    catch(e:Exception){
-    if(isActive)vm.toast(when{
-     phase==VoicePhase.Recording->vm.ctx.getString(R.string.voice_unavailable)
+    if(isActive&&job===session&&owner==vm.active.id)vm.toast(when{
      e is TinyAsrError->vm.ctx.getString(e.messageId,e.status)
+     phase==VoicePhase.Recording->vm.ctx.getString(R.string.voice_unavailable)
      else->vm.ctx.getString(R.string.voice_failed)
     })
    }finally{
-    if(input===mic)reset()
+    // Both AudioRecord and the JNI reader have stopped before we erase PCM.
+    feed.clear()
+    if(job===session)reset()
    }
   }
+  job?.start()
  }
  fun finish(mode:Delivery?=null){
   if(phase!=VoicePhase.Recording)return
   delivery=mode
   target=vm.activeRun
   phase=VoicePhase.Decoding
+  thinking=false
   input?.finish()
  }
  fun cancel(){
@@ -103,9 +120,12 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  }
  private fun reset(){
   input=null;job=null;delivery=null;target=null
+  partial="";thinking=false
   phase=VoicePhase.Idle
  }
 }
+
+internal val LocalHistoryOpen=compositionLocalOf{false}
 
 @Composable internal fun rememberDictation(vm:Pocket,setup:()->Unit):Pair<Dictation,()->Unit>{
  val lifecycle=LocalLifecycleOwner.current.lifecycle
@@ -123,8 +143,10 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
   if(voice.phase==VoicePhase.Recording)pulse(Pulse.Record)
  }
  var waiting by remember(voice){mutableStateOf(false)}
+ val available by rememberUpdatedState(!LocalHistoryOpen.current&&vm.sheet==PocketSheet.None&&
+  (vm.tab==Tabs.Chat||vm.composingInProject)&&vm.panel==PocketPanel.None&&!vm.filtering)
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-  if(waiting&&lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){
+  if(waiting&&available&&lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){
    if(granted)voice.start() else setup()
   }
   waiting=false
@@ -137,17 +159,17 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
    }
   }
   lifecycle.addObserver(observer)
-  onDispose{lifecycle.removeObserver(observer);voice.cancel()}
+  onDispose{lifecycle.removeObserver(observer);waiting=false;voice.cancel()}
  }
- LaunchedEffect(vm.sheet,vm.tab,vm.panel){
-  if(vm.sheet!=PocketSheet.None||(vm.tab!=Tabs.Chat&&!vm.composingInProject)||vm.panel!=PocketPanel.None)voice.cancel()
+ LaunchedEffect(available,voice){
+  if(!available){waiting=false;voice.cancel()}
  }
  val begin:()->Unit={
-  if(!waiting&&!voice.active){
+  if(available&&!waiting&&!voice.active){
    waiting=true
    scope.launch{
     val installed=withContext(Dispatchers.IO){engine.installed()}
-    if(waiting&&lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){
+    if(waiting&&available&&lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)){
      when{
       !installed->{waiting=false;setup()}
       vm.ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED->{
@@ -163,22 +185,70 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  return voice to begin
 }
 
-@Composable internal fun VoiceBar(voice:Dictation,run:LiveRun?,vm:Pocket){
- Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-  InputButton(R.drawable.ic_x,stringResource(R.string.voice_stop),17,Panel,Ink,Pulse.Cancel,voice::cancel)
-  if(voice.phase==VoicePhase.Decoding){
-   Text(stringResource(R.string.voice_processing),Modifier.weight(1f).padding(horizontal=8.dp)
-    .semantics{liveRegion=LiveRegionMode.Polite},color=Muted,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-   CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp),strokeWidth=2.dp,color=Sky)
-  }else{
-   val seconds=voice.seconds
-   val duration="%d:%02d".format(Locale.ROOT,seconds/60,seconds%60)
-   val label=stringResource(R.string.voice_recording,duration,"1:30")
-   Waveform(voice.wave,Modifier.weight(1f).padding(horizontal=5.dp).height(36.dp).semantics{contentDescription=label})
-   if(seconds>=VoiceSeconds-10)Text(duration,fontSize=12.sp,color=Alarm)
-   InputButton(R.drawable.ic_square,stringResource(R.string.voice_finish),13,Panel,Ink,Pulse.Stop){voice.finish()}
-   SendButton(run,vm){voice.finish(it)}
+@Composable internal fun VoicePreview(voice:Dictation,draft:String){
+ val text=voice.partial
+ val listen=if(voice.phase==VoicePhase.Decoding)stringResource(R.string.voice_processing)
+  else if(voice.thinking)"Распознаю…" else "Слушаю…"
+ val motion=LocalLook.current.motion==Motion.FULL
+ val scroll=rememberScrollState(Int.MAX_VALUE)
+ val anim=remember{Animatable(1f)}
+ var previous by remember{mutableStateOf("")}
+ val start=remember(text){previous.commonPrefixWith(text).length}
+ LaunchedEffect(text,motion){
+  previous=text
+  if(motion&&text.isNotEmpty()){
+   anim.snapTo(0f)
+   anim.animateTo(1f,tween(150))
+  }else anim.snapTo(1f)
+ }
+ LaunchedEffect(scroll.maxValue){
+  if(scroll.maxValue==Int.MAX_VALUE)return@LaunchedEffect
+  if(motion)scroll.animateScrollTo(scroll.maxValue,tween(145)) else scroll.scrollTo(scroll.maxValue)
+ }
+ val ink=Ink
+ val muted=Muted
+ val copy=buildAnnotatedString{
+  if(draft.isNotEmpty())withStyle(SpanStyle(color=muted)){append(draft);if(!draft.last().isWhitespace())append(" ")}
+  if(text.isEmpty())withStyle(SpanStyle(color=muted)){append(listen)}
+  else{
+   append(text.substring(0,start))
+   withStyle(SpanStyle(color=lerp(muted,ink,anim.value))){append(text.substring(start))}
   }
+ }
+ Text(copy,Modifier.fillMaxWidth().verticalScroll(scroll),color=ink,fontSize=15.sp,lineHeight=21.sp)
+}
+
+@Composable internal fun VoiceBar(voice:Dictation,run:LiveRun?,vm:Pocket){
+ val decoding=voice.phase==VoicePhase.Decoding
+ val seconds=voice.seconds
+ val duration="%d:%02d".format(Locale.ROOT,seconds/60,seconds%60)
+ val label=stringResource(R.string.voice_recording,duration,"1:30")
+ val motion=LocalLook.current.motion==Motion.FULL
+ val split=remember{Animatable(if(motion)0f else 1f)}
+ LaunchedEffect(motion){if(motion)split.animateTo(1f,tween(200))else split.snapTo(1f)}
+ val button=Ink.copy(.095f).compositeOver(Surface2)
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+  Row(Modifier.weight(1f).padding(start=12.dp).clearAndSetSemantics{
+   contentDescription=if(decoding)"Распознаю на телефоне" else label
+  },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+   Dot(if(decoding||voice.thinking)Sky else Alarm,7)
+   Text(duration,fontSize=13.sp,lineHeight=17.sp,fontWeight=Medium,color=if(seconds>=VoiceSeconds-10)Alarm else Ink)
+   if(voice.partial.isNotEmpty()){
+    androidx.compose.animation.Crossfade(if(decoding||voice.thinking)"Распознаю…" else "Слушаю…",
+     animationSpec=if(motion)tween(150) else snap(),label="voice status"){
+     Text(it,color=Muted,fontSize=12.sp,lineHeight=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+   }
+  }
+  if(!decoding){
+   Box(Modifier.graphicsLayer{translationX=(1f-split.value)*48.dp.toPx();alpha=split.value}){
+    InputButton(R.drawable.ic_check,stringResource(R.string.voice_finish),18,button,Ink,Pulse.Stop){voice.finish()}
+   }
+  }
+  InputButton(R.drawable.ic_x,stringResource(R.string.voice_stop),17,button,Ink,Pulse.Cancel,voice::cancel)
+  if(decoding)Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
+   CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Sky)
+  }else SendButton(run,vm){voice.finish(it)}
  }
 }
 
@@ -200,28 +270,5 @@ internal class VoiceWave {
   val past=position.toInt()
   val last=at(past-1)
   return last+(at(past)-last)*(position-past)
- }
-}
-
-@Composable internal fun Waveform(wave:VoiceWave,modifier:Modifier){
- val ink=Ink
- val motion=LocalMotion.current
- val cursor=animateFloatAsState(wave.count.toFloat(),
-  if(motion)spring(dampingRatio=1f,stiffness=1600f) else snap(),label="voice meter")
- Canvas(modifier){
-  val pitch=6.dp.toPx()
-  val count=max(1,(size.width/pitch).toInt())
-  val width=2.7.dp.toPx()
-  val origin=(size.width-(count-1)*pitch)/2
-  val head=cursor.value
-  for(i in 0 until count){
-   val position=head-(count-1-i)
-   val level=wave.level(position)
-   val span=level*(size.height-width)*.5f
-   val x=origin+i*pitch
-   val color=ink.copy(alpha=.23f+.17f*position.coerceIn(0f,1f)+.52f*level)
-   if(span<.3f)drawCircle(color,width/2,Offset(x,center.y))
-   else drawLine(color,Offset(x,center.y-span),Offset(x,center.y+span),width,StrokeCap.Round)
-  }
  }
 }

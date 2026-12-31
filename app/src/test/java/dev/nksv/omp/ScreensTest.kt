@@ -896,14 +896,17 @@ class ScreensTest {
 
  private class TestMic:AudioInput{
   val end=kotlinx.coroutines.CompletableDeferred<Unit>()
-  val pcm=shortArrayOf(21,37,-12)
+  lateinit var pcm:ShortArray
   override fun finish(){end.complete(Unit)}
-  override suspend fun record(onLevel:(VoiceMeter)->Unit):ShortArray{
+  override suspend fun record(feed:SpeechFeed,onLevel:(VoiceMeter)->Unit):Int{
+   pcm=feed.samples
+   shortArrayOf(21,37,-12).copyInto(pcm)
+   feed.preview("ещё один")
    listOf(.1f,.2f,.37f,.8f,.55f,.26f,.18f,.33f,.23f,.69f,.57f,.4f,.12f,.1f,.33f,.55f,.18f).forEach{
     onLevel(VoiceMeter(1,it))
    }
    end.await()
-   return pcm
+   return 3
   }
  }
  @Test fun voiceButtonsAppendCancelAndSendWithoutReplacingAttachments(){
@@ -927,6 +930,8 @@ class ScreensTest {
   mic.performClick()
   ui.onNodeWithText("Начать запись").assertDoesNotExist()
   ui.onNodeWithContentDescription("Отменить запись").assertIsDisplayed()
+  ui.onNodeWithText("Уточни ещё один",substring=true).assertIsDisplayed()
+  ui.runOnIdle{check(vm.draft=="Уточни"&&voice.partial=="ещё один")}
   save("Recording")
   ui.onNodeWithContentDescription("Отменить запись").performClick()
   ui.runOnIdle{check(vm.draft=="Уточни"&&recordings.single().end.isCompleted)}

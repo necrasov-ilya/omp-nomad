@@ -129,7 +129,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  var layout by remember{mutableStateOf<TextLayoutResult?>(null)}
  val scroll=rememberScrollState()
  val long=(layout?.lineCount?:0)>5||scroll.canScrollForward||scroll.canScrollBackward
- val brief=compact&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!expanded&&
+ val brief=compact&&!voice.active&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!expanded&&
   vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
  val level=picker.values.firstOrNull{
   if(vm.orchestration)it.orchestration else it.effort==vm.effort
@@ -165,22 +165,23 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
   }
  }
  val recording=voice.active
- val enter=remember(recording){Animatable(if(motion).62f else 1f)}
+ val enter=remember{Animatable(if(recording)1f else 0f)}
  LaunchedEffect(recording,motion){
-  if(motion)enter.animateTo(1f,spring(.87f,790f)) else enter.snapTo(1f)
+  if(motion)enter.animateTo(if(recording)1f else 0f,tween(if(recording)200 else 150)) else enter.snapTo(if(recording)1f else 0f)
  }
  @Composable fun controls(){
   val transition=Modifier.fillMaxWidth().graphicsLayer{
-   alpha=enter.value.coerceIn(0f,1f)
-   if(!recording)translationY=(1-enter.value)*10.dp.toPx()
+   alpha=if(recording).65f+.35f*enter.value else 1f-.4f*enter.value
+   translationY=-enter.value*5.dp.toPx()
   }
   if(recording){Box(transition){VoiceBar(voice,run,vm)};return}
   Row(transition,verticalAlignment=Alignment.CenterVertically){
    val full=vm.editing&&vm.approval==Approval.Full
    val anchor=LocalAddAnchor.current
+   val disc=Ink.copy(.085f).compositeOver(Surface2)
    Box(Modifier.size(48.dp).onGloballyPositioned{anchor.button=IntRect(it.positionInRoot().round(),it.size)},contentAlignment=Alignment.Center){
     InputButton(R.drawable.ic_plus,stringResource(if(full)R.string.add_full_access else R.string.add_action),
-     20,tint=if(full)Alarm else Ink,feedback=Pulse.Open){vm.sheet=PocketSheet.Add}
+     20,bg=disc,tint=if(full)Alarm else Ink,feedback=Pulse.Open){vm.sheet=PocketSheet.Add}
     if(full)Glyph(R.drawable.ic_alert_triangle,Alarm,11,mod=Modifier.offset(x=8.dp,y=(-8).dp))
    }
    if(brief)Spacer(Modifier.weight(1f))
@@ -188,7 +189,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
    if(long&&!brief&&!expanded){
     InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){vm.draftExpanded=true}
    }
-   InputButton(R.drawable.ic_mic,stringResource(R.string.voice_mic),19,feedback=null,onClick=begin)
+   InputButton(if(hasContent||run!=null)R.drawable.ic_mic else R.drawable.ic_audio_lines,stringResource(R.string.voice_mic),18,bg=disc,feedback=null,onClick=begin)
    when{
     vm.importing||run?.submitting!=null||run?.stopping==true->Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
      val description=when{vm.importing->stringResource(R.string.importing);run?.stopping==true->"Остановка";else->"Отправка"}
@@ -216,11 +217,13 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
   val available=(maxHeight-68.dp-(if(vm.attachments.isEmpty()||!roomForFiles)0.dp else photoHeight+8.dp)
    -(if(waiting.isNotEmpty()&&!short)26.dp else 0.dp)).coerceAtLeast(line)
   val natural=with(LocalDensity.current){(layout?.size?.height?:0).toDp()}.coerceAtLeast(line)
-  val target=minOf(available,natural,line*6)
+  val target=if(recording)minOf(available,line*2) else minOf(available,natural,line*6)
   val height by animateDpAsState(target,if(motion)spring(.92f,710f) else snap(),label="editor height")
   // Keep the same BasicTextField and focus connection in both layouts.
   val shape=if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth().pane(Surface2,24)
-  Box(shape.padding(horizontal=4.dp,vertical=margin),contentAlignment=Alignment.Center){
+  Box(shape,contentAlignment=Alignment.Center){
+   VoicePixels(voice,hasContent||run!=null,Modifier.matchParentSize())
+   Box(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=margin),contentAlignment=Alignment.Center){
    Column(if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth()){
     if(waiting.isNotEmpty()&&!short&&!expanded){
      val item=waiting.last()
@@ -236,11 +239,11 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
      }
     }
     val side=if(brief)50.dp else 12.dp
-    if(!brief||!recording)Box(Modifier.fillMaxWidth().weight(1f,fill=expanded).padding(start=side,end=if(expanded&&!showFiles)44.dp else side)
+    Box(Modifier.fillMaxWidth().weight(1f,fill=expanded).padding(start=side,end=if(expanded&&!showFiles)44.dp else side)
      .padding(top=if(brief)0.dp else 11.dp,bottom=if(brief)0.dp else 5.dp)
      .then(if(expanded)Modifier.fillMaxHeight() else Modifier.height(if(brief)48.dp else height))
-     .scrollFade(scroll,if(expanded)Ground else Surface2),contentAlignment=when{brief&&project->Alignment.Center;brief->Alignment.CenterStart;else->Alignment.TopStart}){
-     if(value.text.isEmpty())Text(if(project&&vm.attachments.isEmpty())"Новый чат" else stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
+     .then(if(recording)Modifier else Modifier.scrollFade(scroll,if(expanded)Ground else Surface2)),contentAlignment=when{brief&&project->Alignment.Center;brief->Alignment.CenterStart;else->Alignment.TopStart}){
+     if(!recording&&value.text.isEmpty())Text(if(project&&vm.attachments.isEmpty())"Новый чат" else stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
       color=Muted,fontSize=15.sp,lineHeight=21.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      if(project)LaunchedEffect(vm.focusRequest){
       if(vm.focusProjectInput){
@@ -250,24 +253,27 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
       }
      }
      BasicTextField(value,{next->
+      if(voice.active)return@BasicTextField
       picker.open=false
       editing=next
       if(next.text!=vm.draft)vm.updateDraft(next.text)
-     },Modifier.fillMaxSize().focusRequester(input).verticalScroll(scroll).onPreviewKeyEvent{
+     },Modifier.fillMaxSize().then(if(recording)Modifier.alpha(0f).clearAndSetSemantics{} else Modifier).focusRequester(input).verticalScroll(scroll).onPreviewKeyEvent{
       if(it.key==Key.Enter&&(it.isCtrlPressed||it.isMetaPressed)){
        if(it.type==KeyEventType.KeyDown&&it.nativeKeyEvent.repeatCount==0)send(if(it.isShiftPressed)Delivery.Queue else Delivery.Steer)
        true
       }else false
-     }.onFocusChanged{focused=it.isFocused},onTextLayout={layout=it},
+     }.onFocusChanged{focused=it.isFocused},enabled=!recording,onTextLayout={layout=it},
       textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.sp,lineHeight=21.sp),cursorBrush=SolidColor(if(project&&brief)Color.Transparent else Sky),
       decorationBox={inner->Box(Modifier.fillMaxWidth().then(if(brief)Modifier.heightIn(min=48.dp) else Modifier),
        contentAlignment=if(brief)Alignment.CenterStart else Alignment.TopStart){inner()}})
+     if(recording)VoicePreview(voice,value.text)
     }
     if(!brief)controls()
    }
    if(brief)controls()
    if(expanded)Box(Modifier.align(Alignment.TopEnd)){
     InputButton(R.drawable.ic_contract,"Свернуть поле ввода",18){vm.draftExpanded=false}
+   }
    }
   }
  }

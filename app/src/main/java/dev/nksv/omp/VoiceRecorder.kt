@@ -58,7 +58,7 @@ internal class VoiceRecorder(private val context: Context) : AudioInput {
  private val finished = AtomicBoolean()
  override fun finish() { finished.set(true) }
 
- override suspend fun record(onLevel: (VoiceMeter) -> Unit): ShortArray = withContext(Dispatchers.IO) {
+ override suspend fun record(feed: SpeechFeed, onLevel: (VoiceMeter) -> Unit): Int = withContext(Dispatchers.IO) {
   if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
    throw SecurityException()
   val rate = TinyAsr.sampleRate
@@ -66,12 +66,13 @@ internal class VoiceRecorder(private val context: Context) : AudioInput {
   val encoding = AudioFormat.ENCODING_PCM_16BIT
   val minimum = AudioRecord.getMinBufferSize(rate, channel, encoding)
   check(minimum > 0)
-  val samples = ShortArray(rate * VoiceSeconds)
+  val samples = feed.samples
   val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, channel, encoding,
    maxOf(minimum, rate / 4 * Short.SIZE_BYTES))
   try {
    check(mic.state == AudioRecord.STATE_INITIALIZED)
    ensureActive()
+   if (finished.get()) return@withContext 0
    mic.startRecording()
    check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
    var used = 0
@@ -92,15 +93,15 @@ internal class VoiceRecorder(private val context: Context) : AudioInput {
     }
     lastRead = now
     used += count
+    feed.available(used)
     meter.read(samples,used,onLevel)
    }
-   samples.copyOf(used)
+   used
   } finally {
    try {
     if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
    } finally {
     mic.release()
-    samples.fill(0)
    }
   }
  }

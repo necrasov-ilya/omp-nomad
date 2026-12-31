@@ -101,6 +101,7 @@ import kotlin.math.*
    // content and dock icons are inset from the bottom in PocketScaffold.
    val bounds=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top)
    val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
+   CompositionLocalProvider(LocalHistoryOpen provides (drawer.isOpen||drawer.targetValue==DrawerValue.Open)){
    EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
@@ -113,6 +114,7 @@ import kotlin.math.*
      else->Chat(vm,open,dictate)
     }
     }
+   }
    }
   }
  }
