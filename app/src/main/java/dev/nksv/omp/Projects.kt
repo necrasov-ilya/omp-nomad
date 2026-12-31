@@ -228,9 +228,9 @@ private fun Pocket.editProject(p:Project?){
   val history=remember(vm.chats,p.id,composing){
    vm.chats.filter{it.projectId==p.id&&it.id!=composing}.sortedWith(compareByDescending<ThreadData>{it.pinned}.thenByDescending{it.time})
   }
-  Box(Modifier.weight(1f)){
+  SectionContent(sources,Modifier.weight(1f)){showSources->
    when{
-    sources->ProjectSources(vm,p,addSources)
+    showSources->ProjectSources(vm,p,addSources)
     history.isEmpty()->Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Message("В проекте пока нет чатов")}
     else->LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(14.dp,9.dp)){
      items(history,key={it.id}){chat->

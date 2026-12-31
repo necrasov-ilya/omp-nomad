@@ -95,6 +95,47 @@ class SendPickerTest {
   check(sent==listOf("low","high")&&vm.effort=="high")
  }
 
+ @Test fun fastRequiresDirectGptAndConfirmationAndDoesNotChangeEffort(){
+  val vm=Pocket(ui.activity)
+  val direct=model.copy(id="gpt-6.3-astra")
+  val subscription=direct.copy(source="oauth-openai-codex")
+  val routed=direct.copy(source="openrouter")
+  val glm=direct.copy(source="opencode-go",id="glm-5.3")
+  val options=AgentOptions(listOf("--no-skills"),emptyList())
+  for(m in listOf(direct,subscription)){
+   check(options.withSpeed(m,true).args.takeLast(2)==listOf("--service-tier","priority"))
+   check(options.withSpeed(m,false)==options)
+  }
+  for(m in listOf(routed,glm,model,model.copy(source=customVendor.id,id=direct.id))){
+   check(options.withSpeed(m,true)==options)
+  }
+  vm.models=listOf(subscription,glm,routed)
+  vm.accounts=vm.models.map{it.source}.toSet()
+  vm.select(subscription,"low")
+  vm.updateDraft("Пример")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val open=ui.onNodeWithContentDescription("Изменить уровень рассуждения")
+  open.performClick()
+  val fast=ui.onNodeWithContentDescription("Включить Fast")
+  fast.performClick()
+  ui.runOnIdle{check(vm.fastFor==null)}
+  ui.onNodeWithText("Включить").performClick()
+  ui.onNodeWithContentDescription("Выключить Fast").assertIsDisplayed()
+  ui.runOnIdle{check(vm.fastFor==subscription.key&&vm.effort=="low")}
+  ui.onNodeWithContentDescription("Закрыть настройку рассуждений").performClick()
+  ui.runOnIdle{
+   vm.oauthChanged(loginBySource.getValue(subscription.source),listOf(subscription))
+   check(vm.fastFor==null)
+   vm.fastFor=subscription.key
+   vm.select(glm,"low")
+   check(vm.fastFor==null)
+  }
+  open.performClick()
+  fast.assertDoesNotExist()
+  ui.onNodeWithContentDescription("Уровень рассуждения").assertIsDisplayed()
+  ui.runOnIdle{check(vm.draft=="Пример")}
+ }
+
  @Test fun horizontalPickerGatesToolsWithoutChangingProviderLevels(){
   val vm=Pocket(ui.activity)
   vm.models=listOf(model)
@@ -117,7 +158,7 @@ class SendPickerTest {
    check(vm.orchestration&&vm.effort=="low"&&vm.draft=="Сверь правки")
    check(vm.prefs.getString("effort",null)=="low")
   }
-  ui.onNodeWithContentDescription("Автоматически").performClick()
+  track.performTouchInput{click(centerLeft)}
   ui.runOnIdle{check(!vm.orchestration&&vm.effort=="inherit")}
  }
 

@@ -64,15 +64,22 @@ import androidx.compose.ui.unit.dp
  }
 }
 
+// RenderEffects capture their shader uniforms. Reuse identical immutable
+// effects across tiles and tab changes instead of recompiling AGSL per pane.
+private data class LensKey(val size:Size,val radius:Float,val density:Float,val finish:Glass,val dark:Boolean)
+private val lenses=android.util.LruCache<LensKey,RenderEffect>(32)
+
 @RequiresApi(33)
 private fun liquidEffect(size:Size,radius:Float,density:Float,finish:Glass,dark:Boolean):RenderEffect{
+ val key=LensKey(size,radius,density,finish,dark)
+ lenses[key]?.let{return it}
  val shader=RuntimeShader(LENS)
  shader.setFloatUniform("extent",size.width*.5f,size.height*.5f)
  shader.setFloatUniform("corner",radius)
  shader.setFloatUniform("pixel",density)
  shader.setFloatUniform("night",if(dark)1f else 0f)
  shader.setFloatUniform("power",when(finish){Glass.GLOSSY->1f;Glass.CLEAR->.74f;Glass.FROSTED->.42f})
- return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"scene").asComposeRenderEffect()
+ return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"scene").asComposeRenderEffect().also{lenses.put(key,it)}
 }
 
 // A rounded shoulder focuses the scene toward the centre. The two reflected lights

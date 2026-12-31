@@ -138,7 +138,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  val both=available.count{it.id in openCodeIds}==2
  Column(Modifier.fillMaxSize()){
   Head("Провайдеры",R.drawable.ic_panel_left,drawer){ Round(R.drawable.ic_plus,"Свой сервер"){vm.prefsFor(customVendor)} }
-  LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=22.dp)){
+  LazyColumn(Modifier.fillMaxWidth().dockFade(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=DockFadeHeight)){
    item{
     Spacer(Modifier.height(9.dp))
     Field(query,"Поиск по названию или модели",R.drawable.ic_search){query=it}

@@ -66,6 +66,16 @@ class KeyboardTest {
    check(gap>0){"Composer overlaps the keyboard at $covered px"}
    return field.assertIsFocused().fetchSemanticsNode().boundsInWindow.top
   }
+  frame(0)
+  if(root.height>root.width)ui.runOnIdle{
+   // Sample well away from text, buttons and the system gesture indicator.
+   val pixels=android.graphics.Bitmap.createBitmap(root.width,height,android.graphics.Bitmap.Config.ARGB_8888)
+   root.draw(android.graphics.Canvas(pixels))
+   val x=root.width/50
+   val dockColor=pixels.getPixel(x,height-bar*2)
+   check(dockColor==pixels.getPixel(x,height-bar/2)){"Chat stops before the gesture inset"}
+   pixels.recycle()
+  }
   val opening=steps.map(::frame)
   val closing=steps.asReversed().map(::frame)
   check(opening.last()<opening.first())

@@ -200,6 +200,7 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
  val ink=Ink
  val panel=Surface2
  val accent=Blue
+ val tones=orchestrationTones()
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  val pitch=menu.pitch.dp
  val condensed=menu.compact(LocalDensity.current.fontScale)
@@ -245,10 +246,10 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
      Canvas(Modifier.matchParentSize()){
       val radius=minOf(15.dp.toPx(),size.width*.42f)
       val r=4.dp.toPx()+(radius-4.dp.toPx())*level.value
-      if(choice.orchestration)drawCircle(orchestrationBrush(size.width),r)
+      if(choice.orchestration)drawCircle(tones.brush(size.width),r)
       else drawCircle(if(active)accent else ink,r)
      }
-     if(active&&menu.pitch>=22)Glyph(R.drawable.ic_arrow_up,if(choice.orchestration)Color.White else OnBlue,minOf(17,(menu.pitch*.55f).toInt()))
+     if(active&&menu.pitch>=22)Glyph(R.drawable.ic_arrow_up,OnBlue,minOf(17,(menu.pitch*.55f).toInt()))
     }
    }
   }

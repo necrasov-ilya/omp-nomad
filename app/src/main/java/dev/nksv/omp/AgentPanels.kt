@@ -24,10 +24,10 @@ private enum class AgentPage(val title:String){
  val main=rememberScrollState()
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
   Head(page.title,onBack=back)
-  key(page){
-   val scroll=if(page==AgentPage.Main)main else rememberScrollState()
-   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).verticalScroll(scroll).padding(15.dp,8.dp)){
-    when(page){
+  SectionContent(page,Modifier.weight(1f)){shown->
+   val scroll=if(shown==AgentPage.Main)main else rememberScrollState()
+   Column(Modifier.widthIn(max=640.dp).fillMaxSize().verticalScroll(scroll).padding(15.dp,8.dp)){
+    when(shown){
      AgentPage.Notes->Books(vm)
      AgentPage.Words->WordSettings(vm)
      AgentPage.Context->ContextSettings(vm)

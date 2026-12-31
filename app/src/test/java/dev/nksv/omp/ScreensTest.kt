@@ -230,7 +230,7 @@ class ScreensTest {
  }
  @Test fun effortIsAdjustedBelowTheDraftWithoutChangingModel(){
   val vm=Pocket(ui.activity)
-  val m=Model("openai","test","GPT 6.3 Astra",thinking=listOf("low","medium","high","xhigh"))
+  val m=Model("openai","gpt-6.3-astra","GPT 6.3 Astra",thinking=listOf("low","medium","high","xhigh"))
   val plain=Model("openai","text","Текстовая модель")
   vm.accounts=setOf(m.source);vm.models=listOf(m,plain)
   vm.select(m,"medium");vm.updateDraft("Сверь размеры и сохрани результат")
@@ -263,7 +263,7 @@ class ScreensTest {
   track.performTouchInput{click(centerRight)}
   ui.runOnIdle{check(vm.orchestration)}
   save("Orchestration")
-  ui.onNodeWithContentDescription("Автоматически").performClick()
+  track.performTouchInput{click(centerLeft)}
   ui.runOnIdle{check(vm.effort=="inherit")}
   ui.onNodeWithContentDescription("Выбрать модель").performClick()
   ui.onNodeWithText(plain.name).performClick()

@@ -44,6 +44,12 @@ internal data class AgentBook(
 
 data class AgentOptions(val args:List<String>,val tools:List<String>)
 
+internal val Model.supportsFast:Boolean
+ get()=id.startsWith("gpt-",ignoreCase=true)&&(source=="openai"||loginBySource[source]?.baseId=="openai")
+
+internal fun AgentOptions.withSpeed(model:Model,fast:Boolean):AgentOptions=
+ if(fast&&model.supportsFast)copy(args=args+listOf("--service-tier","priority")) else this
+
 internal data class AgentPrefs(
  val notebook:Boolean=false,val magic:Boolean=true,val disabled:Set<String> = emptySet(),
  val tree:Boolean=false,val extended:Boolean=false,val autoCompact:Boolean=true,

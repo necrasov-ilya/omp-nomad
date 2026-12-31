@@ -38,29 +38,43 @@ private class EffortPicker(val model:Model?){
  val values=sendChoices(false,model)
  var open by mutableStateOf(false)
 }
-private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Composer requires ChatLayout")}
+private val LocalEffortPicker=compositionLocalOf<EffortPicker?>{null}
+
+// The effort panel owns the window edge. Put it above the dock, without
+// moving the draft, changing the IME connection or animating the chat again.
+@Composable internal fun EffortHost(vm:Pocket,modifier:Modifier=Modifier,body:@Composable ()->Unit){
+ val model=remember(vm.models,vm.chosen,vm.accounts){vm.current?.takeIf{it.source in vm.accounts}}
+ val picker=remember(vm.active.id,model,vm.activeBusy,vm.sheet,vm.tab,vm.panel,vm.projectPage){EffortPicker(model)}
+ val dismiss:()->Unit={picker.open=false}
+ Box(modifier.then(if(picker.open)effortBack(dismiss) else Modifier),contentAlignment=Alignment.BottomCenter){
+  CompositionLocalProvider(LocalEffortPicker provides picker){
+   Box(Modifier.fillMaxSize().then(if(picker.open)Modifier.clearAndSetSemantics{} else Modifier)){body()}
+  }
+  if(model!=null)key(picker){
+   val motion=LocalLook.current.motion
+   androidx.compose.animation.AnimatedVisibility(picker.open,modifier=Modifier.matchParentSize(),
+    enter=if(motion==Motion.OFF)androidx.compose.animation.EnterTransition.None else androidx.compose.animation.fadeIn(tween(130)),
+    exit=if(motion==Motion.OFF)androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(tween(108))){
+    Box(Modifier.fillMaxSize().background(Ground.copy(alpha=.58f)),contentAlignment=Alignment.BottomCenter){
+     Box(Modifier.matchParentSize().semantics{contentDescription="Закрыть настройку рассуждений"}
+      .clickable(remember{MutableInteractionSource()},indication=null,role=Role.Button,onClick=dismiss))
+     Box(Modifier.fillMaxWidth().imePadding()){
+      QuickEffort(vm,model,picker.values){dismiss();vm.pickModels()}
+     }
+    }
+   }
+  }
+ }
+}
 
 @Composable internal fun ChatLayout(vm:Pocket,body:@Composable ColumnScope.()->Unit){
- val model=remember(vm.models,vm.chosen,vm.accounts){vm.current?.takeIf{it.source in vm.accounts}}
- val picker=remember(vm.active.id,model,vm.activeBusy,vm.sheet,vm.tab,vm.panel){EffortPicker(model)}
- val delivery=remember(vm.active.id,model,vm.activeBusy,vm.sheet,vm.tab,vm.panel){SendPicker()}
- val dismiss:()->Unit={picker.open=false}
- val back=when{
-  picker.open->effortBack(dismiss)
-  delivery.menu!=null->effortBack(delivery::clear)
-  else->Modifier
- }
+ val picker=LocalEffortPicker.current
+ if(picker==null){EffortHost(vm){ChatLayout(vm,body)};return}
+ val delivery=remember(picker){SendPicker()}
+ val back=if(delivery.menu!=null)effortBack(delivery::clear) else Modifier
  Box(Modifier.fillMaxSize().onGloballyPositioned{delivery.origin=it.positionInWindow()}.then(back),contentAlignment=Alignment.BottomCenter){
-  CompositionLocalProvider(LocalEffortPicker provides picker,LocalSendPicker provides delivery){
-   Column(Modifier.fillMaxSize().then(if(picker.open)Modifier.clearAndSetSemantics{} else Modifier),content=body)
-  }
+  CompositionLocalProvider(LocalSendPicker provides delivery){Column(Modifier.fillMaxSize(),content=body)}
   SendOverlay(delivery)
-  if(picker.open&&model!=null){
-   Box(Modifier.matchParentSize().background(Ground.copy(alpha=.58f))
-    .semantics{contentDescription="Закрыть настройку рассуждений"}
-    .clickable(remember{MutableInteractionSource()},indication=null,role=Role.Button,onClick=dismiss))
-   QuickEffort(vm,model,picker.values){dismiss();vm.pickModels()}
-  }
  }
 }
 
@@ -96,7 +110,7 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
 @Composable internal fun ComposerBody(vm:Pocket,voice:Dictation,begin:()->Unit,compact:Boolean=false,project:Boolean=false){
  val keyboard=LocalSoftwareKeyboardController.current
  val focus=LocalFocusManager.current
- val picker=LocalEffortPicker.current
+ val picker=requireNotNull(LocalEffortPicker.current)
  val delivery=LocalSendPicker.current
  val run=vm.activeRun
  var focused by remember{mutableStateOf(false)}
@@ -162,7 +176,7 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
     AddBubble(vm)
    }
    if(brief)Spacer(Modifier.weight(1f))
-   else ModelControls(picker.model,level,Modifier.weight(1f),run==null,{vm.pickModels()},{picker.open=true})
+   else ModelControls(picker.model,level,Modifier.weight(1f),run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{picker.open=true})
    if(long&&!brief&&!expanded){
     InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){vm.draftExpanded=true}
    }
@@ -264,14 +278,14 @@ private fun Modifier.scrollFade(scroll:ScrollState,surface:Color)=drawWithCache{
 }
 
 // Keep independent touch targets while the two labels read as one line.
-@Composable private fun ModelControls(model:Model?,effort:String?,modifier:Modifier,enabled:Boolean,
+@Composable private fun ModelControls(model:Model?,effort:String?,modifier:Modifier,enabled:Boolean,fast:Boolean,
  choose:()->Unit,adjust:()->Unit){
  val label=stringResource(R.string.choose_model)
  val name=model?.let{shortModel(it.name)}?:label
  val description=stringResource(R.string.edit_effort)
  BoxWithConstraints(modifier){
   val small=maxWidth<126.dp
-  val reserve=if(effort==null)0.dp else minOf(maxWidth*.48f,with(LocalDensity.current){(effort.length*6+10).sp.toDp()}).coerceAtLeast(48.dp)
+  val reserve=if(effort==null)0.dp else minOf(maxWidth*.48f,with(LocalDensity.current){(effort.length*6+if(fast)25 else 10).sp.toDp()}).coerceAtLeast(48.dp)
   val free=(maxWidth-reserve).coerceAtLeast(40.dp)
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    Box(Modifier.widthIn(min=minOf(48.dp,free),max=free).heightIn(min=48.dp).clip(rounded(15)).semantics{
@@ -286,7 +300,10 @@ private fun Modifier.scrollFade(scroll:ScrollState,surface:Color)=drawWithCache{
      .semantics{contentDescription=description;stateDescription=effort}
      .clickable(enabled=enabled,role=Role.Button,onClick=touch(adjust)).padding(start=1.dp,end=2.dp),
      contentAlignment=Alignment.CenterStart){
-     Text(effort,color=Muted,fontSize=if(small)11.sp else 12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
+      if(fast)Glyph(R.drawable.ic_zap,Sky,13,"Fast")
+      Text(effort,color=Muted,fontSize=if(small)11.sp else 12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     }
     }
    }
   }

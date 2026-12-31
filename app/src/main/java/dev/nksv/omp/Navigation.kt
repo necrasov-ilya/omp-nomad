@@ -47,6 +47,30 @@ private val chatSlot=destinations.indexOfFirst{it.tab==Tabs.Chat}
 
 private val dockHeight=48.dp
 private val dockMargin=7.dp
+internal val DockFadeHeight=44.dp
+
+// Only fade the scrolling list. The background, including a live wallpaper,
+// stays continuous and the last row can scroll completely above the fade.
+@Composable internal fun Modifier.dockFade():Modifier{
+ val wallpaper=LocalLook.current.backdrop!=Backdrop.NONE
+ val color=if(wallpaper)Color.Black else Ground
+ val layer=if(wallpaper)graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen} else this
+ return layer.drawWithCache{
+  val height=minOf(DockFadeHeight.toPx(),size.height*.25f)
+  val y=size.height-height
+  val brush=Brush.verticalGradient(0f to color.copy(0f),.25f to color.copy(.13f),
+   .5f to color.copy(.5f),.75f to color.copy(.88f),1f to color,startY=y,endY=size.height)
+  val paint=Paint()
+  onDrawWithContent{
+   val canvas=drawContext.canvas
+   val save=wallpaper&&!canvas.nativeCanvas.isHardwareAccelerated
+   if(save)canvas.saveLayer(Rect(Offset.Zero,size),paint)
+   drawContent()
+   drawRect(brush,Offset(0f,y),Size(size.width,height),blendMode=if(wallpaper)BlendMode.DstOut else BlendMode.SrcOver)
+   if(save)canvas.restore()
+  }
+ }
+}
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
 @Stable private class TabScrub {
@@ -70,6 +94,28 @@ private data class Page(val panel:PocketPanel,val tab:Tabs,val project:String?){
   project==null->0
   tab==Tabs.Projects->1
   else->2
+ }
+}
+
+private fun sectionChange(forward:Boolean):ContentTransform{
+ val sign=if(forward)1 else -1
+ val slide=tween<IntOffset>(195,easing=LinearOutSlowInEasing)
+ return (fadeIn(tween(165,easing=LinearOutSlowInEasing))+slideInHorizontally(slide){sign*it/15}) togetherWith
+  (fadeOut(tween(108))+slideOutHorizontally(slide){-sign*it/22})
+}
+
+@Composable internal fun <T:Comparable<T>> SectionContent(value:T,modifier:Modifier,content:@Composable (T)->Unit){
+ val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+ val motion=LocalLook.current.motion
+ AnimatedContent(value,modifier,transitionSpec={
+  when(motion){
+   Motion.FULL->sectionChange((targetState>initialState)!=rtl)
+   Motion.CALM->fadeIn(tween(105)) togetherWith fadeOut(tween(85))
+   Motion.OFF->EnterTransition.None togetherWith ExitTransition.None
+  } using null
+ },label="section"){state->
+  Box(Modifier.fillMaxSize().then(if(state==value)Modifier else Modifier.clearAndSetSemantics{}),
+   contentAlignment=Alignment.TopCenter){content(state)}
  }
 }
 
@@ -100,7 +146,7 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
  val scrub=remember(shown){TabScrub()}
  var pageSequence by remember{mutableIntStateOf(0)}
  var recent by remember(shown,vm.tab,vm.sheet){mutableStateOf(false)}
- val projectList=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+ val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
  val slot=destinations.indexOfFirst{it.tab==vm.tab}
  val tracking=motion&&scrub.preview>=0&&!recent
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
@@ -114,9 +160,9 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
    vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId
    else->null
   })
-  val content=Modifier.fillMaxSize().padding(bottom=dockSpace)
-   .consumeWindowInsets(PaddingValues(bottom=dockSpace))
-   .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+  val bottomBar=bars.only(WindowInsetsSides.Bottom)
+  val safeBottom=WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+  val dockInsets=bottomBar.add(WindowInsets(bottom=dockHeight+dockMargin*2)).union(safeBottom)
   val area=Modifier.fillMaxSize().then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
    val shift=departure.value
    alpha=dim.value*(1f-abs(shift)*1.24f).coerceAtLeast(0f)
@@ -127,30 +173,33 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
     if(calm)return@AnimatedContent fadeIn(tween(100)) togetherWith fadeOut(tween(80))
     if(!motion)return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform{_,_->snap()}
     val panelChange=targetState.panel!=initialState.panel
-    if(!panelChange&&targetState.panel==PocketPanel.None){
+    if(panelChange)return@AnimatedContent projectTransition(targetState.panel!=PocketPanel.None,if(rtl)-1 else 1)
+    if(targetState.panel==PocketPanel.None){
      val push=targetState.depth==1&&initialState.depth!=2||
       (targetState.depth==2&&initialState.depth==1&&targetState.project==initialState.project)
      val pop=initialState.depth==1&&targetState.tab==Tabs.Projects&&targetState.depth==0||
       (initialState.depth==2&&targetState.depth==1&&initialState.project==targetState.project)
      if(push||pop)return@AnimatedContent projectTransition(push,if(rtl)-1 else 1)
     }
-    val forward=if(panelChange)targetState.panel!=PocketPanel.None else
-     destinations.indexOfFirst{it.tab==targetState.tab}>destinations.indexOfFirst{it.tab==initialState.tab}
-    val direction=if(forward)1 else -1
-    val divisor=if(panelChange)10 else 30
-    (fadeIn(tween(190,42,easing=LinearOutSlowInEasing))+slideInHorizontally(tween(285,easing=LinearOutSlowInEasing)){direction*it/divisor}) togetherWith
-     (fadeOut(tween(110))+slideOutHorizontally(tween(155)){-direction*it/(divisor*2)})
+    // Start both pages on touch-up, without a blank hold or a size spring.
+    val forward=targetState.tab.ordinal>initialState.tab.ordinal
+    sectionChange(forward!=rtl) using null
    },label="page"){page->
     val (panel,tab,project)=page
     // The canvas and page share the same transform, including during a dock scrub.
     val layer=if(page==route)Modifier else Modifier.clearAndSetSemantics{}
     Box(Modifier.fillMaxSize().then(layer)){
      val moving=transition.currentState!=transition.targetState
-     if(page.depth>0&&moving)Box(Modifier.matchParentSize().background(Ground))
+     if((page.depth>0||panel!=PocketPanel.None)&&moving)Box(Modifier.matchParentSize().background(Ground))
      if(panel==PocketPanel.None&&tab==Tabs.Chat)ChatBackground(vm)
-     Box(content){
-      if(panel==PocketPanel.None&&tab==Tabs.Projects&&project==null)
-       projectList.SaveableStateProvider("projects"){body(panel,tab,null,true)}
+     val insets=when{
+      panel==PocketPanel.Appearance->WindowInsets(0)
+      panel!=PocketPanel.None||(!showNav&&vm.panel==PocketPanel.None)->safeBottom
+      else->dockInsets
+     }
+     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)){
+      if(panel==PocketPanel.None&&tab!=Tabs.Chat&&project==null)
+       pages.SaveableStateProvider(tab.name){body(panel,tab,null,true)}
       else body(panel,tab,project,page==route&&!moving)
      }
     }
@@ -164,7 +213,7 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
    val dismissLabel=stringResource(R.string.nav_close_recent)
    if(recent)Box(Modifier.matchParentSize().semantics{contentDescription=dismissLabel}
     .clickable(remember{MutableInteractionSource()},indication=null){recent=false})
-   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=372.dp).fillMaxWidth()
+   Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(bottomBar).widthIn(max=372.dp).fillMaxWidth()
     .graphicsLayer{
      alpha=if(motion||calm)dockFraction else 1f
      if(motion){

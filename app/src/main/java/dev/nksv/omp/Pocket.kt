@@ -92,6 +92,9 @@ class Pocket(val ctx:Context){
  internal var draftExpanded by mutableStateOf(false)
  // Applies to the next prompt only. Never persist as a provider thinking level.
  internal var orchestration by mutableStateOf(false)
+ // Priority is explicitly armed for one run only. Never copy it into history,
+ // a branch, or a retry, and never carry it across accounts.
+ internal var fastFor by mutableStateOf<String?>(null)
  var editing by mutableStateOf(prefs.getBoolean("editing",true))
  var approval by mutableStateOf(Approval.entries.find{it.mode==prefs.getString("approval",null)}?:Approval.Manual);private set
  var showThinking by mutableStateOf(prefs.getBoolean("thinking",false))
@@ -243,11 +246,13 @@ class Pocket(val ctx:Context){
  }
  private fun clearMissingSelection(){
   if(current?.source !in accounts){
+   fastFor=null
    chosen="";effort="inherit";prefs.edit().remove("chosen").remove("effort").apply()
   }
  }
  fun oauthChanged(route:LoginRoute,models:List<Model>){
   require(models.all{it.source==route.id})
+  if(fastFor?.substringBefore('/')==route.id)fastFor=null
   val key="models.${route.id}"
   val connected=models.isNotEmpty()
   if(connected)prefs.edit().putString(key,modelRows(models)).apply() else prefs.edit().remove(key).apply()
@@ -268,6 +273,7 @@ class Pocket(val ctx:Context){
     val replacing=v==customVendor&&server!=base
     if(!forget&&v!=customVendor&&secret.isBlank()&&!vault.has(v.id))error("Введите ключ API")
     require(secret.none{it.isISOControl()}){"Проверьте ключ"}
+    if((forget||secret.isNotBlank())&&fastFor?.substringBefore('/')==v.id)fastFor=null
     withContext(disk){
      if(forget||secret.isNotBlank()||replacing)vault.write(v.id,if(forget)"" else secret)
      if(v==customVendor){
@@ -293,6 +299,7 @@ class Pocket(val ctx:Context){
  fun select(m:Model,lvl:String){
   if(activeBusy){toast("Дождитесь окончания задачи в этом чате");return}
   orchestration=false
+  if(m.key!=chosen)fastFor=null
   chosen=m.key;effort=lvl
   recent=(listOf(m.key)+recent).distinct().take(12)
   prefs.edit().putString("chosen",chosen).putString("effort",lvl).putString("recent",recent.joinToString("\n")).apply()
@@ -315,6 +322,7 @@ class Pocket(val ctx:Context){
   draftJob=scope.launch{delay(DraftDelayMs);draftJob=null;saveDraft()}
  }
  private fun readDraft(){
+  fastFor=null
   draftExpanded=false;orchestration=false
   draft=prefs.getString("draft."+active.id,"").orEmpty()
   draftFiles=prefs.draftAttachments(active.id)
@@ -588,6 +596,7 @@ class Pocket(val ctx:Context){
  }
  private fun resetActive(projectId:String?){
   fromProject=false;previousChat=null
+  fastFor=null
   draftExpanded=false;orchestration=false
   draftJob?.cancel();draftJob=null
   prefs.edit().storeDraft(active.id,"",emptyList()).apply()
@@ -903,6 +912,8 @@ class Pocket(val ctx:Context){
    prefs.edit().remove("projectDraft."+chat.projectId).apply()
    tab=Tabs.Chat
   }
+  val fast=fastFor==model.key
+  fastFor=null
   val run=LiveRun(chat,slot,model)
   filtering=false;filter=""
   runs[chat.id]=run
@@ -923,7 +934,7 @@ class Pocket(val ctx:Context){
      val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId),delegate))
      engine.withRunHome{home->
       // Let ultrathink request the maximum for this turn without changing the saved effort.
-      val config=Connection(v,model,if(delegate)"inherit" else chat.level,keys,access,server,customIds,options(home),customLimits)
+      val config=Connection(v,model,if(delegate)"inherit" else chat.level,keys,access,server,customIds,options(home).withSpeed(model,fast),customLimits)
       var last=0L
       run.pipe.run({engine.session(config,chat.id,chat.workspaceId,home)},prompt){frame->
        val type=frame.optString("type")

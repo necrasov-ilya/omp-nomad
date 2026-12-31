@@ -9,10 +9,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
@@ -40,47 +42,70 @@ import kotlin.math.*
  }
  val shade=Ground
  val dark=shade.luminance()<.5f
- val scrim=Color.Black.copy(if(dark).30f else .14f)
- val motion=LocalMotion.current
- val appear=remember{Animatable(if(motion).0f else 1f)}
- LaunchedEffect(motion){if(motion)appear.animateTo(1f,spring(.9f,780f))else appear.snapTo(1f)}
- BoxWithConstraints(Modifier.fillMaxWidth().semantics{paneTitle="Уровень рассуждения"}
-  .graphicsLayer{alpha=appear.value.coerceIn(0f,1f);translationY=(1-appear.value)*18.dp.toPx()}
-  .background(Brush.verticalGradient(0f to Color.Transparent,.30f to shade,.94f to shade,1f to scrim.compositeOver(shade))),
-   contentAlignment=Alignment.BottomCenter){
-  val short=maxHeight<210.dp
-  Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-   .padding(horizontal=20.dp).padding(top=if(short)4.dp else 40.dp,bottom=if(short)6.dp else 14.dp),
-   horizontalAlignment=Alignment.CenterHorizontally){
-   Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-    Round(R.drawable.ic_zap,"Автоматически",Color.Transparent,Ink,48,20){save(0)}
-    val label=stringResource(R.string.choose_model)
-    Row(Modifier.weight(1f).clip(rounded(20)).semantics{contentDescription=label}
-     .clickable(role=Role.Button,onClick=touch(openModels)).heightIn(min=48.dp).padding(horizontal=4.dp),
-     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp,Alignment.CenterHorizontally)){
-     Text(shortModel(model.name),Modifier.weight(1f,false),fontWeight=Medium,fontSize=17.sp,color=Ink,
-      maxLines=1,overflow=TextOverflow.Ellipsis)
-     Text(choice.label,color=if(choice.orchestration)if(dark)Color(0xFFCEADFF) else Color(0xFF6641C6) else Muted,
-      fontSize=16.sp,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
-     Glyph(R.drawable.ic_chevron_right,Muted,15)
+ val scrim=Color.Black.copy(if(dark).68f else .32f)
+ val fast=model.supportsFast&&vm.fastFor==model.key
+ var confirmFast by remember(model){mutableStateOf(false)}
+ if(confirmFast)Confirm("Включить Fast?","OpenAI получит запрос на приоритетную обработку. Этот запуск может стоить дороже или быстрее расходовать лимит.",
+  "Включить",{confirmFast=false}){
+  if(vm.current==model&&!vm.activeBusy&&model.supportsFast)vm.fastFor=model.key
+  confirmFast=false
+ }
+ val motion=LocalLook.current.motion==Motion.FULL
+ val offset=remember{Animatable(if(motion)1f else 0f)}
+ LaunchedEffect(motion){if(motion)offset.animateTo(0f,tween(175,easing=LinearOutSlowInEasing))else offset.snapTo(0f)}
+ // Measure the fade above the *first* control, independent of slider height,
+ // font scale, the cost notice and the keyboard. Never fade behind the label.
+ BoxWithConstraints(Modifier.fillMaxWidth().semantics{paneTitle="Уровень рассуждения"},
+  contentAlignment=Alignment.BottomCenter){
+  val short=maxHeight<248.dp
+  val compact=maxWidth<370.dp||LocalDensity.current.fontScale>1.12f
+  val reserve=if(!model.supportsFast)0.dp else if(compact)48.dp else 96.dp
+  val labelWidth=(minOf(550.dp,maxWidth)-reserve-73.dp).coerceAtLeast(0.dp)
+  val edge=(maxHeight-(if(short)176.dp else 218.dp)).coerceIn(0.dp,124.dp)
+  Box(Modifier.fillMaxWidth().drawWithCache{
+   val core=Color.Black.copy(if(dark).52f else .025f).compositeOver(shade)
+   val top=edge.toPx().coerceAtLeast(1f)
+   val fade=Brush.verticalGradient(0f to core.copy(0f),.18f to core.copy(.08f),
+    .41f to core.copy(.45f),.64f to core.copy(.86f),.86f to core.copy(.99f),1f to core,endY=top)
+   onDrawBehind{drawRect(fade)}
+  }.navigationBarsPadding().padding(top=edge),contentAlignment=Alignment.BottomCenter){
+   Column(Modifier.widthIn(max=550.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+    .graphicsLayer{translationY=offset.value*12.dp.toPx()}
+    .padding(horizontal=20.dp).padding(top=if(short)0.dp else 4.dp,bottom=if(short)6.dp else 14.dp),
+    horizontalAlignment=Alignment.CenterHorizontally){
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+     if(model.supportsFast)Round(R.drawable.ic_zap,if(fast)"Выключить Fast" else "Включить Fast",
+      if(fast)Blue.copy(.16f) else Color.Transparent,if(fast)Blue else Ink,48,20){
+      if(fast)vm.fastFor=null else confirmFast=true
+     }
+     val label=stringResource(R.string.choose_model)
+     Row(Modifier.weight(1f).clip(rounded(20)).semantics{contentDescription=label}
+      .clickable(role=Role.Button,onClick=touch(openModels)).heightIn(min=48.dp).padding(horizontal=4.dp),
+      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp,Alignment.CenterHorizontally)){
+      Text(shortModel(model.name),Modifier.weight(1f,false),fontWeight=Medium,fontSize=17.sp,color=Ink,
+       maxLines=1,overflow=TextOverflow.Ellipsis)
+      Text(choice.label,Modifier.widthIn(max=labelWidth*.56f),color=if(choice.orchestration)Sky else Muted,
+       fontSize=16.sp,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+      Glyph(R.drawable.ic_chevron_right,Muted,15)
+     }
+     if(model.supportsFast&&!compact)Spacer(Modifier.width(48.dp))
     }
-    Spacer(Modifier.width(32.dp))
-   }
-   if(!short)Spacer(Modifier.height(10.dp))
-   EffortSlider(index,selected,values,short,{preview=it},::save)
-   // Reserve one line at every stop to keep the thumb under the finger when
-   // the cost notice appears. A locked stop provides a path to its settings.
-   val configure=if(issue==null)Modifier else Modifier.clip(rounded(12)).clickable(role=Role.Button,
-    onClickLabel="Настроить Orchestration",onClick=touch{
-     keyboard?.hide()
-     if(!vm.editing)vm.sheet=PocketSheet.Access else vm.panel=PocketPanel.Agent
-    })
-   Row(Modifier.fillMaxWidth().heightIn(min=48.dp).then(configure),
-    horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
-    if(choice.orchestration){
-     Text(issue?:"Расходует лимит быстрее",Modifier.weight(1f,false),color=if(issue==null)Muted else Sky,
-      fontSize=13.sp,lineHeight=16.sp,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
-     if(issue!=null)Glyph(R.drawable.ic_chevron_right,Sky,15)
+    if(!short)Spacer(Modifier.height(10.dp))
+    EffortSlider(index,selected,values,short,{preview=it},::save)
+    // Reserve one line at every stop to keep the thumb under the finger when
+    // the cost notice appears. A locked stop provides a path to its settings.
+    val configure=if(issue==null)Modifier else Modifier.clip(rounded(12)).clickable(role=Role.Button,
+     onClickLabel="Настроить Orchestration",onClick=touch{
+      keyboard?.hide()
+      if(!vm.editing)vm.sheet=PocketSheet.Access else vm.panel=PocketPanel.Agent
+     })
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).then(configure),
+     horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+     if(choice.orchestration){
+      Text(issue?:"Расходует лимит быстрее",Modifier.weight(1f,false),color=if(issue==null)Muted else Sky,
+       fontSize=13.sp,lineHeight=16.sp,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
+      if(issue!=null)Glyph(R.drawable.ic_chevron_right,Sky,15)
+     }else if(fast)Text("Fast · приоритетная обработка",fontSize=13.sp,lineHeight=16.sp,color=Sky)
     }
    }
   }
@@ -98,9 +123,11 @@ private object KeyboardPosition:PopupPositionProvider{
 
 @Composable private fun KeyboardShade(width:Dp,color:Color){
  Popup(popupPositionProvider=KeyboardPosition,properties=PopupProperties(
-  flags=LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE,
+  flags=LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_NO_LIMITS,
   dismissOnBackPress=false,dismissOnClickOutside=false,excludeFromSystemGesture=false)){
-  Spacer(Modifier.width(width).height(18.dp).background(Brush.verticalGradient(listOf(color,Color.Transparent))))
+  Spacer(Modifier.width(width).height(54.dp).background(Brush.verticalGradient(
+   0f to color,.24f to color.copy(color.alpha*.74f),.55f to color.copy(color.alpha*.28f),
+   .8f to color.copy(color.alpha*.06f),1f to color.copy(0f))))
  }
 }
 
@@ -125,9 +152,20 @@ private object KeyboardPosition:PopupPositionProvider{
  var focused by remember{mutableStateOf(false)}
  val track=if(focused)Bubble else Surface2
  val fill=Blue
- val knob=if(active||fill.luminance()<.5f)Color.White else OnBlue
+ val tones=orchestrationTones()
+ val knob=if(fill.luminance()<.64f&&!LocalLook.current.highContrast)Color.White else OnBlue
  val dot=Quiet.copy(alpha=.6f)
- Canvas(Modifier.fillMaxWidth().height(if(short)56.dp else 70.dp).semantics{
+ val depth=if(Ground.luminance()<.5f).86f else .29f
+ Canvas(Modifier.fillMaxWidth().height(if(short)56.dp else 70.dp).drawWithCache{
+  // A wide, soft pool of shadow below the rail, never a horizontal rule.
+  val center=Offset(size.width*.5f,size.height*.84f)
+  val radius=size.width*.63f
+  val shadow=Brush.radialGradient(0f to Color.Black.copy(depth),.62f to Color.Black.copy(depth*.58f),
+   .86f to Color.Black.copy(depth*.12f),1f to Color.Transparent,center=center,radius=radius.coerceAtLeast(1f))
+  onDrawBehind{
+   if(radius>0f)scale(1f,size.height*.82f/radius,center){drawCircle(shadow,radius,center)}
+  }
+ }.pane(track,35).semantics{
    contentDescription="Уровень рассуждения";stateDescription=values[index].label
    progressBarRangeInfo=ProgressBarRangeInfo(index.toFloat(),0f..last.toFloat(),last-1)
    setProgress{target->
@@ -175,11 +213,10 @@ private object KeyboardPosition:PopupPositionProvider{
    val start=if(rtl)x(value)-inner else radius-inner
    val origin=Offset(start,center.y-inner)
    val extent=Size(value*gap+2*inner,2*inner)
-   drawRoundRect(track,cornerRadius=CornerRadius(radius))
    if(active){
     val t=phase?.value?:0f
-    drawRoundRect(orchestrationBrush(size.width,t),origin,extent,CornerRadius(inner))
-    if(value>0f)sparkles(start+inner,value*gap,inner,t)
+    drawRoundRect(tones.brush(size.width,t),origin,extent,CornerRadius(inner))
+    if(value>0f)sparkles(start+inner,value*gap,inner,t,knob)
    }else{
     drawRoundRect(fill,origin,extent,CornerRadius(inner))
     for(i in values.indices)drawCircle(if(i<=value)knob.copy(alpha=.32f) else dot,radius*.15f,Offset(x(i.toFloat()),center.y))
@@ -190,13 +227,21 @@ private object KeyboardPosition:PopupPositionProvider{
   }
 }
 
-internal fun orchestrationBrush(width:Float,time:Float=0f):Brush{
- val offset=.5f+.22f*sin(time*2f*PI.toFloat())
- return Brush.horizontalGradient(0f to Color(0xFF2E6AF4),offset to Color(0xFFA376FF),
-  1f to Color(0xFF6847F1),endX=width)
+internal data class OrchestrationTones(val start:Color,val shine:Color,val end:Color){
+ fun brush(width:Float,time:Float=0f):Brush{
+  val offset=.5f+.22f*sin(time*2f*PI.toFloat())
+  return Brush.horizontalGradient(0f to start,offset to shine,1f to end,endX=width)
+ }
 }
 
-private fun DrawScope.sparkles(left:Float,width:Float,radius:Float,time:Float){
+@Composable internal fun orchestrationTones():OrchestrationTones{
+ val look=LocalLook.current
+ val accent=Blue
+ val partner=if(look.accent==Accent.MONO||look.highContrast)Ink else LocalPartner.current.takeOrElse{Ink}
+ return OrchestrationTones(lerp(accent,partner,.25f),lerp(accent,partner,.76f),accent)
+}
+
+private fun DrawScope.sparkles(left:Float,width:Float,radius:Float,time:Float,ink:Color){
  for(i in 0 until 18){
   val phase=time*2f*PI.toFloat()+i*2.7f
   val x=(i*.618034f+.04f)%1f
@@ -204,7 +249,7 @@ private fun DrawScope.sparkles(left:Float,width:Float,radius:Float,time:Float){
   val alpha=.54f+.44f*cos(phase+i)
   val point=Offset(left+x*width,center.y+y*radius)
   val r=(.55f+alpha*.65f).dp.toPx()
-  drawCircle(Color.White.copy(alpha*.12f),r*3,point)
-  drawCircle(Color.White.copy(alpha),r,point)
+  drawCircle(ink.copy(alpha*.12f),r*3,point)
+  drawCircle(ink.copy(alpha),r,point)
  }
 }

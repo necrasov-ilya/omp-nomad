@@ -97,16 +97,11 @@ import kotlin.math.*
  Surface(Modifier.fillMaxSize(),color=Ground){
  ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!expanded&&vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawer.isOpen||drawer.targetValue==DrawerValue.Open,close)}){
   PageBackground{
-   // The appearance panel draws to the edge and reserves the last inset inside its scroll area.
-   val safe=WindowInsets.safeDrawing
-   val sides=safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top)
-   val bounds=when(vm.panel){
-    PocketPanel.Appearance->sides
-    PocketPanel.None->sides.union(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-    else->safe
-   }
+   // Paint each page all the way through the gesture bar. Only interactive
+   // content and dock icons are inset from the bottom in PocketScaffold.
+   val bounds=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top)
    val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
-   Box(Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
+   EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
      panel==PocketPanel.Appearance->AppearancePanel(vm)
@@ -278,7 +273,8 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   val normal=rememberScrollState()
   val results=rememberScrollState()
   LaunchedEffect(query){results.scrollTo(0)}
-  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(if(searching)results else normal).padding(15.dp,5.dp),
+  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().dockFade().verticalScroll(if(searching)results else normal)
+   .padding(horizontal=15.dp).padding(top=5.dp,bottom=DockFadeHeight),
    verticalArrangement=Arrangement.spacedBy(16.dp+RowGap)){
    if(filtered.isEmpty())Message("Ничего не найдено")
    filtered.forEach{section->
