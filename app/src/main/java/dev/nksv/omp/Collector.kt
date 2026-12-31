@@ -11,6 +11,31 @@ private fun JSONObject.isCommentary():Boolean{
  return try{JSONObject(signature).optString("phase")=="commentary"}catch(_:JSONException){false}
 }
 
+private val transportCode=Regex("""\b(ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN)\b""",RegexOption.IGNORE_CASE)
+private fun connectionIssue(error:String):String?{
+ val reason=error.take(1024)
+ val code=transportCode.find(reason)?.value?.uppercase()
+ val message=when(code){
+  "ECONNRESET"->"Соединение с моделью прервалось"
+  "ETIMEDOUT"->"Модель не ответила вовремя"
+  "ECONNREFUSED"->"Сервер отклонил соединение"
+  "ENETUNREACH","EHOSTUNREACH"->"Сервер модели недоступен"
+  "ENOTFOUND","EAI_AGAIN"->"Не удалось определить адрес сервера"
+  else->return if(reason.contains("socket connection was closed",true)||reason.contains("connection reset by peer",true)||
+   reason.contains("stream closed before a finish_reason",true)||reason.contains("stream stalled",true)||
+   reason.contains("stream ended unexpectedly",true)||reason.contains("socket hang up",true))
+   "Соединение с моделью прервалось." else null
+ }
+ return "$message ($code)."
+}
+
+internal fun runErrorMessage(reason:String,hasActions:Boolean=false):String{
+ val issue=connectionIssue(reason)?:return reason
+ val next=if(hasActions)"Часть действий могла выполниться. Перед повтором проверьте журнал."
+  else "Проверьте подключение и повторите запрос."
+ return "$issue $next"
+}
+
 // One Pocket reply can contain many assistant messages, tool calls and automatic retries.
 // Only the trailing text is a candidate for the answer. Earlier text belongs on the timeline.
 class Collector(initial:Line,private val showThinking:Boolean=false){
@@ -26,10 +51,16 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
  private val block=StringBuilder()
  private var thinking=false
  private var retrying=false
+ private var retryProgress="Повторяю"
+ private var continuing=false
+ // The final message contains only this attempt's text, even when a tool
+ // has already moved the streamed text (including this prefix) to the timeline.
+ private var committed=""
  private var failedAttempt=false
  var failure="";private set
  val progress get()=when{
-  retrying->"Повторяю"
+  retrying->retryProgress
+  continuing->"Восстанавливаю связь"
   failedAttempt->"Работаю"
   result.steps.lastOrNull()?.phase=="run"->if(result.steps.last().name=="web_search")"Ищу в сети" else "Выполняю"
   thinking->"Рассуждаю"
@@ -64,12 +95,17 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
  }
  private fun begin(){
   if(failedAttempt||retrying){
-   // Keep the failed fragment visible until the next attempt actually begins.
-   body.clear();block.clear();thinking=false
-   if(result.steps.size==roundOffset)rewind()
-   failedAttempt=false;retrying=false
+   // OMP continues committed text in place after a stream stall. A normal
+   // auto_retry_start replaces only the failed attempt, never an older prefix.
+   if(continuing)committed=body.toString()
+   else{
+    body.clear().append(committed)
+    if(result.steps.size==roundOffset)rewind()
+   }
+   block.clear();thinking=false
+   failedAttempt=false;retrying=false;continuing=false
   }else{
-   finishThinking();narrate()
+   finishThinking();narrate();committed=""
   }
   roundStart=thoughts.size
   roundOffset=result.steps.size
@@ -84,7 +120,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
    "thinking_start","thinking_delta","thinking_end"->{
     val type=event.optString("type")
     if(type=="thinking_start")finishThinking()
-    if(!thinking){narrate();thinking=true}
+    if(!thinking){if(!committed.contentEquals(body))narrate();thinking=true}
     if(type=="thinking_delta"&&showThinking)block.append(event.optString("delta").take(thoughtLeft-block.length))
     if(type=="thinking_end")finishThinking(event.optString("content"))
    }
@@ -104,6 +140,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
    val streamed=thoughts.subList(roundStart,thoughts.size).toList()
    rewind()
    if(hasText)body.clear()
+   var prefix=committed
    for(part in streamed){
     val replaced=if(part.narration)hasText else lastThought>=0
     if(!replaced)record(part.text,part.after,part.narration)
@@ -117,12 +154,16 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
      continue
     }
     val narration=type=="text"||b.optBoolean("narration")
-    val text=when(type){
+    var text=when(type){
      "text"->b.optString("text")
      "thinking"->if(narration||showThinking)b.optString("thinking") else continue
      else->continue
     }
     if(text.isBlank())continue
+    if(type=="text"&&prefix.isNotEmpty()){
+     text=prefix+text
+     prefix=""
+    }
     if(type=="text"&&!callsTool&&i>lastThought&&!b.isCommentary()){
      if(body.isNotEmpty()&&body.length<answerLimit)body.append('\n')
      body.append(text.take(answerLimit-body.length))
@@ -144,9 +185,18 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
    "message_start"->if(msg?.optString("role")=="assistant")begin()
    "message_update"->j.optJSONObject("assistantMessageEvent")?.let(::update)
    "message_end"->if(msg?.optString("role")=="assistant")finishMessage(msg)
+   "agent_end"->{
+    // OMP 19.8.9 sends a non-terminal end, then a new agent_start without a
+    // retry event when it asks the provider to continue exactly where it stopped.
+    continuing=failedAttempt&&!retrying&&!j.optBoolean("isTerminal",true)&&!j.optBoolean("yielded")&&
+     body.length>committed.length&&connectionIssue(failure)!=null
+   }
    "auto_retry_start"->{
-    retrying=true
+    continuing=false;retrying=true
     if(failure.isBlank())failure=j.optString("errorMessage")
+    val attempt=j.optInt("attempt")
+    val limit=j.optInt("maxAttempts")
+    retryProgress=if(attempt in 1..limit&&connectionIssue(failure)!=null)"Восстанавливаю связь · $attempt/$limit" else "Повторяю"
    }
    "auto_retry_end"->{
     retrying=false

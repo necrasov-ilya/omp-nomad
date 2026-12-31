@@ -65,6 +65,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
   }.value
  }
  val sections=remember(matches){matches?.partition{it.chat.pinned}}
+ val pinned=remember(vm.projects,searching){if(searching)emptyList() else vm.projects.filter{it.pinned}}
  val scroll=rememberLazyListState()
  LaunchedEffect(searching,term){scroll.scrollToItem(0)}
  val semantics=if(visible)Modifier else Modifier.clearAndSetSemantics{}
@@ -82,7 +83,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
      LaunchedEffect(Unit){focus.requestFocus()}
     }else{
      Row(Modifier.weight(1f).pane(Surface2,25).clickable(role=Role.Button,onClick=touch{searching=true})
-      .heightIn(min=42.dp).padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically,
+      .heightIn(min=48.dp).padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically,
       horizontalArrangement=Arrangement.spacedBy(10.dp)){
       Glyph(R.drawable.ic_search,Muted,17)
       Text(stringResource(R.string.nav_search_chat),color=Muted,fontSize=14.sp)
@@ -92,9 +93,15 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
    }
    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll){
     if(!searching)item{DrawerDestinations(vm,close)}
+    if(pinned.isNotEmpty()){
+     item{DrawerHeading(R.string.nav_pinned)}
+     items(pinned,key={"project."+it.id}){p->
+      PinnedProject(vm,p,close)
+     }
+    }
     if(sections==null)item{
      Text(stringResource(R.string.nav_search_busy),color=Muted,fontSize=14.sp,modifier=Modifier.padding(14.dp).semantics{liveRegion=LiveRegionMode.Polite})
-    }else if(sections.first.isEmpty()&&sections.second.isEmpty()){
+    }else if(sections.first.isEmpty()&&sections.second.isEmpty()&&pinned.isEmpty()){
      if(visible)item{
       Box(Modifier.semantics{liveRegion=LiveRegionMode.Polite}){
        Message(stringResource(if(term.isEmpty())R.string.nav_history_empty else R.string.nav_no_matches))
@@ -103,7 +110,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
     }else{
      for((title,rows) in listOf(R.string.nav_pinned to sections.first,R.string.nav_chats to sections.second)){
       if(rows.isEmpty())continue
-      item{Text(stringResource(title),fontWeight=Medium,color=Muted,fontSize=13.sp,modifier=Modifier.padding(start=12.dp,top=15.dp,bottom=6.dp).semantics{heading()})}
+      if(title!=R.string.nav_pinned||pinned.isEmpty())item{DrawerHeading(title)}
       items(rows,key={it.chat.id}){match->HistoryRow(vm,match,term,close,menuId){menuId=it}}
      }
     }
@@ -121,13 +128,39 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
 @Composable private fun selection(active:Boolean)=if(active)
  Ink.copy(alpha=if(LocalLook.current.highContrast).14f else .075f).compositeOver(Panel) else Color.Transparent
 
+@Composable private fun DrawerHeading(title:Int){
+ Text(stringResource(title),fontWeight=Medium,color=Muted,fontSize=13.sp,
+  modifier=Modifier.padding(start=12.dp,top=15.dp,bottom=6.dp).semantics{heading()})
+}
+
+@Composable private fun PinnedProject(vm:Pocket,p:Project,close:()->Unit){
+ var menu by remember{mutableStateOf(false)}
+ val active=vm.tab==Tabs.Projects&&vm.projectPage==p.id&&vm.panel==PocketPanel.None
+ val pulse=rememberPulse()
+ Box(Modifier.fillMaxWidth()){
+  Box(Modifier.fillMaxWidth().clip(CircleShape).semantics{selected=active}
+   .combinedClickable(role=Role.Button,onClick=touch{vm.openProject(p.id);close()},
+    onLongClickLabel="Действия проекта",onLongClick={pulse(Pulse.Open);menu=true})
+   .heightIn(min=48.dp),contentAlignment=Alignment.Center){
+   Row(Modifier.fillMaxWidth().background(selection(menu||active),CircleShape).heightIn(min=38.dp)
+    .padding(horizontal=12.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
+    horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    ProjectBadge(p,small=true)
+    Text(p.name,color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+   }
+  }
+  ProjectActions(vm,p,menu){menu=false}
+ }
+}
+
 @Composable private fun DrawerDestinations(vm:Pocket,close:()->Unit){
  Column(Modifier.fillMaxWidth()){
   for(dest in destinations){
-   val active=vm.tab==dest.tab&&vm.panel==PocketPanel.None
+   val active=vm.tab==dest.tab&&vm.panel==PocketPanel.None&&
+    (dest.tab!=Tabs.Projects||vm.projects.none{it.id==vm.projectPage&&it.pinned})
    // Leave the full row tappable, with a shallower highlight around the label.
    Box(Modifier.fillMaxWidth().semantics{selected=active}.clip(CircleShape)
-    .clickable(role=Role.Button,onClick=touch{vm.tab=dest.tab;vm.projectPage=null;vm.panel=PocketPanel.None;close()})
+    .clickable(role=Role.Button,onClick=touch{if(!vm.leaveProject())return@touch;vm.tab=dest.tab;vm.projectPage=null;vm.panel=PocketPanel.None;close()})
     .heightIn(min=48.dp),contentAlignment=Alignment.Center){
     Row(Modifier.fillMaxWidth().background(selection(active),CircleShape).heightIn(min=40.dp)
      .padding(horizontal=13.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
@@ -143,7 +176,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
 
 @Composable private fun HistoryRow(vm:Pocket,match:HistoryMatch,term:String,close:()->Unit,menuId:String?,setMenu:(String?)->Unit){
  val chat=match.chat
- val active=vm.active.id==chat.id
+ val active=vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.active.id==chat.id
  val menu=menuId==chat.id
  var rename by remember(chat.id){mutableStateOf(false)}
  val pulse=rememberPulse()
@@ -160,7 +193,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
      if(match.excerpt!=null){vm.filter=term;vm.filtering=true}
     }
    },onLongClickLabel=actions,onLongClick=::show)
-   .heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
+   .heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
    Row(Modifier.fillMaxWidth().background(selection(if(menuId==null)active else menu),CircleShape)
     .heightIn(min=38.dp).padding(horizontal=12.dp,vertical=5.dp),
     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
@@ -174,7 +207,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
     vm.runs[chat.id]?.let{RunIndicator(it)}
    }
   }
-  if(menu)ActionBubble(actions,close={setMenu(null)}){
+  ActionBubble(actions,visible=menu,close={setMenu(null)}){
    val time=remember(chat.time){android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(chat.time))}
    Text(time,fontSize=13.sp,color=Muted,modifier=Modifier.padding(start=14.dp,top=9.dp,bottom=4.dp))
    ManageChat(vm,chat,{setMenu(null)},{rename=true}){

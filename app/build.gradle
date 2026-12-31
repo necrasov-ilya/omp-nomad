@@ -62,8 +62,8 @@ android {
         manifestPlaceholders = [pocketLabel: "@string/app_name"]
         minSdk 29
         targetSdk 35
-        versionCode 9
-        versionName "0.1.8"
+        versionCode 10
+        versionName "0.1.9"
         buildConfigField 'String', 'BUNDLED_OMP', groovy.json.JsonOutput.toJson(runtimePins.omp.version)
         buildConfigField 'String', 'OMP_REPO', groovy.json.JsonOutput.toJson(runtimePins.omp.repo)
         buildConfigField 'String', 'ALPINE_VERSION', groovy.json.JsonOutput.toJson(runtimePins.alpine.version)

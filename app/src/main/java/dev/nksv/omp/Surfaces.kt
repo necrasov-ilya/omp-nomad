@@ -14,7 +14,6 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
@@ -64,27 +63,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
    val dark=Ground.luminance()<.5f
    val face=if(solidInk||look.highContrast)color else Color.White.copy(if(dark).05f else .24f).compositeOver(color)
    val shade=Color.Black.copy(if(dark).28f else .1f).compositeOver(color)
-   depth(curve,shade,0.dp,2.dp).clip(shape).background(face)
-  }
-  Finish.BRUTAL->{
-   val shade=if(Ground.luminance()<.5f&&!solidInk)Blue else Ink
-   depth(curve,shade,3.dp,3.dp).clip(shape).background(color)
-  }
-  Finish.PAPER,Finish.NACRE->
-   clip(shape).background(color).materialCoat(style,if(solidInk).42f else 1f)
-  Finish.SIGNAL->{
-   val mark=if(solidInk)OnBlue else Blue
-   clip(shape).background(color).drawBehind{
-    if(sample!=null||size.width>80.dp.toPx()){
-     val u=1.dp.toPx()
-     val inset=maxOf(6*u,minOf(curve.toPx(),size.minDimension*.5f)*.75f)
-     for(i in 0..2){
-      val x=inset+(2-i)*3*u
-      drawRect(mark,Offset(if(layoutDirection==LayoutDirection.Rtl)x else size.width-x-1.5f*u,3*u),
-       Size(1.5f*u,3*u),.8f-.18f*i)
-     }
-    }
-   }
+   depth(curve,shade,2.dp).clip(shape).background(face)
   }
   Finish.GLASS->clip(shape).glass(color,curve,look,solidInk,sample!=null)
  }
@@ -92,12 +71,11 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
 
 // Reserve the relief inside the measured footprint, including in scrolling clips and dialogs.
 // Both rectangles share the same capped radius and integer pixel offsets as the actual face.
-private fun Modifier.depth(curve:Dp,shade:Color,end:Dp,bottom:Dp)=drawBehind{
- val dx=end.roundToPx().toFloat()
+private fun Modifier.depth(curve:Dp,shade:Color,bottom:Dp)=drawBehind{
  val dy=bottom.roundToPx().toFloat()
- val face=Size(size.width-dx,size.height-dy)
+ val face=Size(size.width,size.height-dy)
  if(!face.isEmpty()){
-  val at=Offset(if(layoutDirection==LayoutDirection.Rtl)0f else dx,dy)
+  val at=Offset(0f,dy)
   drawRoundRect(shade,at,face,CornerRadius(minOf(curve.toPx(),face.minDimension*.5f)))
  }
-}.padding(end=end,bottom=bottom)
+}.padding(bottom=bottom)

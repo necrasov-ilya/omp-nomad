@@ -26,11 +26,7 @@ internal enum class Spacing(val title:String,val delta:Int){TIGHT("Плотно"
 internal enum class Finish(val title:String,val corners:Corners,val spacing:Spacing){
  SOLID("Базовый",Corners.ROUND,Spacing.NORMAL),
  GLASS("Стекло",Corners.ROUND,Spacing.NORMAL),
- SOFT("Мягкий",Corners.ROUND,Spacing.LOOSE),
- BRUTAL("Брутализм",Corners.SMALL,Spacing.NORMAL),
- PAPER("Бумага",Corners.MEDIUM,Spacing.LOOSE),
- SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT),
- NACRE("Перламутр",Corners.ROUND,Spacing.NORMAL)
+ SOFT("Мягкий",Corners.ROUND,Spacing.LOOSE)
 }
 internal enum class Glass(val title:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
 internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
@@ -43,7 +39,7 @@ internal const val maxScale=130
 internal const val scaleStep=5
 
 internal data class Look(
- val theme:ThemeMode=ThemeMode.OLED,val pack:ThemePack=ThemePack.GRAPHITE,val accent:Accent=Accent.AUTO,
+ val theme:ThemeMode=ThemeMode.DARK,val pack:ThemePack=ThemePack.GRAPHITE,val accent:Accent=Accent.AUTO,
  val finish:Finish=Finish.SOLID,val glass:Glass=Glass.GLOSSY,
  val corners:Corners=finish.corners,val spacing:Spacing=finish.spacing,
  val backdrop:Backdrop=Backdrop.NONE,val strength:Strength=Strength.NORMAL,
@@ -61,15 +57,6 @@ internal data class Look(
  }
 }
 internal val DefaultLook=Look()
-
-internal enum class Scene(val title:String,val mode:ThemeMode,val pack:ThemePack,val finish:Finish,val art:Backdrop){
- LAGOON("Лагуна",ThemeMode.DARK,ThemePack.TOKYO_NIGHT,Finish.GLASS,Backdrop.CURRENT),
- OPAL("Опал",ThemeMode.LIGHT,ThemePack.LAVENDER,Finish.NACRE,Backdrop.MESH),
- KYOTO("Киото",ThemeMode.DARK,ThemePack.SUNSET,Finish.PAPER,Backdrop.DUSK);
-
- fun applyTo(look:Look)=look.styled(finish).copy(theme=mode,pack=pack,accent=Accent.AUTO,backdrop=art,
-  strength=Strength.NORMAL,glass=if(finish==Finish.GLASS)Glass.GLOSSY else look.glass)
-}
 
 private inline fun <reified T:Enum<T>> SharedPreferences.option(key:String,fallback:T):T{
  val name=getString("appearance.$key",null)?:return fallback

@@ -63,10 +63,31 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
 @Composable private fun ProviderTile(v:Vendor,detail:String,wide:Boolean,modifier:Modifier,
  active:Boolean=false,settings:(()->Unit)?=null,open:()->Unit){
  val brand=v.tileColor()
- val bg=if(settings!=null)brand else lerp(Color(0xFF101116),brand,.275f)
- val fg=if(settings==null||bg.luminance()<=.179f)Color.White else Color.Black
+ val light=Ground.luminance()>.5f
+ val look=LocalLook.current
+ val glass=look.finish==Finish.GLASS&&!look.highContrast
+ // Keep glass text on the same side of the contrast range as the wallpaper.
+ // A bright brand with black lettering would become unreadable on a clear dark lens.
+ val bg=when{
+  light->lerp(Color.White,brand,if(settings==null).17f else .34f)
+  settings==null->lerp(Color(0xFF101116),brand,.275f)
+  glass||look.highContrast->lerp(Color(0xFF101116),brand,.42f)
+  else->brand
+ }
+ val fg=when{
+  light&&look.highContrast->Color.Black
+  light->lerp(Color(0xFF10121B),brand,.14f)
+  bg.luminance()<=.179f->Color.White
+  else->Color.Black
+ }
+ val logo=when{
+  look.highContrast->fg
+  light->lerp(Color(0xFF10121B),brand,.40f)
+  glass->lerp(Color.White,brand,.40f)
+  else->fg
+ }
  val title=if(settings==null&&v.id in openCodeIds)"OpenCode" else v.name
- val tile=modifier.clip(rounded(22)).background(bg)
+ val tile=modifier.pane(bg,22)
   .clickable(role=Role.Button,onClickLabel=if(settings==null)"Подключить" else "Выбрать модель",onClick=touch(open))
   .padding(start=15.dp,end=if(settings==null)15.dp else 5.dp,top=15.dp,bottom=15.dp)
  @Composable fun Labels(mod:Modifier){
@@ -81,7 +102,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }
  if(wide){
   Row(tile,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-   Glyph(v.icon,fg,36)
+   Glyph(v.icon,logo,36)
    Labels(Modifier.weight(1f))
    if(settings==null)Glyph(R.drawable.ic_plus,fg,22)
    else Round(R.drawable.ic_pencil,"Настроить "+v.name,Color.Transparent,fg,48,21,settings)
@@ -89,7 +110,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }else{
   Column(tile){
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-    Glyph(v.icon,fg,35)
+    Glyph(v.icon,logo,35)
     Spacer(Modifier.weight(1f))
     Glyph(R.drawable.ic_plus,fg,22)
    }
@@ -117,7 +138,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  val both=available.count{it.id in openCodeIds}==2
  Column(Modifier.fillMaxSize()){
   Head("Провайдеры",R.drawable.ic_panel_left,drawer){ Round(R.drawable.ic_plus,"Свой сервер"){vm.prefsFor(customVendor)} }
-  LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=22.dp)){
+  LazyColumn(Modifier.fillMaxWidth().dockFade(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=DockFadeHeight)){
    item{
     Spacer(Modifier.height(9.dp))
     Field(query,"Поиск по названию или модели",R.drawable.ic_search){query=it}
@@ -366,7 +387,7 @@ private fun LoginRoute.description()=when(providerId){
  Sheet(vm,"Выбрать модель"){
   if(accountList.isEmpty()){
    Message("Нет подключений"){
-    EmptyAction("Подключить провайдера"){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}
+    EmptyAction("Подключить провайдера"){if(vm.leaveProject()){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}}
    }
   }else{
    Field(search,"Поиск среди моделей",R.drawable.ic_search){search=it}
@@ -380,7 +401,8 @@ private fun LoginRoute.description()=when(providerId){
     items(rows,key={it.key}){m->
      val v=vendor(m.source)
      val checked=choice==m
-     Row(Modifier.fillMaxWidth().padding(vertical=2.dp).clip(rounded(17)).background(if(checked)Surface2 else Color.Transparent)
+     val face=if(checked)Modifier.pane(Surface2,17) else Modifier.clip(rounded(17))
+     Row(Modifier.fillMaxWidth().padding(vertical=2.dp).then(face)
       .selectable(checked,role=Role.RadioButton,onClick=touch{choice=m})
       .padding(start=10.dp,end=3.dp,top=7.dp,bottom=7.dp),
       verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){

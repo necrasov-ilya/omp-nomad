@@ -99,7 +99,6 @@ class ScreensTest {
   for(style in Finish.entries){
    ui.onNodeWithText(style.title).performScrollTo().performClick()
    ui.runOnIdle{check(vm.appearance.look.finish==style)}
-   if(style==Finish.PAPER)save("Paper")
   }
   ui.onNodeWithText("Стекло").performScrollTo().performClick()
   ui.onNodeWithText("Матовое").performScrollTo().performClick()
@@ -125,40 +124,34 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
   ui.runOnIdle{check(vm.panel==PocketPanel.None&&Appearance(vm.prefs).look==saved)}
  }
- @Test fun themesChangeTheSceneButKeepReadingAndMotionPreferences(){
+ @Test fun manualStylingPreservesSavedChoicesWithoutPresets(){
   val vm=Pocket(ui.activity)
   vm.tab=Tabs.Settings;vm.panel=PocketPanel.Appearance
-  vm.appearance.update{copy(scale=110,motion=Motion.OFF,font=Lettering.SERIF)}
+  vm.appearance.update{styled(Finish.GLASS).copy(scale=110,motion=Motion.OFF,font=Lettering.SERIF,backdrop=Backdrop.CURRENT)}
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithText("Стиль").performClick()
-  for((name,finish,backdrop) in listOf(
-   Triple("Лагуна",Finish.GLASS,Backdrop.CURRENT),
-   Triple("Опал",Finish.NACRE,Backdrop.MESH),
-   Triple("Киото",Finish.PAPER,Backdrop.DUSK)
-  )){
-   ui.onNodeWithText(name).performScrollTo().performClick().assertIsSelected()
-   ui.runOnIdle{
-    val saved=Appearance(vm.prefs).look
-    check(saved.finish==finish&&saved.backdrop==backdrop)
-    check(saved.scale==110&&saved.font==Lettering.SERIF&&saved.motion==Motion.OFF)
-   }
-  }
-  ui.onNodeWithText("Лагуна").performScrollTo().performClick()
+  listOf("Готовые темы","Опал","Киото","Лагуна").forEach{ui.onNodeWithText(it).assertDoesNotExist()}
   ui.onNodeWithText("Прозрачное").performScrollTo().performClick()
-  ui.onNodeWithText("Лагуна").performScrollTo().assertIsNotSelected()
-  ui.onNodeWithText("Линза").performScrollTo().performClick()
-  ui.onNodeWithText("Лагуна").performScrollTo().assertIsSelected()
+  ui.runOnIdle{
+   val saved=Appearance(vm.prefs).look
+   check(saved.glass==Glass.CLEAR&&saved.finish==Finish.GLASS&&saved.backdrop==Backdrop.CURRENT)
+   check(saved.scale==110&&saved.font==Lettering.SERIF&&saved.motion==Motion.OFF)
+  }
+  ui.onNodeWithText("Линза").performScrollTo().performClick().assertIsSelected()
  }
+
  @Test fun legacyAppearanceAndReset(){
   val prefs=ui.activity.getSharedPreferences("previousAppearance",0)
   prefs.edit().putString("appearance.accent","ORANGE").putString("appearance.finish","TONAL")
    .putBoolean("appearance.reduceMotion",true).putInt("appearance.scale",130).apply()
   val a=Appearance(prefs)
   check(a.look.motion==Motion.OFF&&a.look.finish==Finish.SOFT&&a.look.accent==Accent.ORANGE&&a.look.scale==130)
-  for(retired in listOf("LINEN","PRISM")){
+  prefs.edit().putString("appearance.pack","PAPER").putString("appearance.corners","MEDIUM")
+   .putString("appearance.spacing","TIGHT").apply()
+  for(retired in listOf("LINEN","PRISM","BRUTAL","PAPER","SIGNAL","NACRE")){
    prefs.edit().putString("appearance.finish",retired).apply()
    val updated=Appearance(prefs)
-   check(updated.look==a.look.styled(Finish.SOLID))
+   check(updated.look==a.look.copy(finish=Finish.SOLID,pack=ThemePack.PAPER,corners=Corners.MEDIUM,spacing=Spacing.TIGHT))
    check(prefs.getString("appearance.finish",null)==retired)
   }
   a.update{DefaultLook}
@@ -191,24 +184,37 @@ class ScreensTest {
   ui.onNodeWithText("Файлы проекта").assertDoesNotExist()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
  }
- @Test fun webSearchFollowsSubscriptionAndKeepsKeylessChoice(){
+ @Test fun webSearchKeepsChatGptOnOpenCodeAndPreservesKeylessChoice(){
   val vm=Pocket(ui.activity)
   val account=Model("oauth-openai-codex","gpt-6-luna","GPT")
   val api=account.copy(source="openai")
-  vm.models=listOf(account,api)
-  vm.accounts=setOf(account.source,api.source)
-  vm.chosen=account.key
+  val code=Model("opencode-go","glm-5.3","GLM-5.3")
+  vm.models=listOf(code,account,api)
+  vm.accounts=setOf(code.source,account.source,api.source)
+  vm.chosen=code.key
   vm.tab=Tabs.Settings
   ui.setContent { PocketTheme(vm.appearance){Root(vm)} }
   fun tap(label:String)=ui.onNodeWithText(label).performClick()
   tap("Поиск в интернете")
   tap("ChatGPT")
-  ui.runOnIdle{check(vm.search.resolve(vm.current)?.selector=="web/hosted");vm.chosen=api.key}
-  ui.onNodeWithText("На паузе").assertIsDisplayed()
+  ui.runOnIdle{
+   check(vm.current==code&&vm.tab==Tabs.Settings&&vm.sheet==PocketSheet.None)
+   check(vm.searchRoute()?.selector==account.runtimeKey&&Pocket(ui.activity).search==vm.search)
+  }
+  ui.onNodeWithText("ChatGPT").assertIsDisplayed()
   tap("Поиск в интернете")
+  ui.onNode(hasText("ChatGPT") and isSelected()).assertIsDisplayed()
+  ui.onNodeWithText("на паузе",substring=true).assertDoesNotExist()
+  save("Search",true)
   tap("OpenAI API")
   tap("Отмена")
-  ui.runOnIdle{check(vm.search.resolve(vm.current)==null)}
+  ui.runOnIdle{
+   check(vm.current==code&&vm.search.source==account.source)
+   vm.chosen=account.key
+   check(vm.searchRoute()?.selector=="web/hosted")
+   vm.chosen=api.key
+   check(vm.searchRoute()?.selector==account.runtimeKey)
+  }
   tap("Авто")
   ui.onNodeWithText("Авто · Exa").assertIsDisplayed()
   ui.runOnIdle{vm.tab=Tabs.Chat;vm.chosen=account.key}
@@ -216,7 +222,6 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Настройки").performClick()
   ui.onNodeWithText("Авто · ChatGPT").assertIsDisplayed()
   tap("Поиск в интернете")
-  save("Search",true)
   tap("Exa")
   tap("Ключ API")
   ui.onNodeWithText("Использовать Exa").assertIsNotEnabled()
@@ -227,17 +232,33 @@ class ScreensTest {
   tap("Использовать Exa")
   ui.runOnIdle{
    val saved=Pocket(ui.activity).search
-   check(saved==SearchChoice(SearchService.Exa)&&saved.resolve(account)?.keyless==true)
+   check(saved==SearchChoice(SearchService.Exa)&&vm.searchRoute(saved)?.keyless==true)
    check(!vm.vault.has(SearchService.Exa.vaultId))
   }
   tap("Поиск в интернете")
   tap("Выключен")
-  ui.runOnIdle{check(vm.search.resolve(account)==null)}
+  ui.runOnIdle{
+   check(vm.searchRoute()==null)
+   vm.chosen=code.key
+   vm.oauthChanged(loginBySource.getValue(account.source),emptyList())
+  }
   ui.onNodeWithContentDescription("Поиск в интернете: Exa").assertDoesNotExist()
+  tap("Поиск в интернете")
+  tap("Подключить")
+  ui.runOnIdle{
+   check(vm.sheet==PocketSheet.Connection&&vm.picked.id==account.source&&vm.current==code)
+   vm.oauthChanged(loginBySource.getValue(account.source),listOf(account))
+   check(vm.sheet==PocketSheet.Search&&vm.current==code)
+  }
+  tap("ChatGPT")
+  ui.runOnIdle{
+   vm.oauthChanged(loginBySource.getValue(account.source),emptyList())
+   check(vm.current==code&&vm.searchRoute()==null&&Pocket(ui.activity).search==SearchChoice())
+  }
  }
  @Test fun effortIsAdjustedBelowTheDraftWithoutChangingModel(){
   val vm=Pocket(ui.activity)
-  val m=Model("openai","test","GPT 6.3 Astra",thinking=listOf("low","medium","high","xhigh"))
+  val m=Model("openai","gpt-6.3-astra","GPT 6.3 Astra",thinking=listOf("low","medium","high","xhigh"))
   val plain=Model("openai","text","Текстовая модель")
   vm.accounts=setOf(m.source);vm.models=listOf(m,plain)
   vm.select(m,"medium");vm.updateDraft("Сверь размеры и сохрани результат")
@@ -263,10 +284,14 @@ class ScreensTest {
   val track=ui.onNodeWithContentDescription("Уровень рассуждения")
   track.performTouchInput{swipeLeft()}
   ui.runOnIdle{check(vm.effort=="inherit")}
-  track.performTouchInput{click(centerRight)}
+  track.performTouchInput{click(androidx.compose.ui.geometry.Offset(width*.8f,center.y))}
   ui.runOnIdle{check(vm.effort=="xhigh"&&vm.current==m)}
   save("Effort")
-  ui.onNodeWithContentDescription("Автоматически").performClick()
+  ui.runOnIdle{vm.toggle("advanced",true)}
+  track.performTouchInput{click(centerRight)}
+  ui.runOnIdle{check(vm.orchestration)}
+  save("Orchestration")
+  track.performTouchInput{click(centerLeft)}
   ui.runOnIdle{check(vm.effort=="inherit")}
   ui.onNodeWithContentDescription("Выбрать модель").performClick()
   ui.onNodeWithText(plain.name).performClick()
@@ -354,6 +379,8 @@ class ScreensTest {
   val line=Line("agent","Сверил версию в конфигурации.",steps=steps,thoughts=listOf(Thought("Проверю версию и файлы проекта.",0),Thought("В папке приложения есть файл сборки.",1),Thought("Сверяю номер версии.",2)))
   ui.runOnIdle{vm.active=vm.active.withReply(line)}
   status.assertIsDisplayed()
+  ui.onNodeWithText("Прочитать конфигурацию").assertDoesNotExist()
+  ui.onNodeWithText("Ход решения").performClick()
   ui.onNodeWithText("Прочитать конфигурацию").assertIsDisplayed()
   save("Progress")
   ui.runOnIdle{vm.pickedLine=line;vm.sheet=PocketSheet.Steps}
@@ -390,7 +417,7 @@ class ScreensTest {
  }
  @Test fun eventsShareOneCollapsibleChainAndOpenTheirOwnDetails(){
   val vm=Pocket(ui.activity)
-  val row=Line("agent","Сверено.",steps=listOf(
+  val row=Line("agent","Сверено.",took=24400,steps=listOf(
    Step("a","read","{\"path\":\"one.kt\"}","первый раздел\n".repeat(90),"done"),
    Step("b","write","{\"path\":\"two.kt\"}","Файл сохранён","done")),
    thoughts=listOf(Thought("Ищу исходник",0),Thought("Сейчас добавлю пример.",1,true),Thought("Обновляю пример",1),Thought("Проверяю итог",2)))
@@ -398,7 +425,12 @@ class ScreensTest {
   vm.toggle("thinking",true)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   val header=ui.onNodeWithText("Ход решения")
+  header.assertTextContains("24 с")
+  ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
+  save("ThoughtPill")
   header.performClick()
+  ui.onNodeWithContentDescription("Открыть полный журнал").assertIsDisplayed()
+  save("ThoughtCanvas")
   val order=listOf("Ищу исходник","Чтение  one.kt","Сейчас добавлю пример.","Обновляю пример","Запись  two.kt","Проверяю итог")
   val positions=order.map{ui.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top}
   check(positions.zipWithNext().all{(a,b)->a<b})
@@ -412,6 +444,14 @@ class ScreensTest {
   ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
   ui.onNodeWithText("Сейчас добавлю пример.").assertIsDisplayed()
   ui.onNodeWithText("Запись  two.kt").assertIsDisplayed()
+  header.performClick()
+  ui.runOnIdle{
+   vm.toggle("steps",true)
+   vm.active=vm.active.copy(lines=listOf(row.copy(took=0)))
+  }
+  header.assertTextEquals("Ход решения")
+  ui.onNodeWithContentDescription("Открыть полный журнал").performClick()
+  ui.runOnIdle{check(vm.sheet==PocketSheet.Steps&&vm.journalStep==-1)}
  }
  @Test fun chartAndSourceLinksSurviveTheFinalMessage(){
   val vm=Pocket(ui.activity)
@@ -454,7 +494,7 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Убрать Замеры.csv").performClick()
   ui.runOnIdle{check(vm.attachments.isEmpty()&&csv.isFile)}
   ui.onNodeWithContentDescription("Добавить · полный доступ").performClick()
-  ui.onNodeWithText("Полный доступ").performClick()
+  ui.onNodeWithText("Доступ к командам").performClick()
   ui.onNodeWithText("Вручную").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Manual)}
  }
@@ -521,6 +561,42 @@ class ScreensTest {
   }
  }
 
+ @Test fun pinnedProjectsOpenWithSharedSourcesAndSeparateChats(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.OFF)}
+  vm.saveProject("Лабораторные работы","book","purple")
+  vm.saveProject("Клиент для Android","code","blue")
+  vm.saveProject("Путеводитель по Уралу","globe","green")
+  val atlas=vm.projects.first()
+  vm.toggleProjectPin(vm.projects[1].id)
+  vm.chats=listOf(
+   "Маршрут на выходные" to "Успеем вернуться до заката?",
+   "Верхняя Пышма" to "Добавь в маршрут музей техники",
+   "Озёра к северу от города" to "Где лучше остановиться на ночлег?",
+   "Список снаряжения" to "Составь короткий список для похода с ночёвкой"
+  ).mapIndexed{i,(title,preview)->ThreadData(title=title,lines=listOf(Line("user",preview)),projectId=atlas.id,time=atlas.created-i)}
+  vm.projectPage=null
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  save("Projects")
+  ui.onNodeWithContentDescription("Меню").performClick()
+  val pinned=ui.onNode(hasTextExactly(atlas.name) and hasClickAction())
+  pinned.assertIsDisplayed()
+  save("ProjectDrawer")
+  pinned.performClick()
+  ui.onNodeWithText("Маршрут на выходные").assertIsDisplayed()
+  save("Project")
+  ui.onNodeWithContentDescription("Действия проекта").performClick()
+  save("ProjectMenu",true)
+  ui.onNodeWithText("Редактировать инструкции").performClick()
+  ui.onNodeWithText("Что учитывать в этом проекте?").performTextInput("Для каждого маршрута укажи время в пути и последнюю электричку обратно.")
+  save("ProjectInstructions",true)
+  ui.onNodeWithText("Сохранить").performClick()
+  ui.onNodeWithText("Источники").performClick()
+  ui.waitUntil(10000){ui.onAllNodesWithText("Добавить").fetchSemanticsNodes().isNotEmpty()}
+  save("Sources")
+  ui.onNodeWithText("Чаты").performClick()
+  ui.onNodeWithText("Верхняя Пышма").assertIsDisplayed()
+ }
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)
@@ -543,6 +619,9 @@ class ScreensTest {
   ui.runOnIdle{vm.accounts=setOf("openai","anthropic")}
   ui.onNodeWithContentDescription("Настроить OpenAI").assertIsDisplayed()
   save("Accounts")
+  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.LIGHT)}}
+  save("ProvidersLight")
+  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.OLED)}}
   ui.runOnIdle{vm.accounts=emptySet()}
   ui.onNodeWithText("OpenCode").performClick()
   ui.onNodeWithText("Кредиты").performClick()
@@ -557,6 +636,7 @@ class ScreensTest {
   ui.onNodeWithText("Название проекта").performTextInput("Атлас")
   ui.onNodeWithText("Создать проект").performClick()
   ui.onNodeWithText("Атлас").assertIsDisplayed()
+  ui.onNodeWithText("Новый чат").performClick()
   ui.runOnIdle{
    val first=vm.active
    val folder=vm.home
@@ -628,7 +708,8 @@ class ScreensTest {
   ui.onNodeWithText("Отклонить").assertIsDisplayed()
   ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
-  ui.onNodeWithText("Здесь появятся ваши чаты").assertIsDisplayed()
+  ui.onNode(hasTextExactly("Атлас") and hasClickAction()).assertIsDisplayed()
+  ui.onNodeWithText("Здесь появятся ваши чаты").assertDoesNotExist()
  }
  @Test fun dictationAndFilesStayAvailableWithAnUnsentMessage(){
   val vm=Pocket(ui.activity)
@@ -658,10 +739,14 @@ class ScreensTest {
   check(first.bottom<=second.top)
   ui.onNodeWithText("Провайдеры").assertDoesNotExist()
   ui.onNodeWithText("Поиск в интернете").assertDoesNotExist()
-  save("Attachments",true)
-  ui.onNodeWithText("Из проекта").performClick()
-  ui.onNodeWithText("Файлы проекта").assertIsDisplayed()
-  ui.onNodeWithContentDescription("Назад").performClick()
+  save("Attachments")
+  ui.onNodeWithText("Из проекта").assertDoesNotExist()
+  ui.onNodeWithText("Камера").assertIsDisplayed()
+  ui.onNodeWithText("Быстрые действия").assertIsDisplayed()
+  ui.onNodeWithText("Доступ к командам").performClick()
+  ui.onNodeWithText("Изменения и команды").assertIsDisplayed()
+  save("Permissions",true)
+  ui.onNodeWithContentDescription("Закрыть").performClick()
   mic.assertIsDisplayed()
   send.assertIsDisplayed()
  }
@@ -723,7 +808,10 @@ class ScreensTest {
   save("LongDraft")
   expand.assertIsDisplayed().performClick()
   check(editor.fetchSemanticsNode().boundsInRoot.height>before.height)
-  check(send.getUnclippedBoundsInRoot().top==y)
+  check(send.getUnclippedBoundsInRoot().top>=y)
+  ui.runOnIdle{check(vm.draftExpanded)}
+  ui.onNodeWithContentDescription("Действия чата").assertDoesNotExist()
+  ui.onNodeWithContentDescription("Настройки").assertDoesNotExist()
   save("Expanded")
   ui.onNodeWithContentDescription("Свернуть поле ввода").performClick()
   ui.runOnIdle{check(vm.draft==text&&vm.attachments==files)}

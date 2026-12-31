@@ -1,6 +1,9 @@
 package dev.nksv.omp
 
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -16,28 +19,74 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
 import kotlin.math.*
 
+// The clock belongs to the turn, outside the lazy items. New chunks, scrolling
+// a bubble back into view and reopening a running chat must not replay it.
+internal class NewTurn(val user:String,val reply:String,val first:Boolean,val motion:Motion){
+ val clock=Animatable(0f)
+}
+
+@Composable internal fun rememberNewTurn(vm:Pocket):NewTurn?{
+ val chat=vm.active
+ val initial=remember(chat.id){chat.lines.size}
+ val motion=LocalLook.current.motion
+ val reply=chat.lines.lastOrNull()
+ val turn=remember(chat.id,reply?.id){
+  val user=chat.lines.getOrNull(chat.lines.lastIndex-1)
+  if(motion!=Motion.OFF&&chat.lines.size>initial&&vm.activeBusy&&user?.who=="user"&&reply?.who=="agent")
+   NewTurn(user.id,reply.id,chat.lines.size==2,motion)
+  else null
+ }?:return null
+ var done by remember(turn){mutableStateOf(false)}
+ LaunchedEffect(turn,motion){
+  if(motion==turn.motion)turn.clock.animateTo(1f,tween(if(motion==Motion.FULL)370 else 120,easing=LinearEasing))
+  done=true
+ }
+ return turn.takeUnless{done||motion!=turn.motion}
+}
+
+internal fun Modifier.enterTurn(turn:NewTurn?,rise:Dp=6.dp,bubble:Boolean=false):Modifier{
+ if(turn==null)return this
+ return graphicsLayer{
+  val time=turn.clock.value
+  val phase=if(bubble)time/.68f else (time-.36f)/.64f
+  val progress=LinearOutSlowInEasing.transform(phase.coerceIn(0f,1f))
+  alpha=progress
+  if(turn.motion==Motion.FULL){
+   translationY=rise.toPx()*(1f-progress)
+   if(bubble)translationX=-18.dp.toPx()*(1f-progress)
+  }
+ }
+}
+
+private enum class Reading{Follow,Paused,History}
+
 // Measure the floating input first. The list can draw under its rounded edges,
 // but both the last baseline and the return button always clear the input.
-@Composable internal fun Conversation(vm:Pocket,modifier:Modifier,input:@Composable ColumnScope.(Boolean)->Unit){
- var follow by remember(vm.active.id){mutableStateOf(true)}
+@Composable internal fun Conversation(vm:Pocket,modifier:Modifier,turn:NewTurn?,input:@Composable ColumnScope.(Boolean)->Unit){
+ val reading=remember(vm.active.id){mutableStateOf(if(vm.filter.isBlank())Reading.Follow else Reading.Paused)}
  SubcomposeLayout(modifier.fillMaxWidth()){limits->
-  val footer=subcompose("input"){Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){input(!follow&&vm.filter.isEmpty())}}
+  val footer=subcompose("input"){Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){input(reading.value==Reading.History&&vm.filter.isEmpty())}}
    .single().measure(limits.copy(minHeight=0))
-  val bottom=footer.height.toDp()
+  val hidden=vm.draftExpanded
+  val bottom=if(hidden)0.dp else footer.height.toDp()
   val page=subcompose("page"){
-   Box(Modifier.fillMaxSize()){
-    if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
-    else key(vm.active.id){MessageThread(vm,bottom,follow){follow=it}}
+   CompositionLocalProvider(LocalFiguresVisible provides !hidden){
+    Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
+     if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
+     else key(vm.active.id){MessageThread(vm,bottom,(limits.maxHeight-footer.height).toDp(),turn,reading)}
+    }
    }
   }.single().measure(limits)
   layout(page.width,page.height){
-   page.place(0,0)
+   if(!hidden)page.place(0,0)
    footer.place(0,page.height-footer.height)
   }
  }
@@ -46,9 +95,16 @@ import kotlin.math.*
 private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen}.drawWithCache{
  val edge=size.height-bottom.toPx()
  val mask=Brush.verticalGradient(listOf(Color.White,Color.Transparent),startY=edge-6.dp.toPx(),endY=edge+36.dp.toPx())
+ val paint=Paint()
  onDrawWithContent{
+  // Software Canvas ignores offscreen graphics layers. Mask the list alone,
+  // leaving the wallpaper and the background below the composer intact.
+  val canvas=drawContext.canvas
+  val software=!canvas.nativeCanvas.isHardwareAccelerated
+  if(software)canvas.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero,size),paint)
   drawContent()
   drawRect(mask,blendMode=BlendMode.DstIn)
+  if(software)canvas.restore()
  }
 }
 
@@ -69,7 +125,12 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  }
 }
 
-@Composable private fun BoxScope.MessageThread(vm:Pocket,bottom:Dp,follow:Boolean,setFollow:(Boolean)->Unit){
+private class TailAnchor(var height:Dp,var request:Int,var filter:String)
+
+@Composable private fun BoxScope.MessageThread(vm:Pocket,bottom:Dp,height:Dp,turn:NewTurn?,reading:MutableState<Reading>){
+ // Read the same flag in the gesture and after every suspended scroll frame.
+ // A Boolean captured at composition time can still push the user back down.
+ var mode by reading
  val term=vm.filter.trim()
  val rows=remember(vm.active.lines,term){
   if(term.isEmpty())vm.active.lines else vm.active.lines.filter{it.body.contains(term,true)}
@@ -77,35 +138,68 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  val chat=vm.active
  val children=remember(vm.chats,chat.id){vm.chats.filter{it.parentId==chat.id}.groupBy{it.forkAt}}
  val parents=remember(vm.chats,chat.parentId){vm.chats.filter{it.id==chat.parentId}}
- val list=rememberLazyListState()
+ val list=rememberLazyListState(if(term.isEmpty())rows.size else 0)
+ val rise=remember(turn){if(turn?.first==true)(height-42.dp).coerceAtLeast(0.dp) else 18.dp}
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
  val smooth=motion==Motion.FULL
+ val threshold by rememberUpdatedState(with(LocalDensity.current){maxOf(bottom,72.dp).toPx()})
  val gesture=remember{object:NestedScrollConnection{
+  private var towardEnd=false
+  private var travel=0f
   override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset{
-   if(source==NestedScrollSource.UserInput&&available.y>0f&&list.canScrollBackward)setFollow(false)
+   if(source==NestedScrollSource.UserInput&&available.y!=0f){
+    towardEnd=available.y<0f
+    if(!towardEnd&&list.canScrollBackward&&mode==Reading.Follow){
+     travel=0f
+     mode=Reading.Paused
+    }
+   }
    return Offset.Zero
   }
- }}
- LaunchedEffect(vm.goBottom,vm.filter){
-  setFollow(vm.filter.isBlank())
-  list.scrollToItem(if(vm.filter.isBlank())rows.size else 0)
- }
- LaunchedEffect(list){
-  snapshotFlow{list.canScrollForward||list.isScrollInProgress}.collect{away->
-   if(!away&&vm.filter.isBlank())setFollow(true)
+  // A shorter editor or a collapsed journal can expose the end without the
+  // reader asking to follow it. Resume only on a return drag or its momentum.
+  override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset{
+   if(towardEnd&&(consumed.y<0f||available.y<0f)&&!list.canScrollForward&&vm.filter.isBlank()){
+    mode=Reading.Follow
+   }else if(mode==Reading.Paused){
+    // Shrinking a tall editor immediately would cancel a short drag by clamping
+    // the list back to its new, shorter end. Wait for a full editor of travel.
+    travel=(travel+consumed.y).coerceAtLeast(0f)
+    if(travel>=threshold)mode=Reading.History
+   }
+   return Offset.Zero
   }
+  override suspend fun onPostFling(consumed:Velocity,available:Velocity):Velocity{
+   towardEnd=false
+   return Velocity.Zero
+  }
+ }}
+ // This page is subcomposed before its list is measured. Pin the end in that
+ // same measure pass as the keyboard/input resize, without a second easing curve.
+ val request=vm.goBottom
+ val anchor=remember{TailAnchor(height,request,term)}
+ SideEffect{
+  val jump=anchor.filter!=term||anchor.request!=request
+  if(jump){
+   mode=if(term.isEmpty())Reading.Follow else Reading.Paused
+   list.requestScrollToItem(if(term.isEmpty())rows.size else 0)
+  }else if(anchor.height!=height&&height>0.dp&&mode==Reading.Follow&&term.isEmpty()&&!list.isScrollInProgress){
+   list.requestScrollToItem(rows.size)
+  }
+  anchor.height=height
+  anchor.request=request
+  anchor.filter=term
  }
- // React to measured growth, not tokens. Width changes, keyboards and expanded
- // details can move the last baseline without a new RPC frame. Never scroll back.
- LaunchedEffect(list,follow,smooth){
-  if(!follow)return@LaunchedEffect
+ // Follow measured growth, not tokens. Never scroll back.
+ LaunchedEffect(list,mode==Reading.Follow,smooth){
+  if(mode!=Reading.Follow)return@LaunchedEffect
   snapshotFlow{list.canScrollForward&&!list.isScrollInProgress}.collect{behind->
    if(!behind)return@collect
    var previous=0L
-   while(follow&&list.canScrollForward&&!list.isScrollInProgress){
+   while(mode==Reading.Follow&&list.canScrollForward&&!list.isScrollInProgress){
     val frame=withFrameNanos{it}
-    if(!follow||list.isScrollInProgress)break
+    if(mode!=Reading.Follow||list.isScrollInProgress)break
     val layout=list.layoutInfo
     val last=layout.visibleItemsInfo.lastOrNull()?:break
     val extra=if(last.index==layout.totalItemsCount-1)0 else layout.mainAxisItemSpacing+1
@@ -123,12 +217,21 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  }
  LazyColumn(Modifier.fillMaxSize().fadingEdge(bottom).nestedScroll(gesture),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=10.dp,bottom=bottom+10.dp)){
   itemsIndexed(rows,key={_,r->r.id}){index,r->
-   Column(Modifier.fillMaxWidth()){
+   val entry=when(r.id){
+    turn?.user->Modifier.enterTurn(turn,rise,bubble=true)
+    turn?.reply->Modifier.enterTurn(turn)
+    else->Modifier
+   }
+   Column(Modifier.fillMaxWidth().then(entry)){
     if(index>0)Spacer(Modifier.height(14.dp+RowGap))
     if(term.isEmpty()&&index==0&&chat.inherited==0)BranchLink(vm,parents,parent=true)
     if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
      UserBubble(vm,r)
-    }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy)
+    }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy){
+     // The user opened the journal to read from its header. Its growing
+     // height is not a new token and must not pull the header offscreen.
+     if(mode==Reading.Follow)mode=Reading.Paused
+    }
     if(term.isEmpty()&&index+1==chat.inherited)BranchLink(vm,parents,parent=true)
     children[r.id]?.let{BranchLink(vm,it)}
    }
@@ -136,7 +239,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
   if(rows.isEmpty())item{Message("Нет совпадений")}
   item("end"){Spacer(Modifier.height(1.dp))}
  }
- if(!follow&&list.canScrollForward&&term.isEmpty())Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
+ if(mode!=Reading.Follow&&term.isEmpty()&&(list.canScrollBackward||list.canScrollForward))Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
   Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
    scope.launch{
     val layout=list.layoutInfo
@@ -152,7 +255,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
      }
      else->list.animateScrollToItem(rows.size)
     }
-    setFollow(true)
+    mode=Reading.Follow
    }
   }
  }

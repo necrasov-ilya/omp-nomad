@@ -37,6 +37,24 @@ class BranchesTest {
   check(project.branch(project.id,answer,false)!!.child.workspaceId==project.projectId)
  }
 
+ @Test fun orchestrationMatchesItsNativeJournalWithoutChangingTheQuestion(){
+  val chats=temp.newFolder()
+  val user=question.copy(orchestrated=true)
+  val thread=ThreadData(lines=listOf(user,answer))
+  val restored=ThreadData.read(JSONObject(thread.asJson().toString()))
+  check(restored.lines.first().orchestrated&&restored.lines.first().requestParts()==("Сравни" to files))
+  check(restored.branch(restored.id,answer,true)!!.retry?.orchestrated==true)
+  val prompt=promptBody("Сравни",files,true)
+  check(prompt=="orchestrate ultrathink\n"+promptBody("Сравни",files))
+  val dir=File(chats,thread.id).apply{mkdir()}
+  File(dir,"2026_${thread.id}.jsonl").writeText(listOf(
+   json("type" to "session","version" to 3,"id" to thread.id),
+   json("type" to "message","message" to json("role" to "user","content" to prompt)),
+   json("type" to "message","message" to json("role" to "assistant","content" to answer.body))
+  ).joinToString("\n",postfix="\n"))
+  check(restored.branch(restored.id,answer,false)!!.createSession(chats))
+ }
+
  @Test fun nativeForkRetainsToolsAndSpillsAndDropsLaterTurns(){
   val chats=temp.newFolder()
   val original=File(chats,source.id).apply{mkdir()}

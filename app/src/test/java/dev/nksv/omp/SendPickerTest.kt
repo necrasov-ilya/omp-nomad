@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 package dev.nksv.omp
 
 import android.graphics.Bitmap
@@ -33,10 +34,11 @@ class SendPickerTest {
 
  @Test fun choicesFollowCapabilitiesAndAvailableHeight(){
   check(sendChoices(false,null).isEmpty())
-  check(sendChoices(false,model.copy(thinking=emptyList())).isEmpty())
+  check(sendChoices(false,model.copy(thinking=emptyList())).map{it.label}==listOf("Авто","Orchestration"))
   check(sendChoices(true,model).map{it.mode}==listOf(Delivery.Steer,Delivery.Queue))
   val choices=sendChoices(false,model)
-  check(choices.map{it.effort}==listOf("inherit","off","low","medium","high"))
+  check(choices.mapNotNull{it.effort}==listOf("inherit","off","low","medium","high"))
+  check(choices.last().orchestration&&choices.last().effort==null)
   val short=SendMenu(Offset.Zero,120f,levels.keys.map{SendChoice(effort=it)})
   check(short.compact(1.4f))
   check(!SendMenu(Offset.Zero,540f,choices).compact(1.4f))
@@ -91,6 +93,138 @@ class SendPickerTest {
   send.performTouchInput{up()}
   ui.onNodeWithText("Интеллект").assertDoesNotExist()
   check(sent==listOf("low","high")&&vm.effort=="high")
+ }
+
+ @Test fun fastRequiresDirectGptAndConfirmationAndDoesNotChangeEffort(){
+  val vm=Pocket(ui.activity)
+  val direct=model.copy(id="gpt-6.3-astra")
+  val subscription=direct.copy(source="oauth-openai-codex")
+  val routed=direct.copy(source="openrouter")
+  val glm=direct.copy(source="opencode-go",id="glm-5.3")
+  val options=AgentOptions(listOf("--no-skills"),emptyList())
+  for(m in listOf(direct,subscription)){
+   check(options.withSpeed(m,true).args.takeLast(2)==listOf("--service-tier","priority"))
+   check(options.withSpeed(m,false)==options)
+  }
+  for(m in listOf(routed,glm,model,model.copy(source=customVendor.id,id=direct.id))){
+   check(options.withSpeed(m,true)==options)
+  }
+  vm.models=listOf(subscription,glm,routed)
+  vm.accounts=vm.models.map{it.source}.toSet()
+  vm.select(subscription,"low")
+  vm.updateDraft("Пример")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val open=ui.onNodeWithContentDescription("Изменить уровень рассуждения")
+  open.performClick()
+  val fast=ui.onNodeWithContentDescription("Включить Fast")
+  fast.performClick()
+  ui.runOnIdle{check(vm.fastFor==null)}
+  ui.onNodeWithText("Включить").performClick()
+  ui.onNodeWithContentDescription("Выключить Fast").assertIsDisplayed()
+  ui.runOnIdle{check(vm.fastFor==subscription.key&&vm.effort=="low")}
+  ui.onNodeWithContentDescription("Закрыть настройку рассуждений").performClick()
+  ui.runOnIdle{
+   vm.oauthChanged(loginBySource.getValue(subscription.source),listOf(subscription))
+   check(vm.fastFor==null)
+   vm.fastFor=subscription.key
+   vm.select(glm,"low")
+   check(vm.fastFor==null)
+  }
+  open.performClick()
+  fast.assertDoesNotExist()
+  ui.onNodeWithContentDescription("Уровень рассуждения").assertIsDisplayed()
+  ui.runOnIdle{check(vm.draft=="Пример")}
+ }
+
+ @Test fun horizontalPickerGatesToolsWithoutChangingProviderLevels(){
+  val vm=Pocket(ui.activity)
+  vm.models=listOf(model)
+  vm.accounts=setOf(model.source)
+  vm.select(model,"low")
+  vm.updateDraft("Сверь правки")
+  vm.appearance.update{copy(motion=Motion.OFF)}
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Изменить уровень рассуждения").performClick()
+  val track=ui.onNodeWithContentDescription("Уровень рассуждения")
+  track.performTouchInput{click(centerRight)}
+  ui.onNodeWithText("Включите «Субагенты и JavaScript»").assertIsDisplayed()
+  ui.runOnIdle{
+   check(!vm.advancedTools&&!vm.orchestration&&vm.effort=="low")
+   vm.toggle("advanced",true)
+  }
+  track.performTouchInput{click(centerRight)}
+  ui.onNodeWithText("Расходует лимит быстрее").assertIsDisplayed()
+  ui.runOnIdle{
+   check(vm.orchestration&&vm.effort=="low"&&vm.draft=="Сверь правки")
+   check(vm.prefs.getString("effort",null)=="low")
+  }
+  track.performTouchInput{click(centerLeft)}
+  ui.runOnIdle{check(!vm.orchestration&&vm.effort=="inherit")}
+ }
+
+ @Test fun orchestrationIsActivatedOnReleaseOnlyWhenAllowed(){
+  val vm=Pocket(ui.activity)
+  vm.models=listOf(model)
+  vm.accounts=setOf(model.source)
+  vm.select(model,"high")
+  vm.appearance.update{copy(motion=Motion.OFF)}
+  val sent=mutableListOf<Boolean>()
+  ui.setContent{PocketTheme(vm.appearance){
+   ChatLayout(vm){
+    Spacer(Modifier.weight(1f))
+    Row(Modifier.align(Alignment.End)){SendButton(null,vm){sent+=vm.orchestration}}
+   }
+  }}
+  val send=ui.onNodeWithContentDescription("Отправить")
+  fun hold(release:Boolean){
+   send.performTouchInput{down(center)}
+   ui.mainClock.advanceTimeBy(400)
+   val last=ui.onNodeWithText("Orchestration").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+   val centerY=send.fetchSemanticsNode().boundsInRoot.center.y
+   send.performTouchInput{moveBy(Offset(0f,last.center.y-centerY))}
+   ui.runOnIdle{check(!vm.orchestration)}
+   send.performTouchInput{if(!release)moveTo(center);up()}
+  }
+  hold(true)
+  ui.runOnIdle{
+   check(sent.isEmpty()&&!vm.advancedTools)
+   vm.toggle("advanced",true)
+  }
+  hold(false)
+  ui.runOnIdle{check(!vm.orchestration&&sent.isEmpty())}
+  hold(true)
+  ui.runOnIdle{
+   check(sent==listOf(true)&&vm.effort=="high")
+   vm.newChat()
+   check(!vm.orchestration)
+   val choice=sendChoices(false,model).last()
+   vm.features.update(AgentPrefs(disabled=setOf("orchestrate")))
+   check(!vm.chooseReasoning(model,choice))
+   vm.features.update(AgentPrefs(disabled=setOf("ultrathink")))
+   check(!vm.chooseReasoning(model,choice))
+   vm.features.update(AgentPrefs(magic=false))
+   check(!vm.chooseReasoning(model,choice))
+   vm.features.update(AgentPrefs())
+   vm.toggle("editing",false)
+   check(!vm.chooseReasoning(model,choice)&&!vm.orchestration)
+  }
+ }
+
+ @Test fun expandingAndCollapsingRetainsTheFocusedSelection(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.OFF)}
+  val text="Первая строка\n"+"Ещё одна строка\n".repeat(12)
+  vm.updateDraft(text)
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val field=ui.onNode(hasSetTextAction())
+  val selection=androidx.compose.ui.text.TextRange(1,5)
+  field.performTextInputSelection(selection)
+  for(action in listOf("Развернуть поле ввода","Свернуть поле ввода")){
+   ui.onNodeWithContentDescription(action).performClick()
+   field.assertIsFocused()
+   val range=field.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.TextSelectionRange]
+   check(range==selection&&vm.draft==text)
+  }
  }
 
  @Test fun coldDraftIsPaintedWithoutFocusingTheEditor(){

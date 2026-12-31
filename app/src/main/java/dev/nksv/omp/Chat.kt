@@ -44,46 +44,97 @@ import java.nio.file.Files
 import java.util.Locale
 import kotlin.math.*
 
+
+@Composable private fun searchOnly(vm:Pocket)=
+ vm.filtering&&LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+
+@Composable private fun hideHeader(vm:Pocket)=vm.draftExpanded||searchOnly(vm)||
+ (LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE&&WindowInsets.isImeVisible)
+
+@Composable internal fun ChatBackground(vm:Pocket){
+ if(hideHeader(vm))return
+ val dark=Ground.luminance()<.5f
+ val look=LocalLook.current
+ val top=Ground
+ val surface=when{
+  look.theme==ThemeMode.SAVER||look.highContrast->Ground
+  dark->lerp(Ground,Panel,.86f)
+  else->Panel
+ }
+ val start=HeaderHeight
+ val radius=(29*look.corners.factor).dp
+ val shape=RoundedCornerShape(topStart=radius,topEnd=radius)
+ // The wallpaper continues through the chat. Only the corners reveal the header behind it.
+ val wallpaper=look.backdrop!=Backdrop.NONE
+ val edge=Ink.copy(alpha=if(dark).075f else .09f)
+ Box(Modifier.fillMaxSize().drawWithCache{
+  val y=start.toPx().coerceAtMost(size.height)
+  val r=min(radius.toPx(),size.width/2f)
+  val outline=Path().apply{
+   moveTo(0f,y+r)
+   if(r>0f)arcTo(Rect(0f,y,2*r,y+2*r),180f,90f,false)
+   lineTo(size.width-r,y)
+   if(r>0f)arcTo(Rect(size.width-2*r,y,size.width,y+2*r),270f,90f,false)
+  }
+  val cap=Path().apply{addPath(outline);lineTo(size.width,0f);lineTo(0f,0f);close()}
+  onDrawBehind{
+   drawPath(cap,top)
+   drawPath(outline,edge,style=Stroke(1.dp.toPx()))
+  }
+ }){
+  if(!wallpaper)Box(Modifier.matchParentSize().padding(top=start).background(surface,shape))
+ }
+}
+
 @Composable fun Chat(vm:Pocket,drawer:()->Unit,dictate:()->Unit){
- val searchOnly=vm.filtering&&LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+ val turn=rememberNewTurn(vm)
+ val searchOnly=searchOnly(vm)
+ val header=!hideHeader(vm)
+ val expanded=vm.draftExpanded
+ val radius=if(!header)0.dp else (29*LocalLook.current.corners.factor).dp
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  ChatLayout(vm){
-  if(!searchOnly)Row(Modifier.padding(13.dp,5.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-   Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
-   RunningChats(vm,Modifier.weight(1f))
-   Row(Modifier.pane(Surface2,24)){
-    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,48,20){vm.newChat()}
+  if(header)HeaderRow{
+   val parent=vm.active.projectId
+   if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,"Назад в проект"){vm.openProject(parent,focusInput=false)}
+   else Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
+   RunningChats(vm,Modifier.weight(1f).enterTurn(turn))
+   Row(Modifier.pane(Surface2,24),verticalAlignment=Alignment.CenterVertically){
+    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent){vm.newChat()}
+    Spacer(Modifier.size(1.dp,22.dp).background(LineColor))
     Box{
-     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,48,19){vm.sheet=PocketSheet.Menu}
-     if(vm.sheet==PocketSheet.Menu)ChatMenu(vm)
+     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent){vm.sheet=PocketSheet.Menu}
+     ChatMenu(vm)
     }
    }
   }
-  if(!searchOnly)vm.project?.let{project->
-   Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.projectPage=project.id;vm.tab=Tabs.Projects})
-    .padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-    Glyph(R.drawable.ic_folder,Sky,16)
-    Text(project.name,color=Sky,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
-    Glyph(R.drawable.ic_chevron_right,Muted,15)
-   }
-  }
-  if(vm.filtering)Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.weight(1f)){Field(vm.filter,"Найти сообщение",R.drawable.ic_search){vm.filter=it}}
-   TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
-  }
-  Conversation(vm,Modifier.weight(1f)){compact->
-   if(!searchOnly&&!vm.setup.ready){
-    val s=vm.setup
-    Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
-     if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
-     else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
-     Spacer(Modifier.width(9.dp))
-     Text(s.label,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-     if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
-     Glyph(R.drawable.ic_chevron_right,Quiet,15)
+  Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=radius,topEnd=radius))){
+   if(header)vm.project?.let{project->
+    Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.openProject(project.id,focusInput=false)})
+     .heightIn(min=48.dp).padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+     ProjectBadge(project,small=true)
+     Text(project.name,color=Sky,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
+     Glyph(R.drawable.ic_chevron_right,Muted,15)
     }
    }
-   if(!searchOnly)Composer(vm,dictate,compact=compact)
+   if(vm.filtering&&!expanded)Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+    Box(Modifier.weight(1f)){Field(vm.filter,"Найти сообщение",R.drawable.ic_search){vm.filter=it}}
+    TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
+   }
+   Conversation(vm,Modifier.weight(1f),turn){compact->
+    if(header&&!vm.setup.ready){
+     val s=vm.setup
+     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
+      if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
+      else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
+      Spacer(Modifier.width(9.dp))
+      Text(s.label,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+      if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
+      Glyph(R.drawable.ic_chevron_right,Quiet,15)
+     }
+    }
+    if(!searchOnly||expanded)Composer(vm,dictate,compact=compact)
+   }
   }
  }
 }
@@ -101,15 +152,22 @@ import kotlin.math.*
   }
  }
 }
-@Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean){
+@Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean,onReadSteps:()->Unit){
  val ctx=LocalContext.current
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  if(row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking})ThoughtChain(vm,row,running)
-  if(row.body.isNotBlank())Markdown(row.body,running){vm.openFile(it)}
+  val chain=row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking}
+  if(chain)ThoughtChain(vm,row,running,onReadSteps)
+  if(row.body.isNotBlank())Markdown(row.body,running,row.interruptedTurn){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
     TextButton(onClick=touch{run.deferred=false}){Text("Ответить OMP",color=Sky)}
+   }else if(!chain&&row.body.isBlank()){
+    Row(Modifier.height(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+     Dot(Sky,6)
+     Dot(Sky.copy(alpha=.65f),6)
+     Dot(Sky.copy(alpha=.35f),6)
+    }
    }
   }else{
    if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
@@ -151,9 +209,9 @@ fun summary(s:Step):String{
   SelectionContainer{StreamText(remember(text){AnnotatedString(text)},running,Ink,13.sp,20.sp,Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp),Mono)}
  }
 }
-@Composable internal fun Markdown(s:String,running:Boolean,open:(String)->Unit){
+@Composable internal fun Markdown(s:String,running:Boolean,interrupted:Boolean=false,open:(String)->Unit){
  val parts=remember(s){replyBlocks(s)}
- parts.forEachIndexed{i,part->ReplyPart(part,running&&i==parts.lastIndex,open)}
+ parts.forEachIndexed{i,part->ReplyPart(part,running&&i==parts.lastIndex,open,interrupted)}
 }
 
 @Composable internal fun MarkdownDocument(text:String){
@@ -163,12 +221,18 @@ fun summary(s:Step):String{
  }
 }
 
-@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,open:((String)->Unit)?){
+@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,open:((String)->Unit)?,interrupted:Boolean=false){
  when(part){
   is ReplyBlock.Fence->{
    val figure=part.figureKind(inChat=open!=null)
    val math=part.language.equals("math",true)||part.language.equals("latex",true)
    val chart=part.language.equals("chart",true)
+   // A restored checkpoint can end halfway through a document or at the very
+   // widget that caused the process to exit. Never replay that code on startup.
+   if(interrupted&&(figure!=null||chart)){
+    InterruptedFigure(part.source)
+    return
+   }
    val data=if(chart&&part.closed)remember(part.source){readChart(part.source)} else null
    when{
     live&&!part.closed&&(figure!=null||math||chart)->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
@@ -177,7 +241,7 @@ fun summary(s:Step):String{
     }
     part.closed&&figure!=null&&part.source.isNotBlank()->InteractiveFigure(part.source,figure)
     part.closed&&math&&part.source.isNotBlank()->MathBlock(part.source)
-    data!=null->ChartView(data)
+    data!=null->ChartView(data,part.source)
     part.closed&&open==null&&part.language.lowercase() in listOf("html","svg")&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),true)
     else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
    }
@@ -195,7 +259,7 @@ fun summary(s:Step):String{
  val ctx=LocalContext.current
  val chat=vm.active
  val close={vm.sheet=PocketSheet.None}
- ActionBubble("Действия чата",end=true,close=close){
+ ActionBubble("Действия чата",end=true,close=close,visible=vm.sheet==PocketSheet.Menu){
   BubbleAction(R.drawable.ic_folder_open,"Файлы проекта"){close();vm.panel=PocketPanel.Files}
   if(chat.lines.isNotEmpty()){
    BubbleAction(R.drawable.ic_search,"Найти в чате"){close();vm.filtering=true}

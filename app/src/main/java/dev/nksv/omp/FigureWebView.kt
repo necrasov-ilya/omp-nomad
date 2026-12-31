@@ -18,9 +18,9 @@ import androidx.webkit.WebViewFeature
 internal fun supportsFigures()=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)&&
  WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROCESS)&&WebViewCompat.isMultiProcessEnabled()
 
-// The dialog owns the entire surface. Retain the host so a dead or backgrounded
-// renderer can be detached immediately, even while Compose is not drawing frames.
-internal class FigureSession(private val page:FigurePage.Document,private val active:Boolean){
+// One WebView per visible widget. Reparent it when expanding so scripts, playback
+// and the user's inputs continue rather than evaluating the generated code twice.
+internal class FigureSession(private val page:FigurePage.Document,private val active:Boolean,private val resize:(Int)->Unit){
  private var web:WebView?=null
  var error by mutableStateOf<String?>(null)
   private set
@@ -28,9 +28,8 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
  fun mount(context:Context):FrameLayout{
   val host=FrameLayout(context)
   try{
-   val view=WebView(context)
-   web=view
-   configure(view)
+   val view=web?:WebView(context).also{web=it;configure(it)}
+   (view.parent as? ViewGroup)?.removeView(view)
    host.addView(view,MATCH_PARENT,MATCH_PARENT)
   }catch(_:RuntimeException){
    close()
@@ -88,14 +87,25 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),null)
    }
    override fun onReceivedError(view:WebView,request:WebResourceRequest,problem:WebResourceError){
-    if(request.isForMainFrame)error="Не удалось открыть виджет."
+    if(view===web&&request.isForMainFrame)error="Не удалось открыть виджет."
    }
    override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean{
-    if(error==null)error="WebView завершил работу."
+    // A renderer can die between frames, including while the activity is paused.
+    // Drop its unusable view immediately rather than waiting for recomposition.
+    if(view===web){
+     if(error==null)error="WebView завершил работу."
+     close()
+    }
     return true
    }
   }
   webChromeClient=object:WebChromeClient(){
+   override fun onReceivedTitle(view:WebView,title:String?){
+    if(view===web&&page.aspect==null)figureHeight(title)?.let(resize)
+   }
+   override fun onJsAlert(view:WebView,url:String,message:String,result:JsResult):Boolean{result.cancel();return true}
+   override fun onJsConfirm(view:WebView,url:String,message:String,result:JsResult):Boolean{result.cancel();return true}
+   override fun onJsPrompt(view:WebView,url:String,message:String,defaultValue:String?,result:JsPromptResult):Boolean{result.cancel();return true}
    override fun onPermissionRequest(request:PermissionRequest)=request.deny()
    override fun onGeolocationPermissionsShowPrompt(origin:String,callback:GeolocationPermissions.Callback)=callback.invoke(origin,false,false)
    override fun onShowFileChooser(view:WebView,callback:ValueCallback<Array<Uri>>,params:FileChooserParams):Boolean{
@@ -103,7 +113,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     return true
    }
    override fun onConsoleMessage(message:ConsoleMessage):Boolean{
-    if(message.messageLevel()==ConsoleMessage.MessageLevel.ERROR&&message.message().startsWith("Uncaught "))error="Ошибка в JavaScript. Проверьте исходник."
+    if(view===web&&message.messageLevel()==ConsoleMessage.MessageLevel.ERROR&&message.message().startsWith("Uncaught "))error="Ошибка в JavaScript. Проверьте исходник."
     return true
    }
   }
@@ -114,6 +124,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
    webViewRenderProcessClient=object:WebViewRenderProcessClient(){
     override fun onRenderProcessResponsive(view:WebView,renderer:WebViewRenderProcess?)=Unit
     override fun onRenderProcessUnresponsive(view:WebView,renderer:WebViewRenderProcess?){
+     if(view!==web)return
      error="Сценарий не отвечает."
      renderer?.terminate()
     }

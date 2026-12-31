@@ -40,14 +40,14 @@ private val tileShape=RoundedCornerShape(14.dp)
  val close={vm.panel=PocketPanel.None}
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
   Head("Оформление",onBack=close){
-   IconButton(onClick=touch{reset=true},enabled=look!=DefaultLook){
+   IconButton(onClick=touch{reset=true},modifier=Modifier.pane(Surface2,24),enabled=look!=DefaultLook){
     Glyph(R.drawable.ic_rotate_ccw,if(look==DefaultLook)Quiet.copy(.45f) else Ink,21,"Сбросить оформление")
    }
   }
   if(pin)ChatSample(sampleScale)
   val corner=(26*LocalLook.current.corners.factor).dp
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=corner,topEnd=corner))
-   .background(Panel).materialCoat(strength=.5f)){
+   .background(Panel)){
    ProvideTextStyle(LocalTextStyle.current.copy(fontFamily=FontFamily.Default,letterSpacing=0.sp)){
     Tabs(pager)
     HorizontalPager(pager,Modifier.fillMaxWidth().weight(1f),verticalAlignment=Alignment.Top){page->
@@ -267,34 +267,10 @@ private val tileShape=RoundedCornerShape(14.dp)
  }
 }
 
-@Composable private fun Scenes(a:Appearance){
- val look=a.look
- val selected=remember(look){Scene.entries.find{it.applyTo(look)==look}}
- Label("Готовые темы")
- Swatches(Scene.entries,selected,{it.title},{scene->a.update{scene.applyTo(this)}},78.dp,92.dp,8.dp){scene->
-  val dark=scene.mode==ThemeMode.DARK
-  val pack=scene.pack.swatch(dark)
-  val sample=remember(scene){scene.applyTo(DefaultLook)}
-  val scheme=remember(pack,sample){palette(pack,dark,sample)}
-  MaterialTheme(colorScheme=scheme){
-   Box(Modifier.matchParentSize().background(Ground)){
-    BackdropArt(scene.art,Blue,pack.partner,dark,1.35f,false,Modifier.matchParentSize())
-    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(.83f).padding(bottom=9.dp)
-     .height(21.dp).clip(RoundedCornerShape(11.dp)).background(Surface2.copy(alpha=if(scene.finish==Finish.GLASS).63f else 1f))
-     .materialCoat(scene.finish).padding(horizontal=5.dp)){
-     Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(.48f).height(3.dp).background(Muted, CircleShape))
-     Box(Modifier.align(Alignment.CenterEnd).size(12.dp).background(Blue,CircleShape))
-    }
-   }
-  }
- }
-}
-
 @Composable private fun Materials(a:Appearance){
  val look=a.look
  val dark=Ground.luminance()<.5f
  val pack=look.pack.swatch(dark)
- Scenes(a)
  Label("Материал")
  Swatches(Finish.entries,look.finish,{it.title},{if(it!=look.finish)a.update{styled(it)}},60.dp,92.dp,8.dp){style->
   val scheme=remember(pack,dark,look.accent,style,look.contrast,look.theme){palette(pack,dark,look.styled(style))}
@@ -306,11 +282,7 @@ private val tileShape=RoundedCornerShape(14.dp)
     }else Box(Modifier.offset((-9).dp,(-4).dp).rotate(-12f).size(55.dp,33.dp)
      .background(Blue,RoundedCornerShape((radius*style.corners.factor).dp)))
     Box(Modifier.offset(6.dp,4.dp).size(62.dp,38.dp).pane(Surface2,radius,sample=style),contentAlignment=Alignment.Center){
-     when(style){
-      Finish.PAPER->Glyph(R.drawable.ic_file_text,Ink,20)
-      Finish.SIGNAL->Glyph(R.drawable.ic_activity,Blue,22)
-      else->Glyph(R.drawable.ic_code_xml,Ink,20)
-     }
+     Glyph(R.drawable.ic_code_xml,Ink,20)
     }
    }
   }

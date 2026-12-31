@@ -72,7 +72,11 @@ import kotlin.math.*
 @Composable fun Root(vm:Pocket){
  val pick=rememberImport(vm)
  CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick){
+ val addSources=rememberSourcePicker(vm)
  val drawer=rememberDrawerState(DrawerValue.Closed)
+ LaunchedEffect(vm.tab,vm.projectPage){
+  if(vm.tab==Tabs.Projects&&vm.projectPage!=null&&drawer.isOpen)drawer.close()
+ }
  val scope=rememberCoroutineScope()
  val keyboard=LocalSoftwareKeyboardController.current
  val focus=LocalFocusManager.current
@@ -81,30 +85,31 @@ import kotlin.math.*
  val systemVoice=rememberSystemVoice(vm)
  val dictate:()->Unit={keyboard?.hide();focus.clearFocus();vm.sheet=PocketSheet.Dictate}
  val importer:()->Unit={pick("*/*")}
- val visibleIme=WindowInsets.ime.getBottom(LocalDensity.current)>0
- BackHandler(vm.panel!=PocketPanel.None||vm.tab!=Tabs.Chat){
+ val expanded=(vm.tab==Tabs.Chat||vm.composingInProject)&&vm.draftExpanded
+ BackHandler(vm.panel!=PocketPanel.None||vm.tab!=Tabs.Chat||vm.fromProject){
   when{
    vm.panel!=PocketPanel.None->vm.panel=PocketPanel.None
-   vm.tab==Tabs.Projects&&vm.projectPage!=null->vm.projectPage=null
+   vm.tab==Tabs.Projects&&vm.projectPage!=null->if(vm.leaveProject())vm.projectPage=null
+   vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId?.let{vm.openProject(it,focusInput=false)}
    else->vm.tab=Tabs.Chat
   }
  }
  Surface(Modifier.fillMaxSize(),color=Ground){
- ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawer.isOpen||drawer.targetValue==DrawerValue.Open,close)}){
+ ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!expanded&&vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawer.isOpen||drawer.targetValue==DrawerValue.Open,close)}){
   PageBackground{
-   // The appearance panel draws to the edge and reserves the last inset inside its scroll area.
-   val safe=WindowInsets.safeDrawing
-   val bounds=if(vm.panel==PocketPanel.Appearance)safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top) else safe
+   // Paint each page all the way through the gesture bar. Only interactive
+   // content and dock icons are inset from the bottom in PocketScaffold.
+   val bounds=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top)
    val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
-   Box(Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
-    PocketScaffold(vm,!visibleIme&&vm.panel==PocketPanel.None,open){panel,tab->
+   EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
+    PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)
      panel==PocketPanel.Files->FilesPage(vm,importer)
      tab==Tabs.Providers->CompositionLocalProvider(LocalCompactUi provides false){Providers(vm,open)}
      tab==Tabs.Settings->Settings(vm,open)
-     tab==Tabs.Projects->Projects(vm,open)
+     tab==Tabs.Projects->Projects(vm,open,addSources,project,dictate,settled)
      else->Chat(vm,open,dictate)
     }
     }
@@ -162,7 +167,7 @@ import kotlin.math.*
   !s.ready&&s.percent>0->"${s.label} · ${s.percent}%"
   else->s.label
  }
- Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
+ Row(Modifier.fillMaxWidth().settingTile().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
   .padding(horizontal=14.dp,vertical=10.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   Glyph(R.drawable.ic_terminal,Ink,18)
@@ -232,7 +237,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
      Item(R.drawable.ic_mic,stringResource(R.string.voice_title)){vm.sheet=PocketSheet.Voice}
     },
     Setting("Рассуждения пояснения модели"){
-     Item(R.drawable.ic_brain,"Рассуждения","Сохранять пояснения к новым ответам",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
+     Item(R.drawable.ic_brain,"Рассуждения",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
     },
     Setting("Ход решения действия агента"){
      Item(R.drawable.ic_list_tree,"Раскрывать ход решения",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
@@ -254,34 +259,33 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   if(word.isEmpty())sections else sections.mapNotNull{group->group.filter{settingMatches(it.keywords,word)}.ifEmpty{null}}
  }
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
-  Row(Modifier.fillMaxWidth().padding(13.dp,5.dp),verticalAlignment=Alignment.CenterVertically){
-   if(searching){
+  if(searching){
+   HeaderRow{
     val focus=remember{FocusRequester()}
     Round(R.drawable.ic_arrow_left,"Закрыть поиск",onTap=close)
     Spacer(Modifier.width(10.dp))
     Box(Modifier.weight(1f).focusRequester(focus)){Field(query,"Поиск в настройках"){query=it}}
     LaunchedEffect(Unit){focus.requestFocus()}
-   }else{
-    Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
-    Text("Настройки",Modifier.weight(1f).semantics{heading()},textAlign=TextAlign.Center,fontSize=16.sp,fontWeight=Medium,color=Ink)
-    Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
    }
+  }else Head("Настройки",R.drawable.ic_panel_left,drawer){
+   Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
   }
   val normal=rememberScrollState()
   val results=rememberScrollState()
   LaunchedEffect(query){results.scrollTo(0)}
-  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(if(searching)results else normal).padding(15.dp,5.dp),
-   verticalArrangement=Arrangement.spacedBy(10.dp+RowGap)){
+  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().dockFade().verticalScroll(if(searching)results else normal)
+   .padding(horizontal=15.dp).padding(top=5.dp,bottom=DockFadeHeight),
+   verticalArrangement=Arrangement.spacedBy(16.dp+RowGap)){
    if(filtered.isEmpty())Message("Ничего не найдено")
    filtered.forEach{section->
-    Group{
+    SettingGroup{
      section.forEachIndexed{i,setting->key(setting){
       if(i>0)Rule()
       setting.draw()
      }}
     }
    }
-   if(query.isBlank())Text("Ключи хранятся на телефоне. Облачная модель получает сообщения и результаты вызванных ею инструментов. Разрешайте команды только в доверенных проектах.",
+   if(query.isBlank())Text("Облачная модель получает сообщения и результаты команд. Ключи хранятся на телефоне.",
     fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp,vertical=6.dp))
   }
  }

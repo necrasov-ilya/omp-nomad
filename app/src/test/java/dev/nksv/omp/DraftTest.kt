@@ -116,6 +116,24 @@ class DraftTest{
   check(File(restored.home,file.name).readText()=="Привет")
  }
 
+ @Test fun cameraImportReleasesTheOriginalAfterCopyingAndRejectsLateResults(){
+  val vm=pocket()
+  vm.updateDraft("Посмотри фото")
+  val owner=vm.externalInputOwner()
+  val tmp=File(vm.ctx.cacheDir,"camera").apply{mkdirs()}
+  val file=File.createTempFile("photo-",".jpg",tmp).apply{writeBytes(byteArrayOf(1,2,3))}
+  vm.acceptPickedFiles(owner,listOf(Uri.fromFile(file))){file.delete()}
+  settle{!file.exists()}
+  check(vm.attachments.single()==Attachment(file.name,true))
+  check(File(vm.home,file.name).readBytes().contentEquals(byteArrayOf(1,2,3)))
+  check(vm.draft=="Посмотри фото")
+  vm.newChat(null)
+  val late=File.createTempFile("photo-",".jpg",tmp).apply{writeBytes(byteArrayOf(4,5))}
+  vm.acceptPickedFiles(owner,listOf(Uri.fromFile(late))){late.delete()}
+  settle{!late.exists()}
+  check(vm.attachments.isEmpty()&&!File(vm.home,late.name).exists())
+ }
+
  @Test fun coldShareWaitsForTheRestoredDraft(){
   val vm=pocket()
   val a=chat()

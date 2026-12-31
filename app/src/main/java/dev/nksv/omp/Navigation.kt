@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
@@ -45,7 +46,31 @@ internal val destinations=listOf(
 private val chatSlot=destinations.indexOfFirst{it.tab==Tabs.Chat}
 
 private val dockHeight=48.dp
-private val dockMargin=6.dp
+private val dockMargin=7.dp
+internal val DockFadeHeight=44.dp
+
+// Only fade the scrolling list. The background, including a live wallpaper,
+// stays continuous and the last row can scroll completely above the fade.
+@Composable internal fun Modifier.dockFade():Modifier{
+ val wallpaper=LocalLook.current.backdrop!=Backdrop.NONE
+ val color=if(wallpaper)Color.Black else Ground
+ val layer=if(wallpaper)graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen} else this
+ return layer.drawWithCache{
+  val height=minOf(DockFadeHeight.toPx(),size.height*.25f)
+  val y=size.height-height
+  val brush=Brush.verticalGradient(0f to color.copy(0f),.25f to color.copy(.13f),
+   .5f to color.copy(.5f),.75f to color.copy(.88f),1f to color,startY=y,endY=size.height)
+  val paint=Paint()
+  onDrawWithContent{
+   val canvas=drawContext.canvas
+   val save=wallpaper&&!canvas.nativeCanvas.isHardwareAccelerated
+   if(save)canvas.saveLayer(Rect(Offset.Zero,size),paint)
+   drawContent()
+   drawRect(brush,Offset(0f,y),Size(size.width,height),blendMode=if(wallpaper)BlendMode.DstOut else BlendMode.SrcOver)
+   if(save)canvas.restore()
+  }
+ }
+}
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
 @Stable private class TabScrub {
@@ -64,12 +89,64 @@ private val dockMargin=6.dp
  }
 }
 
-@Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,openHistory:()->Unit,body:@Composable (PocketPanel,Tabs)->Unit){
+private data class Page(val panel:PocketPanel,val tab:Tabs,val project:String?){
+ val depth get()=when{
+  project==null->0
+  tab==Tabs.Projects->1
+  else->2
+ }
+}
+
+private fun sectionChange(forward:Boolean):ContentTransform{
+ val sign=if(forward)1 else -1
+ val slide=tween<IntOffset>(195,easing=LinearOutSlowInEasing)
+ return (fadeIn(tween(165,easing=LinearOutSlowInEasing))+slideInHorizontally(slide){sign*it/15}) togetherWith
+  (fadeOut(tween(108))+slideOutHorizontally(slide){-sign*it/22})
+}
+
+@Composable internal fun <T:Comparable<T>> SectionContent(value:T,modifier:Modifier,content:@Composable (T)->Unit){
+ val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+ val motion=LocalLook.current.motion
+ AnimatedContent(value,modifier,transitionSpec={
+  when(motion){
+   Motion.FULL->sectionChange((targetState>initialState)!=rtl)
+   Motion.CALM->fadeIn(tween(105)) togetherWith fadeOut(tween(85))
+   Motion.OFF->EnterTransition.None togetherWith ExitTransition.None
+  } using null
+ },label="section"){state->
+  Box(Modifier.fillMaxSize().then(if(state==value)Modifier else Modifier.clearAndSetSemantics{}),
+   contentAlignment=Alignment.TopCenter){content(state)}
+ }
+}
+
+// The project and its conversations are pushed over the previous page. The dock
+// stays fixed while the page underneath recedes, and Back reverses the layering.
+private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
+ val travel=tween<IntOffset>(320,easing=CubicBezierEasing(.22f,.72f,.12f,1f))
+ val enter=slideInHorizontally(travel){if(forward)direction*it else -direction*it/4}
+ val exit=slideOutHorizontally(travel){if(forward)-direction*it/4 else direction*it}
+ return if(forward)enter togetherWith (exit+fadeOut(tween(320),targetAlpha=.55f))
+ else ((enter+fadeIn(tween(320),initialAlpha=.55f)) togetherWith exit).apply{targetContentZIndex=-1f}
+}
+
+@Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,openHistory:()->Unit,body:@Composable (PocketPanel,Tabs,String?,Boolean)->Unit){
  val motion=LocalLook.current.motion==Motion.FULL
  val calm=LocalLook.current.motion==Motion.CALM
- val scrub=remember(showNav){TabScrub()}
+ // The keyboard and dock cover the same edge. Reserve their union, never their sum.
+ // Keep the dock at the bottom of the window as the IME slides over it.
+ val density=LocalDensity.current
+ val dockSpace=if(showNav)dockHeight+dockMargin*2 else 0.dp
+ val ime=WindowInsets.ime
+ val bars=WindowInsets.navigationBars
+ val dockFraction by remember(ime,bars,density,dockSpace){derivedStateOf{
+  val covered=(ime.getBottom(density)-bars.getBottom(density)).coerceAtLeast(0)
+  if(dockSpace==0.dp)0f else (1f-covered/with(density){dockSpace.toPx()}).coerceIn(0f,1f)
+ }}
+ val shown=dockFraction>0f
+ val scrub=remember(shown){TabScrub()}
  var pageSequence by remember{mutableIntStateOf(0)}
- var recent by remember(showNav,vm.tab,vm.sheet){mutableStateOf(false)}
+ var recent by remember(shown,vm.tab,vm.sheet){mutableStateOf(false)}
+ val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
  val slot=destinations.indexOfFirst{it.tab==vm.tab}
  val tracking=motion&&scrub.preview>=0&&!recent
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
@@ -78,9 +155,15 @@ private val dockMargin=6.dp
  val departure=animateFloatAsState(if(tracking)scrub.offset else 0f,
   if(!motion)snap() else if(tracking)spring(.98f,1900f,.001f) else tween(160,easing=LinearOutSlowInEasing),label="page departure")
  Box(Modifier.fillMaxSize()){
-  val route=vm.panel to vm.tab
-  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)dockHeight+dockMargin*2 else 0.dp)
-   .then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
+  val route=Page(vm.panel,vm.tab,when{
+   vm.tab==Tabs.Projects->vm.projectPage
+   vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId
+   else->null
+  })
+  val bottomBar=bars.only(WindowInsetsSides.Bottom)
+  val safeBottom=WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+  val dockInsets=bottomBar.add(WindowInsets(bottom=dockHeight+dockMargin*2)).union(safeBottom)
+  val area=Modifier.fillMaxSize().then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
    val shift=departure.value
    alpha=dim.value*(1f-abs(shift)*1.24f).coerceAtLeast(0f)
    translationX=if(slot==scrub.origin)shift*size.width*(if(rtl)-.32f else .32f) else 0f
@@ -89,16 +172,40 @@ private val dockMargin=6.dp
    AnimatedContent(route,modifier=area,transitionSpec={
     if(calm)return@AnimatedContent fadeIn(tween(100)) togetherWith fadeOut(tween(80))
     if(!motion)return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform{_,_->snap()}
-    val panelChange=targetState.first!=initialState.first
-    val forward=if(panelChange)targetState.first!=PocketPanel.None else
-     destinations.indexOfFirst{it.tab==targetState.second}>destinations.indexOfFirst{it.tab==initialState.second}
-    val direction=if(forward)1 else -1
-    val divisor=if(panelChange)10 else 30
-    (fadeIn(tween(190,42,easing=LinearOutSlowInEasing))+slideInHorizontally(tween(285,easing=LinearOutSlowInEasing)){direction*it/divisor}) togetherWith
-     (fadeOut(tween(110))+slideOutHorizontally(tween(155)){-direction*it/(divisor*2)})
-   },label="page"){(panel,tab)->body(panel,tab)}
+    val panelChange=targetState.panel!=initialState.panel
+    if(panelChange)return@AnimatedContent projectTransition(targetState.panel!=PocketPanel.None,if(rtl)-1 else 1)
+    if(targetState.panel==PocketPanel.None){
+     val push=targetState.depth==1&&initialState.depth!=2||
+      (targetState.depth==2&&initialState.depth==1&&targetState.project==initialState.project)
+     val pop=initialState.depth==1&&targetState.tab==Tabs.Projects&&targetState.depth==0||
+      (initialState.depth==2&&targetState.depth==1&&initialState.project==targetState.project)
+     if(push||pop)return@AnimatedContent projectTransition(push,if(rtl)-1 else 1)
+    }
+    // Start both pages on touch-up, without a blank hold or a size spring.
+    val forward=targetState.tab.ordinal>initialState.tab.ordinal
+    sectionChange(forward!=rtl) using null
+   },label="page"){page->
+    val (panel,tab,project)=page
+    // The canvas and page share the same transform, including during a dock scrub.
+    val layer=if(page==route)Modifier else Modifier.clearAndSetSemantics{}
+    Box(Modifier.fillMaxSize().then(layer)){
+     val moving=transition.currentState!=transition.targetState
+     if((page.depth>0||panel!=PocketPanel.None)&&moving)Box(Modifier.matchParentSize().background(Ground))
+     if(panel==PocketPanel.None&&tab==Tabs.Chat)ChatBackground(vm)
+     val insets=when{
+      panel==PocketPanel.Appearance->WindowInsets(0)
+      panel!=PocketPanel.None||(!showNav&&vm.panel==PocketPanel.None)->safeBottom
+      else->dockInsets
+     }
+     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)){
+      if(panel==PocketPanel.None&&tab!=Tabs.Chat&&project==null)
+       pages.SaveableStateProvider(tab.name){body(panel,tab,null,true)}
+      else body(panel,tab,project,page==route&&!moving)
+     }
+    }
+   }
   }
-  if(showNav){
+  if(shown){
    if(motion)androidx.compose.animation.AnimatedVisibility(tracking,modifier=Modifier.align(Alignment.Center),
     enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
     TabPreview(scrub,rtl)
@@ -106,7 +213,15 @@ private val dockMargin=6.dp
    val dismissLabel=stringResource(R.string.nav_close_recent)
    if(recent)Box(Modifier.matchParentSize().semantics{contentDescription=dismissLabel}
     .clickable(remember{MutableInteractionSource()},indication=null){recent=false})
-   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=360.dp).fillMaxWidth().padding(horizontal=24.dp,vertical=dockMargin)){
+   Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(bottomBar).widthIn(max=372.dp).fillMaxWidth()
+    .graphicsLayer{
+     alpha=if(motion||calm)dockFraction else 1f
+     if(motion){
+      translationY=(1f-dockFraction)*12.dp.toPx()
+      scaleX=.93f+.07f*dockFraction
+      scaleY=scaleX
+     }
+    }.padding(horizontal=22.dp,vertical=dockMargin)){
     val origin=TransformOrigin(.15f,1f)
     androidx.compose.animation.AnimatedVisibility(recent,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=dockHeight+dockMargin),
      enter=if(motion)fadeIn(tween(125))+scaleIn(spring(.84f,520f),.78f,origin)+slideInVertically(tween(185,easing=LinearOutSlowInEasing)){it/8} else EnterTransition.None,
@@ -118,6 +233,7 @@ private val dockMargin=6.dp
      // A scrub has already moved the old page out. Don't crossfade it back in on release.
      if(i!=slot&&scrub.preview>=0&&abs(departure.value)>.4f)pageSequence++
      val target=destinations[i].tab
+     if(!vm.leaveProject())return@Dock
      if(target==Tabs.Projects)vm.projectPage=null
      vm.tab=target;vm.panel=PocketPanel.None
     }
@@ -197,7 +313,7 @@ private fun magnetic(x:Float):Float{
   val ink=Ink
   val track=surface.copy(alpha=if(Ground.luminance()<.5f).18f else .13f)
   val highlight=if(Ground.luminance()<.5f)ink.copy(alpha=.062f) else ink.copy(alpha=.045f)
-  Box(Modifier.align(Alignment.CenterStart).size(pill,36.dp).graphicsLayer{
+  Box(Modifier.align(Alignment.CenterStart).size(pill,38.dp).graphicsLayer{
    val gap=lead.value-tail.value
    val center=lead.value-.38f*gap
    val stretch=abs(gap).coerceAtMost(.56f)
@@ -304,7 +420,7 @@ private fun magnetic(x:Float):Float{
  val touch=animateFloatAsState(if(pressed&&motion)1f else 0f,if(motion)spring(.77f,810f) else snap(),label="glyph press")
  val ink=Blue
  val muted=lerp(Muted,Ink,.22f)
- Spacer(Modifier.size(21.dp).graphicsLayer{
+ Spacer(Modifier.size(22.5.dp).graphicsLayer{
   val near=1f-abs(position.value-index).coerceIn(0f,1f)
   val amount=lift.value*near
   val scale=1f+amount*.095f-touch.value*.052f

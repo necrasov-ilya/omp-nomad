@@ -14,7 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.dropWhile
 
 private const val OPEN_TASK="dev.nksv.omp.OPEN_TASK"
 private const val STOP_TASK="dev.nksv.omp.STOP_TASK"
@@ -48,10 +48,15 @@ class MainActivity:ComponentActivity(){
   }
  }
  override fun onStart(){super.onStart();vm.visible=true}
- override fun onStop(){vm.flushDraft();vm.visible=false;super.onStop()}
+ override fun onStop(){vm.background();super.onStop()}
  override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);receive(intent)}
  private fun receive(data:Intent){
-  if(data.action==OPEN_TASK){
+  if(data.action==OpenProjectAction){
+   val uri=data.data
+   data.action=null
+   data.data=null
+   if(data.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY==0)vm.openProjectShortcut(uri)
+  }else if(data.action==OPEN_TASK){
    data.data?.schemeSpecificPart?.let(vm::showChat)
    data.action=null
   }else if(data.action==Intent.ACTION_SEND&&data.type=="text/plain"){
@@ -79,6 +84,7 @@ class RunService:Service(){
  private val wake by lazy{getSystemService(PowerManager::class.java)
   .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OMP:task").apply{setReferenceCounted(false)}}
  private var observer:Job?=null
+ private var lease:Job?=null
  private val displayed=mutableSetOf<String>()
  override fun onBind(intent:Intent?):IBinder?=null
  override fun onCreate(){
@@ -89,52 +95,86 @@ class RunService:Service(){
  }
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
   val vm=(application as PocketApp).vm
-  if(!vm.busy){stopSelf(startId);return START_NOT_STICKY}
   if(intent?.action==STOP_TASK){
    val token=intent.data?.schemeSpecificPart
    vm.runs.values.firstOrNull{it.token==token}?.stop()
+   if(!vm.busy)stopSelf(startId)
    return START_NOT_STICKY
   }
-  if(observer==null)observer=scope.launch{
-   snapshotFlow{
-    val tasks=vm.runs.values.sortedBy{it.startedAt}.map{Progress(it,it.label,it.pending!=null)}
-    Report(tasks,vm.visible,vm.notificationRevision)
-   }.collectLatest{report->
-    val tasks=report.tasks
-    displayed.removeAll{id->
-     val gone=tasks.none{it.run.id==id}
-     if(gone)clearTask(id)
-     gone
-    }
-    for((i,progress) in tasks.withIndex()){
-     val run=progress.run
-     if(vm.runs[run.id]!==run)continue
-     if(displayed.add(run.id))manager.cancel(run.id,RESULT)
-     val stop=PendingIntent.getService(this@RunService,0,Intent(this@RunService,RunService::class.java).setAction(STOP_TASK)
-      .setData(Uri.fromParts("turn",run.token,null)),PendingIntent.FLAG_IMMUTABLE)
-     val n=taskNotification(TASKS,run.id)
-      .setContentTitle(if(progress.waiting)"OMP ждёт ответа" else "OMP выполняет задачу")
-      .setSubText("Задача ${run.slot}")
-      .setContentText(if(progress.waiting)"Нажмите, чтобы открыть запрос" else progress.label)
-      .setOngoing(true).setOnlyAlertOnce(true).setWhen(run.startedAt).setUsesChronometer(true)
-      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-      .addAction(R.drawable.ic_square,"Остановить",stop).build()
-     if(i==0){
-      startForeground(ONGOING,n)
-      manager.cancel(run.id,ADDITIONAL)
-     }else if(manager.areNotificationsEnabled())manager.notify(run.id,ADDITIONAL,n)
-     if(progress.waiting&&!report.visible&&manager.areNotificationsEnabled()){
-      manager.notify(run.id,ATTENTION,taskNotification(EVENTS,run.id).setContentTitle("Нужен ваш ответ")
-       .setContentText("Задача ${run.slot} · Откройте чат, чтобы продолжить").setOnlyAlertOnce(true).setAutoCancel(true).build())
-     }else manager.cancel(run.id,ATTENTION)
-    }
-    // A single lease covers all processes. Sleep is safe only when all are waiting.
-    if(tasks.any{!it.waiting})try{
+  if(observer!=null)return START_NOT_STICKY
+  // Fulfil the foreground-service contract before waiting on any coroutines or
+  // Compose frames. Even a failed or instantly completed request may arrive here.
+  val initial=report(vm)
+  val first=initial.tasks.firstOrNull()
+  val notification=if(first!=null)ongoing(first) else
+   taskNotification(TASKS,intent?.getStringExtra("chat")?:vm.active.id)
+    .setContentTitle("Задача завершена").setOnlyAlertOnce(true).build()
+  try{
+   startForeground(ONGOING,notification)
+  }catch(_:IllegalStateException){
+   unavailable(vm,startId)
+   return START_NOT_STICKY
+  }catch(_:SecurityException){
+   unavailable(vm,startId)
+   return START_NOT_STICKY
+  }
+  if(first==null){stopSelf(startId);return START_NOT_STICKY}
+  update(initial,promoted=true)
+  observer=scope.launch{
+   snapshotFlow{report(vm)}.dropWhile{it==initial}.collect{update(it)}
+  }
+  return START_NOT_STICKY
+ }
+ private fun unavailable(vm:Pocket,startId:Int){
+  if(vm.busy)vm.toast("Android ограничил фоновую работу. Оставьте приложение открытым.")
+  stopSelf(startId)
+ }
+ private fun report(vm:Pocket)=Report(
+  vm.runs.values.sortedBy{it.startedAt}.map{Progress(it,it.label,it.pending!=null)},
+  vm.visible,vm.notificationRevision)
+ private fun ongoing(progress:Progress):Notification{
+  val run=progress.run
+  val stop=PendingIntent.getService(this,0,Intent(this,RunService::class.java).setAction(STOP_TASK)
+   .setData(Uri.fromParts("turn",run.token,null)),PendingIntent.FLAG_IMMUTABLE)
+  return taskNotification(TASKS,run.id)
+   .setContentTitle(if(progress.waiting)"OMP ждёт ответа" else "OMP выполняет задачу")
+   .setSubText("Задача ${run.slot}")
+   .setContentText(if(progress.waiting)"Нажмите, чтобы открыть запрос" else progress.label)
+   .setOngoing(true).setOnlyAlertOnce(true).setWhen(run.startedAt).setUsesChronometer(true)
+   .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+   .addAction(R.drawable.ic_square,"Остановить",stop).build()
+ }
+ private fun update(report:Report,promoted:Boolean=false){
+  val tasks=report.tasks
+  // A single, time-limited CPU lease survives status changes and activity
+  // recreation. It is not needed while every task waits for user input.
+  if(tasks.any{!it.waiting}){
+   if(lease==null)lease=scope.launch{
+    try{
      while(isActive){wake.acquire(10*60_000L);delay(9*60_000L)}
     }finally{if(wake.isHeld)wake.release()}
    }
+  }else{
+   lease?.cancel()
+   lease=null
   }
-  return START_NOT_STICKY
+  displayed.removeAll{id->
+   val gone=tasks.none{it.run.id==id}
+   if(gone)clearTask(id)
+   gone
+  }
+  for((i,progress) in tasks.withIndex()){
+   val run=progress.run
+   if(displayed.add(run.id))manager.cancel(run.id,RESULT)
+   if(i==0){
+    if(!promoted)manager.notify(ONGOING,ongoing(progress))
+    manager.cancel(run.id,ADDITIONAL)
+   }else if(manager.areNotificationsEnabled())manager.notify(run.id,ADDITIONAL,ongoing(progress))
+   if(progress.waiting&&!report.visible&&manager.areNotificationsEnabled()){
+    manager.notify(run.id,ATTENTION,taskNotification(EVENTS,run.id).setContentTitle("Нужен ваш ответ")
+     .setContentText("Задача ${run.slot} · Откройте чат, чтобы продолжить").setOnlyAlertOnce(true).setAutoCancel(true).build())
+   }else manager.cancel(run.id,ATTENTION)
+  }
  }
  private fun clearTask(chat:String){
   manager.cancel(chat,ATTENTION)

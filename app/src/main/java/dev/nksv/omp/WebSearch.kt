@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class SearchService(val id:String,val title:String,val keyless:Boolean=false,val env:String?=null){
- Off("off","Выключен"), Auto("auto","Авто"), ModelAccount("account","С моделью"),
+ Off("off","Выключен"), Auto("auto","Авто"), ModelAccount("account","Подключения"),
  Exa("exa","Exa",true,"EXA_API_KEY"), Duck("duckduckgo","DuckDuckGo",true),
  Parallel("parallel","Parallel",true,"PARALLEL_API_KEY"), Firecrawl("firecrawl","Firecrawl",true,"FIRECRAWL_API_KEY"),
  Brave("brave","Brave Search",env="BRAVE_API_KEY"), Tavily("tavily","Tavily",env="TAVILY_API_KEY"),
@@ -12,52 +12,80 @@ internal enum class SearchService(val id:String,val title:String,val keyless:Boo
  val vaultId get()="search.$id"
 }
 
-// web/hosted expands inside the active connection. Do not mount a different OAuth store for search.
-internal data class AccountSearch(val title:String,val selector:String="web/hosted",val plan:Boolean=false)
-internal fun Model.accountSearch():AccountSearch?=when(source){
- "oauth-openai-codex","oauth-anthropic","oauth-google-ai-ultra","oauth-xai-oauth"->AccountSearch(vendor(source).name,plan=true)
- "oauth-kimi-code-global","oauth-kimi-code"->AccountSearch(vendor(source).name,"web/kimi",true)
- "openai"->if(id.startsWith("gpt-5")||id.startsWith("gpt-6"))AccountSearch("OpenAI API") else null
- "anthropic","google","xai","openrouter","oauth-openrouter"->AccountSearch(vendor(source).name)
- "deepseek","zai"->AccountSearch(vendor(source).name,"web/$source")
- else->null
+// OMP 19.8 expands web/hosted only on the active provider. For an independent
+// connection use the catalog's grounding target, never a selector from prefs.
+internal data class AccountSearch(val source:String,val selector:String,val plan:Boolean=false){
+ val title get()=when(source){
+  "openai"->"OpenAI API"
+  "oauth-xai-oauth"->"SuperGrok"
+  else->vendor(source).name
+ }
+ fun availableFor(model:Model?):Boolean{
+  if(model==null||model.source==source)return true
+  val chat=loginBySource[model.source]
+  val search=loginBySource[source]
+  // Each browser login has an isolated OMP profile. A single process can mount
+  // one, and cannot distinguish two billing routes for the same provider ID.
+  return (chat==null||search==null)&&(chat?.providerId?:model.source)!=(search?.providerId?:source)
+ }
+ fun route(model:Model?):SearchRoute{
+  val hosted=model?.source==source&&!selector.startsWith("web/")&&
+   (source!="openai"||model.id.startsWith("gpt-5")||model.id.startsWith("gpt-6"))
+  return SearchRoute(title,if(hosted)"web/hosted" else selector,account=source)
+ }
 }
+
+internal val searchProfiles=listOf(
+ AccountSearch("oauth-openai-codex","openai-codex/gpt-6-luna",true),
+ AccountSearch("oauth-anthropic","anthropic/claude-haiku-4-5",true),
+ AccountSearch("oauth-google-ai-ultra","google-ai-ultra/gemini-3.5-flash-lite",true),
+ AccountSearch("oauth-xai-oauth","xai-oauth/grok-4.5",true),
+ AccountSearch("oauth-kimi-code-global","web/kimi",true),
+ AccountSearch("oauth-kimi-code","web/kimi",true),
+ AccountSearch("openai","openai/gpt-6-luna"),
+ AccountSearch("anthropic","anthropic/claude-haiku-4-5"),
+ AccountSearch("google","google/gemini-2.5-flash"),
+ AccountSearch("xai","xai/grok-4.5"),
+ AccountSearch("openrouter","openrouter/openai/gpt-5.4-mini"),
+ AccountSearch("oauth-openrouter","openrouter/openai/gpt-5.4-mini"),
+ AccountSearch("deepseek","web/deepseek"),
+ AccountSearch("zai","web/zai")
+)
 
 internal data class SearchChoice(val service:SearchService=SearchService.Off,val useKey:Boolean=false,val full:Boolean=false,val source:String=""){
  fun encode()=json("engine" to service.id,"key" to useKey,"full" to full,"source" to source).toString()
  companion object{
   fun read(value:String?):SearchChoice{
    if(value==null)return SearchChoice()
-   val j=JSONObject(value)
+   val j=runCatching{JSONObject(value)}.getOrNull()?:return SearchChoice()
    val service=SearchService.entries.find{it.id==j.optString("engine")}?:return SearchChoice()
    return SearchChoice(service,j.optBoolean("key"),j.optBoolean("full"),j.optString("source"))
   }
  }
- fun resolve(model:Model?):SearchRoute?{
-  val account=model?.accountSearch()
+ fun resolve(model:Model?,accounts:Set<String>):SearchRoute?{
   return when(service){
    SearchService.Off->null
-   SearchService.Auto->if(account?.plan==true)SearchRoute(account.title,account.selector)
-    else SearchRoute("Exa","web/exa",keyless=true)
-   SearchService.ModelAccount->if(account!=null&&model.source==source)SearchRoute(account.title,account.selector) else null
+   SearchService.Auto->searchProfiles.firstOrNull{it.plan&&it.source==model?.source&&it.source in accounts}?.route(model)
+    ?:SearchRoute("Exa","web/exa",keyless=true)
+   SearchService.ModelAccount->searchProfiles.firstOrNull{it.source==source&&source in accounts&&it.availableFor(model)}?.route(model)
    else->{
     val keyed=useKey||!service.keyless
     SearchRoute(service.title,"web/${service.id}",keyless=!keyed,key=service.takeIf{keyed},full=keyed&&service==SearchService.Exa&&full)
    }
   }
  }
- fun summary(model:Model?):String{
-  val route=resolve(model)
+ fun summary(model:Model?,accounts:Set<String>):String{
+  val route=resolve(model,accounts)
   return when(service){
    SearchService.Off->service.title
    SearchService.Auto->"Авто · ${route!!.title}"
-   SearchService.ModelAccount->route?.title?:"На паузе"
+   SearchService.ModelAccount->route?.title?:"Недоступно"
    else->if(route?.key!=null)"${service.title} · API" else service.title
   }
  }
 }
 
-class SearchRoute internal constructor(val title:String,val selector:String,val keyless:Boolean=false,internal val key:SearchService?=null,val full:Boolean=false){
+class SearchRoute internal constructor(val title:String,val selector:String,val keyless:Boolean=false,internal val key:SearchService?=null,val full:Boolean=false,internal val account:String?=null){
  // In OMP 19.8 --offline only permits hosted grounding on this model's provider.
  val networkArgs get()=if(selector=="web/hosted")offlineArgs else externalArgs
  internal fun configure(config:JSONObject){
@@ -74,10 +102,21 @@ class SearchRoute internal constructor(val title:String,val selector:String,val 
  }
 }
 
+// OAuth stays inside OMP. An API-key chat (including OpenCode) can use
+// a single, independently selected OAuth profile for web_search.
+internal fun sessionLogin(model:Model,search:SearchRoute?):LoginRoute?{
+ val chat=loginBySource[model.source]
+ val web=search?.account?.let{loginBySource[it]}
+ check(chat==null||web==null||chat==web){"Выберите один профиль входа для этой задачи"}
+ return chat?:web
+}
+
 internal fun sessionKeys(v:Vendor,search:SearchRoute?,read:(String)->String):Map<String,String> = buildMap{
- if(v.id !in loginBySource){
-  val secret=read(v.id)
-  if(secret.isNotEmpty())put(v.env,secret) else check(v==customVendor){"Укажите ключ провайдера"}
+ for(id in setOfNotNull(v.id,search?.account)){
+  if(id in loginBySource)continue
+  val provider=vendors.first{it.id==id}
+  val secret=read(id)
+  if(secret.isNotEmpty())put(provider.env,secret) else check(provider==customVendor){"Укажите ключ ${provider.name}"}
  }
  search?.key?.let{service->
   val secret=read(service.vaultId)

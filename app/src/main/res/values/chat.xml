@@ -7,7 +7,7 @@
     <string name="add_title">Добавить к сообщению</string>
     <string name="add_photo">Фото</string>
     <string name="add_files">Файлы</string>
-    <string name="add_workspace">Из проекта</string>
+    <string name="add_camera">Камера</string>
     <string name="add_limit">Вложений %1$d из %2$d · до %3$d МБ на файл</string>
     <string name="add_action">Добавить</string>
     <string name="add_full_access">Добавить · полный доступ</string>

@@ -2,12 +2,16 @@ package dev.nksv.omp
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.system.Os
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
+import java.net.InetAddress
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -174,19 +178,27 @@ class PocketRuntime(val ctx:Context){
    }finally{erase(scratch)}
   }
  }
- private fun writeDNS(where:File){
+ private fun dnsServers():List<InetAddress>{
   val cm=ctx.getSystemService(ConnectivityManager::class.java)
-  val addresses=runCatching { cm.activeNetwork?.let{cm.getLinkProperties(it)?.dnsServers} }.getOrNull().orEmpty()
+  return runCatching{cm.activeNetwork?.let{cm.getLinkProperties(it)?.dnsServers}}.getOrNull().orEmpty()
+ }
+ private fun writeDNS(where:File,servers:List<InetAddress> = dnsServers()){
   val file=File(where,"etc/resolv.conf")
-  file.delete()
-  file.writeText(addresses.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"})
+  val text=servers.mapNotNull{it.hostAddress?.substringBefore('%')}.distinct().take(3).joinToString("\n",postfix="\n"){"nameserver $it"}
+  // A native retry may resolve the provider during a handoff. Never expose a
+  // truncated file or write through a link left at the guest-visible path.
+  val tmp=File.createTempFile("resolver-",".tmp",file.parentFile)
+  try{
+   tmp.writeText(text)
+   Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)
+  }finally{tmp.delete()}
  }
  private fun launch(where:File,work:File,args:List<String>,keys:Map<String,String>,merge:Boolean=false,home:File=user,login:LoginRoute?=null,binds:List<String> = emptyList()):Process{
   val lib=ctx.applicationInfo.nativeLibraryDir
   val cmd=mutableListOf("$lib/libproot.so","--kill-on-exit","--link2symlink","-0","-r",where.path,
     "-b","/dev","-b","/proc","-b","/sys","-b",home.path+":/home/pocket","-b",work.path+":/work","-w","/work")
   if(login!=null){
-   // Mount only this OMP account. Do not mount any OAuth stores in API-key sessions.
+   // This is the one login selected for chat or explicitly chosen for web search.
    val agent=File(ctx.noBackupFilesDir,"accounts/${login.id}/agent").apply{mkdirs()}
    cmd.addAll(listOf("-b",agent.path+":/opt/pocket-agent"))
   }
@@ -217,7 +229,33 @@ class PocketRuntime(val ctx:Context){
  }
  internal fun withRunHome(block:(File)->Unit){
   val dir=Files.createTempDirectory(instances.toPath(),"turn-").toFile()
-  try{block(File(dir,"home").apply{mkdirs()})}finally{erase(dir)}
+  try{
+   File(dir,"etc").mkdirs()
+   val initial=dnsServers()
+   writeDNS(dir,initial)
+   // Follow only Android's default network (including a VPN) while this process
+   // lives. Let OMP retry the provider call in its existing tool context.
+   val manager=ctx.getSystemService(ConnectivityManager::class.java)
+   val callback=object:ConnectivityManager.NetworkCallback(){
+    private var closed=false
+    private var current=initial
+    @Synchronized override fun onLinkPropertiesChanged(network:Network,properties:LinkProperties){
+     val servers=properties.dnsServers
+     if(closed||servers==current)return
+     try{
+      writeDNS(dir,servers)
+      current=servers.toList()
+     }catch(_:IOException){/* Keep the last complete file. */}
+    }
+    // A callback already queued by Android can arrive after unregister.
+    @Synchronized fun close(){closed=true}
+   }
+   val watching=runCatching{manager.registerDefaultNetworkCallback(callback)}.isSuccess
+   try{block(File(dir,"home").apply{mkdirs()})}finally{
+    callback.close()
+    if(watching)runCatching{manager.unregisterNetworkCallback(callback)}
+   }
+  }finally{erase(dir)}
  }
  internal fun session(c:Connection,chatId:String,workspaceId:String,home:File):Process {
   check(installed()){"Среда ещё не готова"}
@@ -230,12 +268,11 @@ class PocketRuntime(val ctx:Context){
   }
   // Match existing session paths inside Linux, without sharing policy, custom
   // endpoints, temporary files or resolv.conf between concurrent processes.
-  File(dir,"etc").mkdirs()
-  writeDNS(dir)
   binds.add("${dir.path}/etc/resolv.conf:/etc/resolv.conf")
   binds.add(File(dir,"tmp").apply{mkdirs()}.path+":/tmp")
   persist("chats/$chatId")
   if(c.access.enableMemory)persist("memory/$workspaceId")
+  val login=sessionLogin(c.model,c.access.search)
   if(c.vendor==customVendor){
    val config=File(home,".omp/agent/models.yml")
    config.parentFile!!.mkdirs()
@@ -244,6 +281,9 @@ class PocketRuntime(val ctx:Context){
     "models" to c.limits.models(c.ids))
    if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
    config.writeText(json("providers" to json(customVendor.id to provider)).toString())
+   // PI_CODING_AGENT_DIR supersedes ~/.omp/agent. Make the custom endpoint
+   // visible there for this run only, without saving it in the login profile.
+   if(login!=null)binds.add("${config.path}:/opt/pocket-agent/models.yml")
   }
   val access=c.access
   val policy=File(home,"approval.yml")
@@ -259,7 +299,6 @@ class PocketRuntime(val ctx:Context){
   args.addAll(listOf("--config","/home/pocket/approval.yml","--tools",access.tools(c.options.tools).joinToString(","),"--approval-mode",access.mode.mode))
   if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
-  val login=loginBySource[c.model.source]
   return launch(root,folder(workspaceId),args,c.keys,home=home,login=login,binds=binds)
  }
 }

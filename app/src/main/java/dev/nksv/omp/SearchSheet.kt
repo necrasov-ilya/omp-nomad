@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
 @Composable internal fun SearchResults(text:String){
@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.*
 }
 
 @Composable internal fun SearchItem(vm:Pocket){
- Item(R.drawable.ic_globe,"Поиск в интернете",extra=vm.search.summary(vm.current)){vm.sheet=PocketSheet.Search}
+ Item(R.drawable.ic_globe,"Поиск в интернете",extra=vm.searchSummary){vm.sheet=PocketSheet.Search}
 }
 
 @Composable private fun SearchLogo(service:SearchService){
@@ -38,51 +38,52 @@ import androidx.compose.ui.unit.*
   else->R.drawable.ic_cloud_off to Muted
  }
  val color=if(Panel.luminance()>.5f&&(service.keyless||service.env!=null))Color.Black.copy(.42f).compositeOver(tint) else tint
- Glyph(icon,color,24)
+ Glyph(icon,color,20)
 }
 
-@Composable private fun SearchRow(title:String,detail:String,active:Boolean,opens:Boolean=false,icon:@Composable ()->Unit,onTap:()->Unit){
+@Composable private fun SearchRow(title:String,active:Boolean,opens:Boolean=false,hint:String="",icon:@Composable ()->Unit,onTap:()->Unit){
  val hit=if(opens)Modifier.clickable(role=Role.Button,onClick=touch(onTap)) else Modifier.selectable(active,role=Role.RadioButton,onClick=touch(onTap))
- Row(Modifier.fillMaxWidth().background(if(active)Bubble else Color.Transparent).then(hit).heightIn(min=56.dp+RowGap*2)
-  .padding(horizontal=15.dp,vertical=12.dp+RowGap),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+ Row(Modifier.fillMaxWidth().settingTile().background(if(active)Sky.copy(alpha=.075f) else Color.Transparent)
+  .then(hit).heightIn(min=maxOf(48.dp,48.dp+RowGap*2)).padding(horizontal=14.dp,vertical=8.dp),
+  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
   icon()
-  Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-   Text(title,color=Ink,fontWeight=if(active)Bold else Medium,fontSize=16.sp,lineHeight=21.sp)
-   if(detail.isNotEmpty())Text(detail,color=Muted,fontSize=13.sp,lineHeight=18.sp)
+  Text(title,Modifier.weight(1f),color=if(active)Sky else Ink,fontWeight=if(active)Bold else Medium,
+   fontSize=14.5.sp,lineHeight=20.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+  if(hint.isNotEmpty())Text(hint,color=Muted,fontSize=13.sp,lineHeight=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+  when{
+   active->Glyph(R.drawable.ic_check,Sky,19,"Выбрано")
+   opens->Glyph(R.drawable.ic_chevron_right,Quiet,17)
   }
-  if(active)Glyph(R.drawable.ic_check,Blue,21,"Выбрано")
-  if(opens)Glyph(R.drawable.ic_chevron_right,Quiet,17)
  }
 }
 
-@Composable private fun AccountRow(vm:Pocket){
- val model=vm.current
- val account=model?.accountSearch()
- val active=vm.search.service==SearchService.ModelAccount
- var confirm by remember{mutableStateOf(false)}
- if(active&&vm.search.resolve(model)==null){
-  Text("Поиск через ${vendor(vm.search.source).name} на паузе. Вернитесь к этому подключению или выберите другой сервис.",
-   Modifier.padding(14.dp),fontSize=14.sp,lineHeight=19.sp,color=Ink)
-  Rule()
- }
- if(account==null){
-  val chat=vendor("oauth-openai-codex")
-  val connected=chat.id in vm.accounts
-  SearchRow("ChatGPT",if(connected)"Выбрать модель ChatGPT для поиска через Codex" else "Подключить подписку через Codex",false,true,{Brand(chat,24)}){
-   if(connected)vm.pickModels(chat.id) else vm.prefsFor(chat)
+@Composable private fun SearchAccounts(vm:Pocket){
+ val accounts=vm.searchAccounts
+ val chat=vendor("oauth-openai-codex")
+ val connect=chat.id !in vm.accounts&&vm.current?.source !in loginBySource
+ if(accounts.isEmpty()&&!connect)return
+ var confirm by remember{mutableStateOf<AccountSearch?>(null)}
+ SettingGroup(Surface2){
+  accounts.forEachIndexed{i,account->
+   if(i>0)Rule()
+   val choice=SearchChoice(SearchService.ModelAccount,source=account.source)
+   val selected=vm.search==choice
+   val hint=if(account.plan||account.title.endsWith(" API"))"" else "API"
+   SearchRow(account.title,selected,hint=hint,icon={Brand(vendor(account.source),20)}){
+    if(account.plan||selected)vm.chooseSearch(choice) else confirm=account
+   }
   }
-  return
+  if(connect){
+   if(accounts.isNotEmpty())Rule()
+   SearchRow("ChatGPT",false,opens=true,hint="Подключить",icon={Brand(chat,20)}){vm.connectSearchChatGPT()}
+  }
  }
- val choice=SearchChoice(SearchService.ModelAccount,source=model.source)
- val detail=when{
-  model.source=="oauth-openai-codex"->"По подписке через Codex, без ключа OpenAI API"
-  account.plan->"В пределах лимитов подписки"
-  else->"Запросы оплачиваются по тарифу провайдера"
+ confirm?.takeIf{it in accounts}?.let{account->
+  Confirm("Искать через ${account.title}?","Провайдер может списывать деньги за поиск во всех чатах.","Использовать",{confirm=null}){
+   confirm=null
+   vm.chooseSearch(SearchChoice(SearchService.ModelAccount,source=account.source))
+  }
  }
- SearchRow(account.title,detail,vm.search==choice,icon={Brand(vendor(model.source),24)}){
-  if(account.plan||vm.search==choice)vm.chooseSearch(choice) else confirm=true
- }
- if(confirm)Confirm("Использовать ${account.title}?","За поиск провайдер может списать средства с баланса. При смене подключения поиск встанет на паузу.","Использовать",{confirm=false}){vm.chooseSearch(choice)}
 }
 
 @Composable internal fun SearchSheet(vm:Pocket){
@@ -95,42 +96,30 @@ import androidx.compose.ui.unit.*
    SearchEditor(vm,service,saving,{saving=it}){editor=null}
    return@Sheet
   }
-  Column(Modifier.verticalScroll(scroll)){
-   Text("Агент сам решает, когда искать. Выбранный сервис получает поисковые запросы из всех чатов.",
-    Modifier.padding(start=5.dp,end=5.dp,bottom=15.dp),color=Muted,fontSize=14.sp,lineHeight=20.sp)
+  Column(Modifier.verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(14.dp+RowGap)){
    val selected=vm.search.service
-   Group(Surface2){
+   SettingGroup(Surface2){
     val off=SearchService.Off
-    SearchRow(off.title,"",selected==off,icon={SearchLogo(off)}){vm.chooseSearch(SearchChoice())}
+    SearchRow(off.title,selected==off,icon={SearchLogo(off)}){vm.chooseSearch(SearchChoice())}
     Rule()
     val auto=SearchChoice(SearchService.Auto)
-    val now=auto.resolve(vm.current)!!
-    SearchRow("Авто",if(now.keyless)"Сейчас Exa без ключа. С подпиской доступен поиск модели." else "Сейчас ${now.title}. Без поддержки поиска в подписке используется Exa без ключа.",
-     selected==auto.service,icon={SearchLogo(auto.service)}){vm.chooseSearch(auto)}
-    Rule()
-    AccountRow(vm)
+    SearchRow(auto.service.title,selected==auto.service,icon={SearchLogo(auto.service)}){vm.chooseSearch(auto)}
    }
-   Section("Отдельный сервис")
-   Group(Surface2){
-    for(engine in SearchService.entries){
-     if(!engine.keyless&&engine.env==null)continue
-     if(engine!=SearchService.Exa)Rule()
+   SearchAccounts(vm)
+   SettingGroup(Surface2){
+    SearchService.entries.filter{it.keyless||it.env!=null}.forEachIndexed{i,engine->
+     if(i>0)Rule()
      val active=selected==engine
-     val detail=when{
-      active&&vm.search.full->"Ключ API · Сводки"
-      active&&vm.search.useKey->if(engine==SearchService.Exa)"Ключ API · Фрагменты" else "Ключ API"
-      active||engine.env==null->"Без ключа"
-      vm.vault.has(engine.vaultId)->"Ключ сохранён"
-      engine.keyless->"Без ключа или с ключом API"
-      else->"Нужен ключ API"
+     val hint=when{
+      active&&vm.search.useKey->if(vm.search.full)"Сводки" else "API"
+      !engine.keyless->"Ключ API"
+      else->""
      }
-     SearchRow(engine.title,detail,active,engine.env!=null,{SearchLogo(engine)}){
+     SearchRow(engine.title,active,engine.env!=null,hint,{SearchLogo(engine)}){
       if(engine.env==null)vm.chooseSearch(SearchChoice(engine)) else editor=engine
      }
     }
    }
-   Text("Изменения действуют со следующего запроса. Выключение поиска не блокирует интернет для команд и чтения ссылок.",
-    Modifier.padding(5.dp,15.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
   }
  }
 }
@@ -164,22 +153,15 @@ import androidx.compose.ui.unit.*
   if(service.keyless)ChoiceBar(listOf("Без ключа","Ключ API"),if(keyed)1 else 0){
    if(!saving){focus.clearFocus();keyed=it==1;error=""}
   }
-  if(!keyed){
-   Text("${service.title} ограничивает частоту запросов без ключа. Сохранённый ключ не используется.",color=Muted,fontSize=14.sp,lineHeight=20.sp)
-  }else{
+  if(keyed){
    Field(secret,if(saved)"••••••••  Сохранён" else "Введите ключ ${service.title}",R.drawable.ic_key_round,true){secret=it;error=""}
    if(service==SearchService.Exa){
     ChoiceBar(listOf("Фрагменты","Сводки"),if(full)1 else 0){if(!saving)full=it==1}
    }
    Text(when{
-    full->"Exa составляет краткое содержание страниц и берёт отдельную плату за каждую сводку."
-    service==SearchService.Exa->"Exa Lite возвращает фрагменты страниц. Поиск оплачивается по тарифу API без доплаты за сводки."
-    else->"Затраты и лимиты поиска определяет ваш тариф ${service.title}."
-   },color=Muted,fontSize=14.sp,lineHeight=20.sp)
-   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-    Glyph(R.drawable.ic_lock_keyhole,Mint,16)
-    Text("Ключ шифруется на устройстве",color=Muted,fontSize=13.sp)
-   }
+    full->"Exa берёт дополнительную плату за каждую сводку."
+    else->"Поиск оплачивается по тарифу ${service.title}."
+   },Modifier.padding(horizontal=5.dp),color=Muted,fontSize=13.sp,lineHeight=18.sp)
   }
   if(error.isNotEmpty())Text(error,color=Alarm,fontSize=14.sp)
   if(vm.busy&&keyed)Text("Измените ключ после завершения задачи.",color=Muted,fontSize=14.sp)

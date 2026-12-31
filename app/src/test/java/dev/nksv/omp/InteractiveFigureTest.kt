@@ -26,6 +26,7 @@ class InteractiveFigureTest {
  @Test fun fullScreenSvgRetainsItsAspectRatioAndEvents(){
   val markup="""<svg width="640px" height="360" onload="start()"><title>Орбита</title><circle cx="45" cy="50" r="20"/></svg>"""
   val result=figurePage(markup,true,0,1,2,false,svg=true) as FigurePage.Document
+  assertEquals(640f/360f,result.aspect)
   val svg=child(Jsoup.parse(result.html)).select("svg").single()
   assertEquals("0 0 640.0 360.0",svg.attr("viewBox"))
   assertEquals("start()",svg.attr("onload"))
@@ -115,5 +116,23 @@ class InteractiveFigureTest {
   val exact="<p>"+"я".repeat(figureSourceLimit-7)+"</p>"
   assertTrue(page(exact) is FigurePage.Document)
   assertTrue(page(exact+"!") is FigurePage.Invalid)
+ }
+
+ @Test fun frameMeasurementsStayBounded(){
+  for(text in listOf(null,"","640","pocket-height-NaN","pocket-height-0","pocket-height--44","pocket-height-640px","pocket-height-999999999999")){
+   assertNull(figureHeight(text))
+  }
+  assertEquals(88,figureHeight("pocket-height-5"))
+  assertEquals(420,figureHeight("pocket-height-420"))
+  assertEquals(960,figureHeight("pocket-height-50000"))
+ }
+
+ @Test fun svgUsesViewBoxForInlineHeight(){
+  fun ratio(box:String)=(figurePage("<svg viewBox='$box'></svg>",true,0,1,2,false,true) as FigurePage.Document).aspect
+  assertEquals(2f,ratio("-5 -5 200 100"))
+  assertEquals(0.5f,ratio("0,0,100,200"))
+  assertNull(ratio("0 0 100 0"))
+  assertNull(ratio("0 0 100 NaN"))
+  assertNull(ratio("0 0 Infinity 40"))
  }
 }
