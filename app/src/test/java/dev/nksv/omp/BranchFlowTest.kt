@@ -1,6 +1,11 @@
 package dev.nksv.omp
 
 import android.os.Looper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,25 +32,33 @@ class BranchFlowTest{
  private val chat=ThreadData(lines=listOf(Line("user","Привет"),Line("agent","Да")))
  private fun pocket()=Pocket(RuntimeEnvironment.getApplication()).apply{chats=listOf(chat);open(chat)}
 
+ @OptIn(ExperimentalCoroutinesApi::class)
  @Test fun switchingBeforeOrDuringConfirmationCannotSendIntoAnotherChat(){
-  val vm=pocket()
-  vm.updateDraft("Мой текст")
-  vm.forkChat(chat,chat.lines.last(),true)
-  val request=vm.pendingFork!!
-  check(vm.draft=="Мой текст"&&!vm.busy)
-  vm.newChat()
-  vm.confirmFork(request)
-  check(vm.pendingFork==null&&vm.draft.isEmpty()&&!vm.busy)
-  vm.open(chat)
-  vm.forkChat(chat,chat.lines.last(),true)
-  vm.confirmFork(vm.pendingFork!!)
-  vm.newChat()
-  val other=vm.active.id
-  vm.updateDraft("Другой текст")
-  waitFor{!vm.forking}
-  check(vm.active.id==other&&vm.draft=="Другой текст"&&!vm.busy)
-  vm.open(chat)
-  check(vm.draft=="Мой текст"&&vm.chats.none{it.parentId==chat.id})
+  // Main.immediate can finish a small fork before newChat runs. Queue
+  // the confirmation so this always exercises a switch while it is pending.
+  val main=StandardTestDispatcher()
+  Dispatchers.setMain(main)
+  try{
+   val vm=pocket()
+   vm.updateDraft("Мой текст")
+   vm.forkChat(chat,chat.lines.last(),true)
+   val request=vm.pendingFork!!
+   check(vm.draft=="Мой текст"&&!vm.busy)
+   vm.newChat()
+   vm.confirmFork(request)
+   check(vm.pendingFork==null&&vm.draft.isEmpty()&&!vm.busy)
+   vm.open(chat)
+   vm.forkChat(chat,chat.lines.last(),true)
+   vm.confirmFork(vm.pendingFork!!)
+   check(vm.forking)
+   vm.newChat()
+   val other=vm.active.id
+   vm.updateDraft("Другой текст")
+   waitFor{main.scheduler.runCurrent();!vm.forking}
+   check(vm.active.id==other&&vm.draft=="Другой текст"&&!vm.busy)
+   vm.open(chat)
+   check(vm.draft=="Мой текст"&&vm.chats.none{it.parentId==chat.id})
+  }finally{Dispatchers.resetMain()}
  }
 
  @Test fun deletingParentKeepsFilesUntilLastChildIsRemoved(){
