@@ -58,7 +58,18 @@ private fun frame(child:String,active:Boolean)=buildString(child.length+1536){
 
 private fun rgb(color:Int)="#"+(color and 0xffffff).toString(16).padStart(6,'0')
 
-internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:Int,dark:Boolean):FigurePage{
+// Only inspect a short heading for the card. Do not construct WebViews or parse
+// an entire document while scrolling through the transcript.
+internal fun figureTitle(source:String,kind:FigureKind):String{
+ val prefix=source.take(4096)
+ if(!prefix.contains("<title",true)&&!prefix.contains("<h1",true))return kind.title
+ val doc=Jsoup.parse(prefix)
+ val label=(doc.selectFirst("title")?:doc.selectFirst("h1"))?.text().orEmpty()
+ return label.filterNot{it.isISOControl()||it in '\u202a'..'\u202e'||it in '\u2066'..'\u2069'}
+  .trim().take(96).ifBlank{kind.title}
+}
+
+internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:Int,dark:Boolean,svg:Boolean=false):FigurePage{
  if(source.length>figureSourceLimit||source.count{it=='<'}>8192)return FigurePage.Invalid("Слишком большой объём HTML для запуска.")
  if(source.isBlank()||'\u0000' in source)return FigurePage.Invalid("Нужен HTML-код виджета.")
  val doc=Jsoup.parse(source)
@@ -67,6 +78,15 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
  doc.select("meta,link,base,iframe,frame,frameset,object,embed,applet,video,audio,source,track,input[type=file]").remove()
  doc.select("form").unwrap()
  val body=doc.body()
+ if(svg){
+  val root=body.children().firstOrNull{it.normalName()=="svg"}?:return FigurePage.Invalid("Нужна схема в теге <svg>.")
+  if(!root.hasAttr("viewBox")){
+   fun dimension(name:String)=root.attr(name).removeSuffix("px").toFloatOrNull()?.takeIf{it.isFinite()&&it>0}
+   val w=dimension("width")
+   val h=dimension("height")
+   if(w!=null&&h!=null)root.attr("viewBox","0 0 $w $h")
+  }
+ }
  val scripted=doc.select("script").any{it.data().isNotBlank()}||body.hasAttr("onload")
  if(!scripted&&body.children().isEmpty())return FigurePage.Invalid("Добавьте разметку HTML, а не только текст или код JavaScript.")
  if(!active){
@@ -87,6 +107,8 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
   }
  }
  val mode=if(dark)"dark" else "light"
+ val fit=if(svg)"html,body{height:100%;margin:0}body>svg{display:block;width:100%;height:100%}" else
+  ":where(img,svg,canvas):not([height]){height:auto}:where(pre,table){display:block;overflow-x:auto}"
  val freeze=if(active)"" else "*,*::before,*::after{animation-play-state:paused!important;transition:none!important}"
  val style="""
  :root{color-scheme:$mode;--bg:${rgb(panel)};--fg:${rgb(ink)};--accent:${rgb(accent)};accent-color:var(--accent);caret-color:var(--accent)}
@@ -97,6 +119,7 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
  :where(button,input[type=range],select){min-height:44px}
  :where(button){color:var(--accent);background:transparent;border:1px solid currentColor;border-radius:12px;padding:6px 14px}
  :where(:focus-visible){outline-color:var(--accent)}
+ $fit
  $freeze
  """
  doc.head().prepend(head(active,"'none'")+"<style>$style</style>")

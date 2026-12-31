@@ -150,38 +150,32 @@ fun summary(s:Step):String{
 }
 @Composable internal fun Markdown(s:String,running:Boolean,open:(String)->Unit){
  val parts=remember(s){replyBlocks(s)}
- var web=0
- parts.forEachIndexed{i,part->
-  val auto=if(part is ReplyBlock.Fence&&part.isWeb())web++<2 else false
-  ReplyPart(part,running&&i==parts.lastIndex,auto,open)
- }
+ parts.forEachIndexed{i,part->ReplyPart(part,running&&i==parts.lastIndex,open)}
 }
 
 @Composable internal fun MarkdownDocument(text:String){
  val parts=remember(text){replyBlocks(text)}
  LazyColumn(Modifier.widthIn(max=920.dp).fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  items(parts.size){i->ReplyPart(parts[i],false,true,null)}
+  items(parts.size){i->ReplyPart(parts[i],false,null)}
  }
 }
 
-private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equals("svg",true)
-
-@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,auto:Boolean,open:((String)->Unit)?){
+@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,open:((String)->Unit)?){
  when(part){
   is ReplyBlock.Fence->{
-   val interactive=open!=null&&part.language.equals("interactive",true)
+   val figure=part.figureKind(inChat=open!=null)
    val math=part.language.equals("math",true)||part.language.equals("latex",true)
    val chart=part.language.equals("chart",true)
    val data=if(chart&&part.closed)remember(part.source){readChart(part.source)} else null
    when{
-    live&&!part.closed&&(interactive||math||chart||part.isWeb())->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+    live&&!part.closed&&(figure!=null||math||chart)->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      Glyph(R.drawable.ic_activity,Sky,18)
-     Text(when{math->"Набираю формулу";chart->"Строю график";else->"Готовлю предпросмотр"},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
+     Text(when{math->"Набираю формулу";chart->"Строю график";else->"Готовлю визуализацию"},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
     }
-    part.closed&&interactive&&part.source.isNotBlank()->InteractiveFigure(part.source)
+    part.closed&&figure!=null&&part.source.isNotBlank()->InteractiveFigure(part.source,figure)
     part.closed&&math&&part.source.isNotBlank()->MathBlock(part.source)
     data!=null->ChartView(data)
-    part.closed&&part.isWeb()&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),auto)
+    part.closed&&open==null&&part.language.lowercase() in listOf("html","svg")&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),true)
     else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
    }
   }

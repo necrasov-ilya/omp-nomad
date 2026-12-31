@@ -4,9 +4,15 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.net.URLDecoder
 
-internal const val VisualInstructions="""OMP Pocket renders visuals inline. Choose the form that best explains this specific question. Use real data; label illustrative values. No file or tool is needed.
-For a custom interactive visual, put one self-contained HTML fragment or document inside a Markdown fence labelled interactive. Use responsive CSS, touch-friendly controls and inline vanilla JavaScript. The user starts it locally; redraw in place as inputs change. No external resources, network, storage, navigation or native APIs.
-For static content use Markdown, fenced svg with viewBox and currentColor, or fenced html with inline CSS. Static previews have no scripts. Write LaTeX as \(inline\) or \[display\] outside code. To open a project file, put [title](relative/path.ext) on its own line."""
+internal const val VisualInstructions="""OMP Pocket shows each visual as a card. Tapping Open runs it offline in a full-screen viewer. When a visual helps, give a short takeaway in the user's language, then one complete Markdown fence. No file/tool is needed. Use real data or explicitly label examples. Pick the simplest format:
+- chart for comparisons (bar), a trend (line, 2+ points) or parts of a whole (donut, <=12 nonnegative items). Supply JSON with matching labels and numeric values, up to 48 points. Example:
+```chart
+{"type":"bar","title":"Time by task","unit":"min","labels":["A","B"],"values":[5,8]}
+```
+For switchable scenarios replace values with "series":[{"name":"Before","values":[5,8]},{"name":"After","values":[3,6]}] (2–4 series, same labels and unit).
+- svg with viewBox and currentColor for diagrams. Use plain Markdown for tables.
+- interactive for a simulation, calculator or custom plot. Provide one self-contained HTML document with a short <title>, inline CSS and vanilla JavaScript. Show a meaningful initial result. Update it on input without reloading. Use labelled controls, units and a reset for complex interactions. Fit a 320px phone and landscape with fluid layout, 44px touch targets and CSS var(--bg), var(--fg), var(--accent) supplied by Pocket. Avoid fixed page heights. No external resources, imports, network, storage, navigation or native APIs.
+Write LaTeX as \(inline\) or \[display\] outside code. To open a project file, put [title](relative/path.ext) on its own line."""
 
 internal sealed interface ReplyBlock {
  data class Prose(val text:String):ReplyBlock
@@ -83,7 +89,21 @@ internal fun replyBlocks(text:String):List<ReplyBlock>{
  return result
 }
 
-internal data class ChartData(val type:String,val title:String,val unit:String,val labels:List<String>,val values:List<Double>)
+// An HTML example in a project README is a document, never a request to execute it.
+internal enum class FigureKind(val title:String){
+ Interactive("Интерактив"),Html("Страница HTML"),Svg("Схема SVG")
+}
+internal fun ReplyBlock.Fence.figureKind(inChat:Boolean):FigureKind?=if(!inChat)null else when(language.lowercase()){
+ "interactive"->FigureKind.Interactive
+ "html"->FigureKind.Html
+ "svg"->FigureKind.Svg
+ else->null
+}
+
+internal data class ChartSeries(val name:String,val points:List<Double>)
+internal data class ChartData(val type:String,val title:String,val unit:String,val labels:List<String>,val series:List<ChartSeries>,val index:Int=0){
+ val values get()=series[index].points
+}
 
 // Reject unknown shapes rather than inventing missing points or silently coercing text to zero.
 internal fun readChart(source:String):ChartData?{
@@ -92,11 +112,23 @@ internal fun readChart(source:String):ChartData?{
  val type=json.optString("type")
  if(type !in listOf("bar","line","donut"))return null
  val labels=json.optJSONArray("labels")?:return null
- val values=json.optJSONArray("values")?:return null
- val count=values.length()
- if(count!=labels.length()||count !in 1..48||type=="line"&&count<2||type=="donut"&&count>12)return null
+ val count=labels.length()
+ if(count !in 1..48||type=="line"&&count<2||type=="donut"&&count>12)return null
  val names=List(count){(labels.opt(it) as? String)?.trim()?.takeIf{it.length in 1..100}?:return null}
- val numbers=List(count){(values.opt(it) as? Number)?.toDouble()?.takeIf{it.isFinite()&&kotlin.math.abs(it)<=1e15}?:return null}
- if(type=="donut"&&(numbers.any{it<0}||numbers.none{it>0}))return null
- return ChartData(type,json.optString("title").trim().take(160),json.optString("unit").trim().take(24),names,numbers)
+ fun points(data:JSONObject):List<Double>?{
+  val values=data.optJSONArray("values")?.takeIf{it.length()==count}?:return null
+  val numbers=List(count){(values.opt(it) as? Number)?.toDouble()?.takeIf{it.isFinite()&&kotlin.math.abs(it)<=1e15}?:return null}
+  if(type=="donut"&&(numbers.any{it<0}||numbers.none{it>0}))return null
+  return numbers
+ }
+ val series=if(json.has("series")){
+  if(json.has("values"))return null
+  val sets=json.optJSONArray("series")?.takeIf{it.length() in 2..4}?:return null
+  List(sets.length()){
+   val data=sets.optJSONObject(it)?:return null
+   val name=(data.opt("name") as? String)?.trim()?.takeIf{it.length in 1..40}?:return null
+   ChartSeries(name,points(data)?:return null)
+  }.also{if(it.distinctBy{set->set.name}.size!=it.size)return null}
+ }else listOf(ChartSeries("",points(json)?:return null))
+ return ChartData(type,json.optString("title").trim().take(160),json.optString("unit").trim().take(24),names,series)
 }

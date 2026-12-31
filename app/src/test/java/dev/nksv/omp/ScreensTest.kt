@@ -439,6 +439,42 @@ class ScreensTest {
   ui.runOnIdle{check(vm.approval==Approval.Manual)}
  }
 
+ @Test fun regenerationAsksBeforeUsingDraftOrOpeningANewBranch(){
+  val vm=Pocket(ui.activity)
+  val model=Model("openai","test","GPT",thinking=listOf("low","medium","high"))
+  vm.models=listOf(model)
+  vm.accounts=setOf(model.source)
+  vm.select(model,"medium")
+  val ask=Line("user","Сравни три сборки по времени запуска. Покажи, что изменилось после оптимизации.")
+  val reply=Line("agent","""На холодном старте третья сборка открывается за 1,2 секунды. Это вдвое быстрее первой.
+
+```chart
+{"type":"bar","title":"Время запуска","unit":"с","labels":["Первая","Вторая","Третья"],"series":[{"name":"Холодный","values":[2.4,1.8,1.2]},{"name":"Повторный","values":[1.1,0.8,0.6]}]}
+```""",usage=ContextUsage(9630,65536))
+  vm.active=ThreadData(title="Время запуска",lines=listOf(ask,reply),model=model.key)
+  vm.chats=listOf(vm.active)
+  vm.updateDraft("А сколько занимает загрузка модели?")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Развернуть график").assertIsDisplayed()
+  save("ChartCard")
+  ui.onNodeWithContentDescription("Развернуть график").performClick()
+  ui.onNodeWithText("Повторный").performClick()
+  save("Chart",true)
+  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithContentDescription("Создать ответ заново").performClick()
+  ui.onNodeWithText("Повторить").assertIsDisplayed()
+  ui.onNodeWithText("Вставить в черновик").assertIsDisplayed()
+  save("Regenerate",true)
+  ui.onNodeWithText("Отмена").performClick()
+  ui.onNodeWithContentDescription("Создать ветку отсюда").performClick()
+  ui.onNodeWithText("Начать новую ветку?").assertIsDisplayed()
+  ui.onNodeWithText("Отмена").performClick()
+  ui.runOnIdle{
+   check(vm.draft=="А сколько занимает загрузка модели?"&&vm.chats.single()==vm.active)
+   check(vm.pendingFork==null&&vm.runs.isEmpty())
+  }
+ }
+
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)
