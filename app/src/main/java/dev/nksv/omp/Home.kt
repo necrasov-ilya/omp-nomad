@@ -82,7 +82,7 @@ import kotlin.math.*
  val systemVoice=rememberSystemVoice(vm)
  val dictate:()->Unit={keyboard?.hide();focus.clearFocus();vm.sheet=PocketSheet.Dictate}
  val importer:()->Unit={pick("*/*")}
- val visibleIme=WindowInsets.ime.getBottom(LocalDensity.current)>0
+ val expanded=vm.tab==Tabs.Chat&&vm.draftExpanded
  BackHandler(vm.panel!=PocketPanel.None||vm.tab!=Tabs.Chat||vm.fromProject){
   when{
    vm.panel!=PocketPanel.None->vm.panel=PocketPanel.None
@@ -92,14 +92,20 @@ import kotlin.math.*
   }
  }
  Surface(Modifier.fillMaxSize(),color=Ground){
- ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawer.isOpen||drawer.targetValue==DrawerValue.Open,close)}){
+ ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!expanded&&vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawer.isOpen||drawer.targetValue==DrawerValue.Open,close)}){
   PageBackground{
    // The appearance panel draws to the edge and reserves the last inset inside its scroll area.
    val safe=WindowInsets.safeDrawing
-   val bounds=if(vm.panel==PocketPanel.Appearance)safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top) else safe
+   val sides=safe.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top)
+   val bounds=when(vm.panel){
+    PocketPanel.Appearance->sides
+    PocketPanel.None->sides.union(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+    else->safe
+   }
+   if(vm.panel==PocketPanel.None&&vm.tab==Tabs.Chat&&!expanded)ChatBackground(vm)
    val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
    Box(Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
-    PocketScaffold(vm,!visibleIme&&vm.panel==PocketPanel.None,open){panel,tab->
+    PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab->
     when{
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)

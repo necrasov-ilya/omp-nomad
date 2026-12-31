@@ -26,10 +26,14 @@ internal fun ThreadData.branch(origin:String,at:Line,regenerate:Boolean):ForkReq
  return ForkRequest(origin,this,child,if(regenerate)lines[end] else null)
 }
 
-internal fun promptBody(text:String,files:List<Attachment>)=
- if(files.isEmpty())text else text+"\n\nФайлы проекта в рабочей папке\n"+files.joinToString("\n"){"• "+it.name}
+// Keep OMP's per-turn directives out of the editor and display text. A native
+// fork must compare against the original RPC message, including these words.
+internal fun promptBody(text:String,files:List<Attachment>,orchestrated:Boolean=false):String{
+ val body=if(files.isEmpty())text else text+"\n\nФайлы проекта в рабочей папке\n"+files.joinToString("\n"){"• "+it.name}
+ return if(orchestrated)"${MagicWord.Delegate.word} ${MagicWord.Deep.word}\n$body" else body
+}
 
-private fun Line.promptText()=requestParts().let{(text,files)->promptBody(text,files)}
+private fun Line.promptText()=requestParts().let{(text,files)->promptBody(text,files,orchestrated)}
 private fun JSONObject.promptText()=optJSONArray("content")?.objects{it}
  ?.filter{it.optString("type")=="text"}?.joinToString("\n"){it.optString("text")}?:optString("content")
 private fun JSONObject.answerText():String{

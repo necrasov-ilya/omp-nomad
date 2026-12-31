@@ -255,9 +255,13 @@ class ScreensTest {
   val track=ui.onNodeWithContentDescription("Уровень рассуждения")
   track.performTouchInput{swipeLeft()}
   ui.runOnIdle{check(vm.effort=="inherit")}
-  track.performTouchInput{click(centerRight)}
+  track.performTouchInput{click(androidx.compose.ui.geometry.Offset(width*.8f,center.y))}
   ui.runOnIdle{check(vm.effort=="xhigh"&&vm.current==m)}
   save("Effort")
+  ui.runOnIdle{vm.toggle("advanced",true)}
+  track.performTouchInput{click(centerRight)}
+  ui.runOnIdle{check(vm.orchestration)}
+  save("Orchestration")
   ui.onNodeWithContentDescription("Автоматически").performClick()
   ui.runOnIdle{check(vm.effort=="inherit")}
   ui.onNodeWithContentDescription("Выбрать модель").performClick()
@@ -513,10 +517,6 @@ class ScreensTest {
   }
  }
 
- @Test fun tour(){
-  val vm=Pocket(ui.activity)
-  vm.models=catalog(ui.activity)
-  check(vm.models.size>700)
  @Test fun pinnedProjectsOpenWithSharedSourcesAndSeparateChats(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(motion=Motion.OFF)}
@@ -546,6 +546,10 @@ class ScreensTest {
   ui.onNodeWithText("Чаты").performClick()
   ui.onNodeWithText("Верхняя Пышма").assertIsDisplayed()
  }
+ @Test fun tour(){
+  val vm=Pocket(ui.activity)
+  vm.models=catalog(ui.activity)
+  check(vm.models.size>700)
   ui.setContent { PocketTheme(vm.appearance){ Root(vm) } }
   ui.onNodeWithText("Мои проекты").assertIsDisplayed()
   save("Home")
@@ -564,6 +568,9 @@ class ScreensTest {
   ui.runOnIdle{vm.accounts=setOf("openai","anthropic")}
   ui.onNodeWithContentDescription("Настроить OpenAI").assertIsDisplayed()
   save("Accounts")
+  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.LIGHT)}}
+  save("ProvidersLight")
+  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.OLED)}}
   ui.runOnIdle{vm.accounts=emptySet()}
   ui.onNodeWithText("OpenCode").performClick()
   ui.onNodeWithText("Кредиты").performClick()
@@ -578,6 +585,7 @@ class ScreensTest {
   ui.onNodeWithText("Название проекта").performTextInput("Атлас")
   ui.onNodeWithText("Создать проект").performClick()
   ui.onNodeWithText("Атлас").assertIsDisplayed()
+  ui.onNodeWithText("Новый чат").performClick()
   ui.runOnIdle{
    val first=vm.active
    val folder=vm.home
@@ -585,7 +593,6 @@ class ScreensTest {
    vm.updateDraft("Первый")
    vm.newChat()
    check(vm.home==folder && vm.active.id!=first.id && vm.draft.isEmpty())
-  ui.onNodeWithText("Новый чат").performClick()
    vm.remove(first)
    check(vm.home==folder && file.readText()=="one")
    vm.newChat(null)
@@ -598,9 +605,6 @@ class ScreensTest {
   ui.onNodeWithText("Авто").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Automatic)}
   ui.onNodeWithText("Полный").performClick()
-  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.LIGHT)}}
-  save("ProvidersLight")
-  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.OLED)}}
   ui.onNodeWithText("Отмена").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Automatic)}
   ui.onNodeWithText("Полный").performClick()
@@ -752,7 +756,10 @@ class ScreensTest {
   save("LongDraft")
   expand.assertIsDisplayed().performClick()
   check(editor.fetchSemanticsNode().boundsInRoot.height>before.height)
-  check(send.getUnclippedBoundsInRoot().top==y)
+  check(send.getUnclippedBoundsInRoot().top>=y)
+  ui.runOnIdle{check(vm.draftExpanded)}
+  ui.onNodeWithContentDescription("Действия чата").assertDoesNotExist()
+  ui.onNodeWithContentDescription("Настройки").assertDoesNotExist()
   save("Expanded")
   ui.onNodeWithContentDescription("Свернуть поле ввода").performClick()
   ui.runOnIdle{check(vm.draft==text&&vm.attachments==files)}

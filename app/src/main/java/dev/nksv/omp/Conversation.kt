@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
@@ -29,15 +30,16 @@ import kotlin.math.*
  SubcomposeLayout(modifier.fillMaxWidth()){limits->
   val footer=subcompose("input"){Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){input(!follow&&vm.filter.isEmpty())}}
    .single().measure(limits.copy(minHeight=0))
-  val bottom=footer.height.toDp()
+  val hidden=vm.draftExpanded
+  val bottom=if(hidden)0.dp else footer.height.toDp()
   val page=subcompose("page"){
-   Box(Modifier.fillMaxSize()){
+   Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
     if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
     else key(vm.active.id){MessageThread(vm,bottom,follow){follow=it}}
    }
   }.single().measure(limits)
   layout(page.width,page.height){
-   page.place(0,0)
+   if(!hidden)page.place(0,0)
    footer.place(0,page.height-footer.height)
   }
  }

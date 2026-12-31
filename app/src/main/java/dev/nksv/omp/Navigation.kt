@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
@@ -45,7 +46,7 @@ internal val destinations=listOf(
 private val chatSlot=destinations.indexOfFirst{it.tab==Tabs.Chat}
 
 private val dockHeight=48.dp
-private val dockMargin=6.dp
+private val dockMargin=7.dp
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
 @Stable private class TabScrub {
@@ -67,9 +68,20 @@ private val dockMargin=6.dp
 @Composable internal fun PocketScaffold(vm:Pocket,showNav:Boolean,openHistory:()->Unit,body:@Composable (PocketPanel,Tabs)->Unit){
  val motion=LocalLook.current.motion==Motion.FULL
  val calm=LocalLook.current.motion==Motion.CALM
- val scrub=remember(showNav){TabScrub()}
+ // The keyboard and dock cover the same edge. Reserve their union, never their sum.
+ // Keep the dock at the bottom of the window as the IME slides over it.
+ val density=LocalDensity.current
+ val dockSpace=if(showNav)dockHeight+dockMargin*2 else 0.dp
+ val ime=WindowInsets.ime
+ val bars=WindowInsets.navigationBars
+ val dockFraction by remember(ime,bars,density,dockSpace){derivedStateOf{
+  val covered=(ime.getBottom(density)-bars.getBottom(density)).coerceAtLeast(0)
+  if(dockSpace==0.dp)0f else (1f-covered/with(density){dockSpace.toPx()}).coerceIn(0f,1f)
+ }}
+ val shown=dockFraction>0f
+ val scrub=remember(shown){TabScrub()}
  var pageSequence by remember{mutableIntStateOf(0)}
- var recent by remember(showNav,vm.tab,vm.sheet){mutableStateOf(false)}
+ var recent by remember(shown,vm.tab,vm.sheet){mutableStateOf(false)}
  val slot=destinations.indexOfFirst{it.tab==vm.tab}
  val tracking=motion&&scrub.preview>=0&&!recent
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
@@ -79,7 +91,9 @@ private val dockMargin=6.dp
   if(!motion)snap() else if(tracking)spring(.98f,1900f,.001f) else tween(160,easing=LinearOutSlowInEasing),label="page departure")
  Box(Modifier.fillMaxSize()){
   val route=vm.panel to vm.tab
-  val area=Modifier.fillMaxSize().padding(bottom=if(showNav)dockHeight+dockMargin*2 else 0.dp)
+  val area=Modifier.fillMaxSize().padding(bottom=dockSpace)
+   .consumeWindowInsets(PaddingValues(bottom=dockSpace))
+   .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
    .then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
    val shift=departure.value
    alpha=dim.value*(1f-abs(shift)*1.24f).coerceAtLeast(0f)
@@ -98,7 +112,7 @@ private val dockMargin=6.dp
      (fadeOut(tween(110))+slideOutHorizontally(tween(155)){-direction*it/(divisor*2)})
    },label="page"){(panel,tab)->body(panel,tab)}
   }
-  if(showNav){
+  if(shown){
    if(motion)androidx.compose.animation.AnimatedVisibility(tracking,modifier=Modifier.align(Alignment.Center),
     enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
     TabPreview(scrub,rtl)
@@ -106,7 +120,15 @@ private val dockMargin=6.dp
    val dismissLabel=stringResource(R.string.nav_close_recent)
    if(recent)Box(Modifier.matchParentSize().semantics{contentDescription=dismissLabel}
     .clickable(remember{MutableInteractionSource()},indication=null){recent=false})
-   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=360.dp).fillMaxWidth().padding(horizontal=24.dp,vertical=dockMargin)){
+   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=372.dp).fillMaxWidth()
+    .graphicsLayer{
+     alpha=if(motion||calm)dockFraction else 1f
+     if(motion){
+      translationY=(1f-dockFraction)*12.dp.toPx()
+      scaleX=.93f+.07f*dockFraction
+      scaleY=scaleX
+     }
+    }.padding(horizontal=22.dp,vertical=dockMargin)){
     val origin=TransformOrigin(.15f,1f)
     androidx.compose.animation.AnimatedVisibility(recent,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=dockHeight+dockMargin),
      enter=if(motion)fadeIn(tween(125))+scaleIn(spring(.84f,520f),.78f,origin)+slideInVertically(tween(185,easing=LinearOutSlowInEasing)){it/8} else EnterTransition.None,
@@ -197,7 +219,7 @@ private fun magnetic(x:Float):Float{
   val ink=Ink
   val track=surface.copy(alpha=if(Ground.luminance()<.5f).18f else .13f)
   val highlight=if(Ground.luminance()<.5f)ink.copy(alpha=.062f) else ink.copy(alpha=.045f)
-  Box(Modifier.align(Alignment.CenterStart).size(pill,36.dp).graphicsLayer{
+  Box(Modifier.align(Alignment.CenterStart).size(pill,38.dp).graphicsLayer{
    val gap=lead.value-tail.value
    val center=lead.value-.38f*gap
    val stretch=abs(gap).coerceAtMost(.56f)
@@ -304,7 +326,7 @@ private fun magnetic(x:Float):Float{
  val touch=animateFloatAsState(if(pressed&&motion)1f else 0f,if(motion)spring(.77f,810f) else snap(),label="glyph press")
  val ink=Blue
  val muted=lerp(Muted,Ink,.22f)
- Spacer(Modifier.size(21.dp).graphicsLayer{
+ Spacer(Modifier.size(22.5.dp).graphicsLayer{
   val near=1f-abs(position.value-index).coerceIn(0f,1f)
   val amount=lift.value*near
   val scale=1f+amount*.095f-touch.value*.052f

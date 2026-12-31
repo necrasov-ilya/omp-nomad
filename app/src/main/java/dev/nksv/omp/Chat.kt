@@ -44,46 +44,92 @@ import java.nio.file.Files
 import java.util.Locale
 import kotlin.math.*
 
+private val chatHeaderHeight=60.dp
+
+@Composable private fun hideHeader(vm:Pocket)=
+ vm.filtering&&LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+
+@Composable internal fun ChatBackground(vm:Pocket){
+ if(hideHeader(vm))return
+ val dark=Ground.luminance()<.5f
+ val look=LocalLook.current
+ val top=if(dark)Color.Black else Ground
+ val surface=when{
+  look.theme==ThemeMode.SAVER||look.highContrast->Ground
+  dark->lerp(Ground,Panel,.86f)
+  else->Panel
+ }
+ val start=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()+chatHeaderHeight
+ val radius=(29*look.corners.factor).dp
+ val shape=RoundedCornerShape(topStart=radius,topEnd=radius)
+ // The wallpaper continues through the chat. Only the corners reveal the header behind it.
+ val wallpaper=look.backdrop!=Backdrop.NONE
+ val edge=Ink.copy(alpha=if(dark).075f else .09f)
+ Box(Modifier.fillMaxSize().drawWithCache{
+  val y=start.toPx().coerceAtMost(size.height)
+  val r=min(radius.toPx(),size.width/2f)
+  val outline=Path().apply{
+   moveTo(0f,y+r)
+   if(r>0f)arcTo(Rect(0f,y,2*r,y+2*r),180f,90f,false)
+   lineTo(size.width-r,y)
+   if(r>0f)arcTo(Rect(size.width-2*r,y,size.width,y+2*r),270f,90f,false)
+  }
+  val cap=Path().apply{addPath(outline);lineTo(size.width,0f);lineTo(0f,0f);close()}
+  onDrawBehind{
+   drawPath(cap,top)
+   drawPath(outline,edge,style=Stroke(1.dp.toPx()))
+  }
+ }){
+  if(!wallpaper)Box(Modifier.matchParentSize().padding(top=start).background(surface,shape))
+ }
+}
+
 @Composable fun Chat(vm:Pocket,drawer:()->Unit,dictate:()->Unit){
- val searchOnly=vm.filtering&&LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+ val searchOnly=hideHeader(vm)
+ val expanded=vm.draftExpanded
+ val radius=if(expanded||searchOnly)0.dp else (29*LocalLook.current.corners.factor).dp
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  ChatLayout(vm){
-  if(!searchOnly)Row(Modifier.padding(13.dp,5.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+  if(!searchOnly&&!expanded)Row(Modifier.fillMaxWidth().height(chatHeaderHeight).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
    Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
    RunningChats(vm,Modifier.weight(1f))
-   Row(Modifier.pane(Surface2,24)){
-    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,48,20){vm.newChat()}
-    Box{
+   Row(horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
+    Box(Modifier.background(Surface2,RoundedCornerShape(24.dp,6.dp,6.dp,24.dp))){
+     Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,48,20){vm.newChat()}
+    }
+    Box(Modifier.background(Surface2,RoundedCornerShape(6.dp,24.dp,24.dp,6.dp))){
      Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,48,19){vm.sheet=PocketSheet.Menu}
      ChatMenu(vm)
     }
    }
   }
-  if(!searchOnly)vm.project?.let{project->
-   Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.projectPage=project.id;vm.tab=Tabs.Projects})
-    .padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-    Glyph(R.drawable.ic_folder,Sky,16)
-    Text(project.name,color=Sky,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
-    Glyph(R.drawable.ic_chevron_right,Muted,15)
-   }
-  }
-  if(vm.filtering)Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.weight(1f)){Field(vm.filter,"Найти сообщение",R.drawable.ic_search){vm.filter=it}}
-   TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
-  }
-  Conversation(vm,Modifier.weight(1f)){compact->
-   if(!searchOnly&&!vm.setup.ready){
-    val s=vm.setup
-    Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
-     if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
-     else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
-     Spacer(Modifier.width(9.dp))
-     Text(s.label,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-     if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
-     Glyph(R.drawable.ic_chevron_right,Quiet,15)
+  Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=radius,topEnd=radius))){
+   if(!searchOnly&&!expanded)vm.project?.let{project->
+    Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.openProject(project.id)})
+     .padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+     ProjectBadge(project,small=true)
+     Text(project.name,color=Sky,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
+     Glyph(R.drawable.ic_chevron_right,Muted,15)
     }
    }
-   if(!searchOnly)Composer(vm,dictate,compact=compact)
+   if(vm.filtering&&!expanded)Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+    Box(Modifier.weight(1f)){Field(vm.filter,"Найти сообщение",R.drawable.ic_search){vm.filter=it}}
+    TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
+   }
+   Conversation(vm,Modifier.weight(1f)){compact->
+    if(!searchOnly&&!expanded&&!vm.setup.ready){
+     val s=vm.setup
+     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
+      if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
+      else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
+      Spacer(Modifier.width(9.dp))
+      Text(s.label,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+      if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
+      Glyph(R.drawable.ic_chevron_right,Quiet,15)
+     }
+    }
+    if(!searchOnly||expanded)Composer(vm,dictate,compact=compact)
+   }
   }
  }
 }

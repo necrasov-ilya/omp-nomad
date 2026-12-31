@@ -168,15 +168,17 @@ data class ContextUsage(val tokens:Int,val contextWindow:Int){
   }
  }
 }
-data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thoughts:List<Thought> = emptyList(),val usage:ContextUsage?=null,val attachments:List<Attachment>?=null){
+data class Line(val who:String,val body:String="",val steps:List<Step> = emptyList(),val tokens:Int=0,val took:Long=0,val model:String="",val note:String="",val id:String=uuid(),val thoughts:List<Thought> = emptyList(),val usage:ContextUsage?=null,val attachments:List<Attachment>?=null,
+ val orchestrated:Boolean=false){
  fun asJson()=json("r" to who,"b" to body,"s" to JSONArray(steps.map{it.asJson()}),"t" to tokens,"d" to took,"m" to model,"e" to note,"id" to id,
   "contextUsage" to usage?.let{json("tokens" to it.tokens,"contextWindow" to it.contextWindow)},"attachments" to attachments?.asFiles(),
+  "orchestrated" to orchestrated.takeIf{it},
   "thoughts" to if(thoughts.isEmpty())null else JSONArray(thoughts.map{json("text" to it.text,"after" to it.after,"narration" to it.narration.takeIf{v->v})}))
  companion object {
   fun read(j:JSONObject):Line{
    val thoughts=if(j.has("thoughts"))j.optJSONArray("thoughts").objects{Thought(it.optString("text"),it.optInt("after",-1),it.optBoolean("narration"))}
     else listOfNotNull(j.optString("thinking").takeIf{it.isNotBlank()}?.let{Thought(it,-1)})
-   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id").ifBlank(::uuid),thoughts,j.optJSONObject("contextUsage")?.let(ContextUsage::read),j.optJSONArray("attachments")?.readFiles())
+   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id").ifBlank(::uuid),thoughts,j.optJSONObject("contextUsage")?.let(ContextUsage::read),j.optJSONArray("attachments")?.readFiles(),j.optBoolean("orchestrated"))
   }
  }
 }

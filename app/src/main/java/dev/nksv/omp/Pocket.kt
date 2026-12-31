@@ -88,6 +88,9 @@ class Pocket(val ctx:Context){
  var recent by mutableStateOf(prefs.getString("recent","").orEmpty().split('\n').filter{it.isNotBlank()})
  var chosen by mutableStateOf(prefs.getString("chosen","").orEmpty())
  var effort by mutableStateOf(prefs.getString("effort","inherit").orEmpty())
+ internal var draftExpanded by mutableStateOf(false)
+ // Applies to the next prompt only. Never persist as a provider thinking level.
+ internal var orchestration by mutableStateOf(false)
  var editing by mutableStateOf(prefs.getBoolean("editing",true))
  var approval by mutableStateOf(Approval.entries.find{it.mode==prefs.getString("approval",null)}?:Approval.Manual);private set
  var showThinking by mutableStateOf(prefs.getBoolean("thinking",false))
@@ -285,6 +288,7 @@ class Pocket(val ctx:Context){
  }
  fun select(m:Model,lvl:String){
   if(activeBusy){toast("Дождитесь окончания задачи в этом чате");return}
+  orchestration=false
   chosen=m.key;effort=lvl
   recent=(listOf(m.key)+recent).distinct().take(12)
   prefs.edit().putString("chosen",chosen).putString("effort",lvl).putString("recent",recent.joinToString("\n")).apply()
@@ -306,6 +310,7 @@ class Pocket(val ctx:Context){
   draftJob=scope.launch{delay(DraftDelayMs);draftJob=null;saveDraft()}
  }
  private fun readDraft(){
+  draftExpanded=false;orchestration=false
   draft=prefs.getString("draft."+active.id,"").orEmpty()
   draftFiles=prefs.draftAttachments(active.id)
  }
@@ -454,6 +459,7 @@ class Pocket(val ctx:Context){
     open(child)
     if(!native)toast("История восстановлена по сообщениям без служебного журнала OMP")
     if(retry!=null){
+     orchestration=request.retry.orchestrated
      draft=retry.first
      draftFiles=retry.second
      saveDraft()
@@ -517,6 +523,7 @@ class Pocket(val ctx:Context){
  }
  private fun resetActive(projectId:String?){
   fromProject=false;projectMic=null
+  draftExpanded=false;orchestration=false
   draftJob?.cancel();draftJob=null
   prefs.edit().storeDraft(active.id,"",emptyList()).apply()
   draft="";draftFiles=emptyList()
@@ -748,11 +755,14 @@ class Pocket(val ctx:Context){
    return
   }
   if(!setup.ready){if(setup.error.isNotBlank())sheet=PocketSheet.Runtime else toast("Подождите, пока среда запустится");return}
+  // Slash commands must stay at the start of the message for the RPC parser.
+  val delegate=orchestration&&!text.startsWith('/')
+  if(delegate)orchestrationIssue?.let{toast(it);return}
   val a=attachments;val original=draft
   val shown=requestBody(text,a)
   val row=Line("agent",model=model.name)
   val chat=active.copy(title=if(active.lines.isEmpty()&&active.title in listOf("","Файлы проекта","Черновик"))shown.lines().first().take(58) else active.pretty,
-   lines=active.lines+Line("user",shown,attachments=a)+row,time=System.currentTimeMillis(),running=true,model=model.key,level=effort)
+   lines=active.lines+Line("user",shown,attachments=a,orchestrated=delegate)+row,time=System.currentTimeMillis(),running=true,model=model.key,level=effort)
   if(!busy)try{
    ctx.startForegroundService(Intent(ctx,RunService::class.java))
   }catch(e:IllegalStateException){
@@ -765,6 +775,7 @@ class Pocket(val ctx:Context){
   val run=LiveRun(chat,slot,model)
   filtering=false;filter=""
   runs[chat.id]=run
+  draftExpanded=false;orchestration=false
   replace(chat);draft="";draftFiles=emptyList();saveDraft();goBottom++
   val access=Access(editing,approval,advancedTools,nativeMemory,search.resolve(model))
   val options=features.optionsFor(chat.workspaceId,access.editing,chat.projectId?.let{File(engine.workspace,it)})
@@ -778,7 +789,7 @@ class Pocket(val ctx:Context){
     withContext(Dispatchers.IO){
      val v=vendor(model.source)
      keys=sessionKeys(v,access.search,vault::read)
-     val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId)))
+     val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId),delegate))
      engine.withRunHome{home->
       val config=Connection(v,model,chat.level,keys,access,server,customIds,options(home),customLimits)
       var last=0L
@@ -870,9 +881,9 @@ class Pocket(val ctx:Context){
  }
 }
 
-private fun Pocket.makePrompt(text:String,files:List<Attachment>,model:Model,folder:File):JSONObject{
+private fun Pocket.makePrompt(text:String,files:List<Attachment>,model:Model,folder:File,orchestrated:Boolean=false):JSONObject{
  for(a in files)check(safeProjectEntry(folder,File(folder,a.name))){ctx.getString(R.string.draft_file_missing,a.name)}
- val body=promptBody(text,files)
+ val body=promptBody(text,files,orchestrated)
  val obj=json("id" to "turn","type" to "prompt","message" to body)
  if(model.vision)obj.addPreviews(folder,files)
  return obj

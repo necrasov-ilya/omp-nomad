@@ -38,16 +38,40 @@ import kotlin.math.*
 @Composable private fun pressScale(pressed:Boolean)=animateFloatAsState(
  if(pressed).86f else 1f,if(LocalMotion.current)spring(.78f,1050f) else snap(),label="press")
 
-internal data class SendChoice(val mode:Delivery=Delivery.Steer,val effort:String?=null){
- val label get()=effort?.let{levels.getValue(it)}?:mode.label
+internal data class SendChoice(val mode:Delivery=Delivery.Steer,val effort:String?=null,val orchestration:Boolean=false){
+ val intelligence get()=effort!=null||orchestration
+ val label get()=if(orchestration)"Orchestration" else effort?.let{levels.getValue(it)}?:mode.label
 }
 
 internal fun sendChoices(running:Boolean,model:Model?):List<SendChoice>{
  if(running)return Delivery.entries.map{SendChoice(it)}
- val available=model?.efforts.orEmpty()
- if(available.size<2)return emptyList()
- // Some providers enumerate reasoning levels in descending or arbitrary order.
- return levels.keys.filter{it in available}.map{SendChoice(effort=it)}
+ val available=model?.efforts?:return emptyList()
+ // Orchestration uses OMP tools, including with models that have no effort slider.
+ return levels.keys.filter{it in available}.map{SendChoice(effort=it)}+SendChoice(orchestration=true)
+}
+
+internal val Pocket.orchestrationIssue:String?
+ get()=when{
+  !editing->"Включите «Изменения и команды»"
+  !advancedTools->"Включите «Субагенты и JavaScript»"
+  !features.prefs.magic->"Включите магические слова"
+  MagicWord.Delegate.key in features.prefs.disabled->"Включите orchestrate в магических словах"
+  MagicWord.Deep.key in features.prefs.disabled->"Включите ultrathink в магических словах"
+  else->null
+ }
+
+// Both pickers use the same permission gate. A disabled option never sends a
+// normal request in its place or updates access settings on the user's behalf.
+internal fun Pocket.chooseReasoning(model:Model,choice:SendChoice):Boolean{
+ if(activeBusy||current!=model||model.source !in accounts)return false
+ if(choice.orchestration){
+  orchestrationIssue?.let{toast(it);return false}
+  orchestration=true
+ }else{
+  val level=choice.effort?.takeIf{it in model.efforts}?:return false
+  if(effort!=level)select(model,level) else orchestration=false
+ }
+ return true
 }
 
 internal fun deliveryAt(x:Float,up:Float):Delivery?=when{
@@ -60,7 +84,7 @@ internal fun deliveryAt(x:Float,up:Float):Delivery?=when{
 // One coordinate system for the drawing and the gesture. Keep both modes
 // reachable above an open keyboard; the origin is always the cancel target.
 internal class SendMenu(val anchor:Offset,roomDp:Float,val choices:List<SendChoice>){
- val intelligence=choices[0].effort!=null
+ val intelligence=choices[0].intelligence
  val title=if(intelligence)"Интеллект" else "Отправка"
  val showTitle=intelligence&&roomDp>=42+32*(choices.size+.5f)
  private val room=roomDp-if(showTitle)42f else 2f
@@ -93,9 +117,9 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  val send by rememberUpdatedState<(SendChoice)->Unit>{choice->
   if(vm!=null&&(vm.activeRun!==run||vm.sheet!=PocketSheet.None))return@rememberUpdatedState
-  if(choice.effort!=null){
-   if(vm==null||model==null||vm.activeBusy||vm.current!=model||choice.effort !in model.efforts)return@rememberUpdatedState
-   if(choice.effort!=vm.effort)vm.select(model,choice.effort)
+  if(choice.intelligence&&(vm==null||model==null||!vm.chooseReasoning(model,choice))){
+   pulse(Pulse.Cancel)
+   return@rememberUpdatedState
   }
   pulse(Pulse.Send)
   submit(choice.mode)
@@ -154,8 +178,8 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
    role=Role.Button
    contentDescription=label
    onClick(if(run==null)label else Delivery.Steer.label){send(SendChoice());true}
-   customActions=options.filter{it.mode!=Delivery.Steer||it.effort!=null}.map{
-    val action=if(it.effort==null)it.label else "Отправить · "+it.label
+   customActions=options.filter{it.mode!=Delivery.Steer||it.intelligence}.map{
+    val action=if(it.intelligence)"Отправить · "+it.label else it.label
     CustomAccessibilityAction(action){send(it);true}
    }
   }.onKeyEvent{
@@ -185,8 +209,11 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
   val left=with(LocalDensity.current){at.x.toDp()}
   val width=(if(rtl)maxWidth-left else left)+rail/2
   val top=with(LocalDensity.current){at.y.toDp()}-menu.lift(menu.choices.lastIndex).dp
-  if(menu.showTitle)Text(menu.title,Modifier.align(Alignment.TopCenter).offset(y=top-rail/2-36.dp),
-   color=ink,fontWeight=Medium,fontSize=17.sp,maxLines=1)
+  if(menu.showTitle){
+   val orchestration=menu.choices.getOrNull(picker.selected)?.orchestration==true
+   Text(if(orchestration)"Расходует лимит быстрее" else menu.title,Modifier.align(Alignment.TopCenter).offset(y=top-rail/2-36.dp),
+    color=if(orchestration)Muted else ink,fontWeight=Medium,fontSize=if(orchestration)14.sp else 17.sp,maxLines=1)
+  }
   Canvas(Modifier.matchParentSize()){
    val half=rail.toPx()/2
    drawRoundRect(panel,Offset(at.x-half,top.toPx()-half),
@@ -216,9 +243,11 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
     Box(Modifier.size(rail),contentAlignment=Alignment.Center){
      Canvas(Modifier.matchParentSize()){
       val radius=minOf(15.dp.toPx(),size.width*.42f)
-      drawCircle(if(active)accent else ink,4.dp.toPx()+(radius-4.dp.toPx())*level.value)
+      val r=4.dp.toPx()+(radius-4.dp.toPx())*level.value
+      if(choice.orchestration)drawCircle(orchestrationBrush(size.width),r)
+      else drawCircle(if(active)accent else ink,r)
      }
-     if(active&&menu.pitch>=22)Glyph(R.drawable.ic_arrow_up,OnBlue,minOf(17,(menu.pitch*.55f).toInt()))
+     if(active&&menu.pitch>=22)Glyph(R.drawable.ic_arrow_up,if(choice.orchestration)Color.White else OnBlue,minOf(17,(menu.pitch*.55f).toInt()))
     }
    }
   }
