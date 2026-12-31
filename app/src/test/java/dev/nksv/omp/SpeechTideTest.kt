@@ -64,7 +64,7 @@ class SpeechTideTest{
   check(motion.opacity==0f)
  }
 
- @Test fun voiceMovesPixelsUpFromTheBottomAndClearOfTheTranscript(){
+ @Test fun speechLightsUpHigherRowsOfTheSameGridAndLeavesTheTranscriptClear(){
   val w=740
   val h=188
   val tide=PixelTide(Size(w.toFloat(),h.toFloat()),2f,h.toFloat(),Color.Magenta,Color.Cyan,true,false,true)
@@ -85,6 +85,21 @@ class SpeechTideTest{
   check(quiet.brightPixelsAbove(h-40)==0)
   check(loud.brightPixelsAbove(h-40)>w)
   check(loud.brightPixelsAbove(70)==0)
+  // At 2x density every 8px cell has a square in its centre. Outside
+  // those squares speech must never draw an extra line, ridge or glow.
+  val dx=w/93f
+  val dy=h/24f
+  var risen=0
+  for(y in 0 until h)for(x in 0 until w){
+   val before=quiet.getPixel(x,y)
+   val after=loud.getPixel(x,y)
+   if(before==after)continue
+   val cx=kotlin.math.abs((x+.5f)%dx-dx*.5f)
+   val cy=kotlin.math.abs((h-y-.5f)%dy-dy*.5f)
+   check(cx<2.8f&&cy<2.8f){"Voice pixel outside grid at $x,$y"}
+   if(y<h-40&&after ushr 24>before ushr 24)risen++
+  }
+  check(risen>w)
   quiet.recycle()
   loud.recycle()
  }

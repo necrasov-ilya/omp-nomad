@@ -1,7 +1,5 @@
 package dev.nksv.omp
 
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.ComposeShader
@@ -9,7 +7,6 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
-import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.animation.fadeIn
@@ -187,18 +184,22 @@ internal class LightMotion(initialFocus:Float){
  Spacer(modifier.then(layer).windowInsetsPadding(bars).height(height))
 }
 
-// The immutable mask contains the glow and a complete, ragged pixel grid.
-// Two moving shaders sample it. No per-cell work, blur or bitmap uploads on frames.
+// Fixed cells, including during dictation. Each cell has its own phase and
+// sensitivity. All animation is a change of light, never a displaced vertex.
 internal class PixelTide(
- size:Size,private val density:Float,body:Float,accent:Color,partner:Color,private val dark:Boolean,mono:Boolean,private val inside:Boolean
+ size:Size,density:Float,private val body:Float,accent:Color,partner:Color,dark:Boolean,mono:Boolean,private val inside:Boolean
 ){
  private val w=size.width
  private val h=size.height
- private val inset=(h-body).coerceAtLeast(0f)
- private var voice:SpeechTide?=null
- private val paint=Paint(Paint.FILTER_BITMAP_FLAG)
+ private val pitch=maxOf(4f*density,w/124f,h/56f)
+ private val columns=ceil(w/pitch).toInt().coerceAtLeast(1)
+ private val rows=ceil(h/pitch).toInt().coerceAtLeast(1)
+ private val cells=columns*rows
+ private val dx=w/columns
+ private val dy=h/rows
+ private val pen=Paint(0).apply{strokeCap=Paint.Cap.SQUARE;strokeWidth=min(dx,dy)*.56f}
  private val shift=Matrix()
- private val opacity=(if(dark)1f else .72f)*(if(mono).52f else 1f)
+ private val opacity=(if(dark)1f else .77f)*(if(mono).64f else 1f)
  private val colors=if(mono)listOf(accent,accent) else run{
   val hue=FloatArray(3)
   AndroidColor.colorToHSV(accent.toArgb(),hue)
@@ -207,85 +208,105 @@ internal class PixelTide(
  }
  private val shader=LinearGradient(0f,0f,w*.96f,-w*.16f,
   IntArray(colors.size){colors[it].toArgb()},null,Shader.TileMode.REPEAT)
- private val spot=RadialGradient(0f,0f,1f,lerp(accent,Color.White,if(dark).34f else .05f).toArgb(),
-  android.graphics.Color.TRANSPARENT,Shader.TileMode.CLAMP)
- private val spectrum:ComposeShader
- private val focus:ComposeShader
+ private val haze=ComposeShader(LinearGradient(0f,0f,0f,h,
+  intArrayOf(0,0,AndroidColor.BLACK),floatArrayOf(0f,.38f,1f),Shader.TileMode.CLAMP),shader,PorterDuff.Mode.SRC_IN)
  private val span=if(inside)w else (min(w,372f*density)-44f*density).coerceAtLeast(0f)
+ private val seed=FloatArray(cells)
+ private val sine=FloatArray(cells)
+ private val cosine=FloatArray(cells)
+ private val attenuation=FloatArray(cells)
+ private val levels=IntArray(cells)
+ private val visibleRows=IntArray(columns)
+ private val offsets=IntArray(25)
+ private val xy=FloatArray(cells*2)
+ private val inset=(h-body).coerceAtLeast(0f)
  init{
-  val pitch=maxOf(3.1f*density,w/158f,h/72f)
-  val columns=ceil(w/pitch).toInt()
-  val rows=ceil(h/pitch).toInt()
-  val tile=4
-  val width=columns*tile
-  val pixels=IntArray(width*rows*tile)
   val random=Random(741)
-  val threeButtons=inset>=36f*density
-  for(col in 0 until columns){
-   val u=(col+.5f)/columns
-   val a=sin(u*8.6f)
-   val b=cos(u*12.7f)
-   val crest=.42f+.095f*a+.075f*b
-   val foot=.12f+.076f*cos(u*9.4f)
-   val reflection=if(threeButtons).64f else .46f*(1f-abs(u-.5f)*4f).coerceAtLeast(0f)
-   for(row in 0 until rows){
-    val v=(row+.5f)/rows
-    val haze=(1f-abs(v-crest)/.48f).coerceAtLeast(0f)
-    val core=(1f-abs(v-foot)/.32f).coerceAtLeast(0f)
-    val fade=(1f-v).pow(1.48f)
-    val safe=if(inset==0f)1f else 1f-reflection*(1f-abs(v*h-inset*.5f)/(inset*.5f)).coerceAtLeast(0f)
-    val bodyLight=(.08f+.16f*haze+.20f*core)*fade*safe
-    val cell=(.16f+.84f*random.nextFloat())*(.32f+.55f*haze+.33f*core)*fade*safe
-    val start=col*tile+(rows-row-1)*tile*width
-    val hazeAlpha=(255*bodyLight).roundToInt() shl 24
-    val dotAlpha=(255*(bodyLight+cell*(1f-bodyLight))).roundToInt().coerceIn(0,255) shl 24
-    for(i in 0 until tile){
-     val base=start+i*width
-     val mid=if(i==1||i==2)dotAlpha else hazeAlpha
-     pixels[base]=hazeAlpha
-     pixels[base+1]=mid
-     pixels[base+2]=mid
-     pixels[base+3]=hazeAlpha
-    }
-   }
+  for(i in 0 until cells){
+   val u=(i/rows+.5f)/columns
+   val v=(i%rows+.5f)/rows
+   val phase=random.nextFloat()*2f*PI.toFloat()
+   // Pre-scale the random base and both terms of sin(phase + time).
+   seed[i]=.55f*random.nextFloat()+.225f
+   sine[i]=.225f*sin(phase)
+   cosine[i]=.225f*cos(phase)
+   // Keep the system gesture handle and three-button controls readable.
+   val cover=if(inset>=36f*density).76f else .52f*(1f-abs(u-.5f)*4f).coerceAtLeast(0f)
+   attenuation[i]=if(inset==0f)1f else 1f-cover*(1f-abs(v*h-inset*.5f)/(inset*.5f)).coerceAtLeast(0f)
   }
-  val mask=Bitmap.createBitmap(pixels,width,rows*tile,Bitmap.Config.ARGB_8888)
-  mask.prepareToDraw()
-  val texture=BitmapShader(mask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
-  shift.setScale(w/mask.width,h/mask.height)
-  texture.setLocalMatrix(shift)
-  spectrum=ComposeShader(texture,shader,PorterDuff.Mode.SRC_IN)
-  focus=ComposeShader(texture,spot,PorterDuff.Mode.SRC_IN)
+ }
+
+ private fun ease(x:Float):Float{
+  val t=x.coerceIn(0f,1f)
+  return t*t*(3f-2f*t)
  }
 
  fun draw(canvas:AndroidCanvas,position:Float,phase:Float,energy:Float,speech:SpeechMotion?=null){
-  val bed=opacity*(1f-(speech?.opacity?:0f)*(if(inside).68f else .26f))
   val t=phase*2f*PI.toFloat()
-  // One period of the gradient projected onto the horizontal axis.
+  val voice=speech?.opacity?:0f
   shift.setTranslate(phase*w*(.96f+.16f*.16f/.96f),sin(t)*h*.13f)
   shader.setLocalMatrix(shift)
-  paint.shader=spectrum
-  paint.alpha=((if(inside)98+146*energy else 178+77*energy)*bed).roundToInt()
-  canvas.drawRect(0f,0f,w,h,paint)
-  // The travelling crest takes over from the navigation spotlight.
-  val spotAlpha=((if(inside)24+136*energy else 80+96*energy)*bed*(1f-(speech?.opacity?:0f))).roundToInt()
-  if(spotAlpha>0){
-   val x=w*.5f+(position-.5f)*span
-   val drift=if(inside).28f else .04f
-   val cx=x+w*drift*sin(t)
-   val cy=h*(.84f-.23f*energy)
-   val rx=w*(.27f+.15f*energy)
-   val ry=h*(.65f+.43f*energy)
-   shift.setScale(rx,ry)
-   shift.postTranslate(cx,cy)
-   spot.setLocalMatrix(shift)
-   paint.shader=focus
-   paint.alpha=spotAlpha
-   canvas.drawRect(max(0f,cx-rx),max(0f,cy-ry),min(w,cx+rx),min(h,cy+ry),paint)
+  // Low, diffuse colour at the bottom. Speech only changes the dots below.
+  pen.shader=haze
+  pen.alpha=((if(inside)24f else 44f)*opacity).roundToInt()
+  canvas.drawRect(0f,h*.38f,w,h,pen)
+  val focus=.5f+(position-.5f)*span/w
+  val twinkle=sin(t*2f)
+  val glow=cos(t*2f)
+  val light=if(inside).18f else .6f
+  val mix=if(inside)voice else voice*.76f
+  offsets.fill(0)
+  for(col in 0 until columns){
+   val u=(col+.5f)/columns
+   val local=ease(1f-abs(u-focus)/(.34f+.12f*energy))
+   val drift=.5f+.31f*sin(u*8.6f+t)+.19f*cos(u*13f-2f*t)
+   val height=.44f+.34f*drift+.11f*local+.09f*energy
+   val gain=light*(.63f+.24f*local+.17f*drift+.35f*energy)
+   val breath=if(voice>0f&&speech!=null)speech.crest(u,echo=!inside) else 0f
+   val reach=if(inside).10f+.50f*breath else (inset+body*(.14f+.53f*breath))/h
+   val strength=if(inside).82f+.18f*breath else .65f+.22f*breath
+   val n=if(voice>0f)rows else min(rows,ceil(height*rows).toInt())
+   visibleRows[col]=n
+   for(row in 0 until n){
+    val i=col*rows+row
+    val v=(row+.5f)/rows
+    // Independent, continuous fades instead of a new random sample per frame.
+    val grain=seed[i]+twinkle*cosine[i]+glow*sine[i]
+    val ambient=gain*ease((height-v)*1.7f)*(.12f+.88f*grain)
+    val speaking=if(voice==0f)0f else {
+     val mask=ease(.5f+(reach-v)*5.5f+(grain-.5f)*1.6f)
+     strength*mask*ease((grain-.08f)*1.18f)
+    }
+    val alpha=(ambient*(1f-mix)+speaking*mix)*attenuation[i]
+    val bucket=(alpha*offsets.lastIndex).roundToInt().coerceIn(0,offsets.lastIndex)
+    levels[i]=bucket
+    offsets[bucket]+=2
+   }
   }
-  if(speech!=null&&speech.opacity>0f){
-   val tide=voice?:SpeechTide(w,h,density,inset,inside,dark).also{voice=it}
-   tide.draw(canvas,shader,speech,opacity)
+  // Counting sort into one shared point buffer. A bounded number of draw calls,
+  // no bitmap updates or per-pixel allocation on a frame.
+  var end=0
+  for(i in 1..offsets.lastIndex){end+=offsets[i];offsets[i]=end}
+  for(col in 0 until columns){
+   val x=(col+.5f)*dx
+   for(row in 0 until visibleRows[col]){
+    val i=col*rows+row
+    val bucket=levels[i]
+    if(bucket==0)continue
+    val j=offsets[bucket]-2
+    offsets[bucket]=j
+    xy[j]=x
+    xy[j+1]=h-(row+.5f)*dy
+   }
+  }
+  pen.shader=shader
+  for(i in offsets.lastIndex downTo 1){
+   val start=offsets[i]
+   if(end>start){
+    pen.alpha=(255f*opacity*i/offsets.lastIndex).roundToInt()
+    canvas.drawPoints(xy,start,end-start,pen)
+    end=start
+   }
   }
  }
 }

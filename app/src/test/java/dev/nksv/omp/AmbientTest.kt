@@ -111,6 +111,36 @@ class AmbientTest {
   }
  }
 
+ @Test fun previewExtendsUnderBothRoundedCornersOfTheTabSheet(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.OFF,theme=ThemeMode.OLED)}
+  ui.setContent{PocketTheme(vm.appearance){AppearancePanel(vm)}}
+  fun frame()=ui.runOnIdle{
+   val view=ui.activity.window.decorView
+   Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888).also{view.draw(Canvas(it))}
+  }
+  for(shape in Corners.entries){
+   ui.runOnIdle{vm.appearance.update{copy(ambient=true,corners=shape)}}
+   val sample=ui.onNodeWithContentDescription("Пример чата, размер текста 100 %").fetchSemanticsNode().boundsInWindow
+   val on=frame()
+   ui.runOnIdle{vm.appearance.update{copy(ambient=false)}}
+   val off=frame()
+   val y=sample.bottom.roundToInt()
+   val left=sample.left.roundToInt()
+   val right=sample.right.roundToInt()-1
+   // The centre is covered by the sheet. Both outer edges must keep
+   // showing the preview below the seam, including on an OLED background.
+   for(edge in listOf(left,right)){
+    for(d in 0..(12*shape.factor).toInt()){
+     check(on.getPixel(edge,y+d)!=off.getPixel(edge,y+d)){"Missing preview at $edge, $d ($shape)"}
+    }
+   }
+   check(on.getPixel(on.width/2,y+2)==off.getPixel(on.width/2,y+2))
+   on.recycle()
+   off.recycle()
+  }
+ }
+
  @Test fun changingPaletteOnlyChangesColours(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{
