@@ -172,16 +172,14 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  @Composable fun controls(){
   val transition=Modifier.fillMaxWidth().graphicsLayer{
    alpha=if(recording).65f+.35f*enter.value else 1f-.4f*enter.value
-   translationY=-enter.value*5.dp.toPx()
   }
   if(recording){Box(transition){VoiceBar(voice,run,vm)};return}
   Row(transition,verticalAlignment=Alignment.CenterVertically){
    val full=vm.editing&&vm.approval==Approval.Full
    val anchor=LocalAddAnchor.current
-   val disc=Ink.copy(.085f).compositeOver(Surface2)
    Box(Modifier.size(48.dp).onGloballyPositioned{anchor.button=IntRect(it.positionInRoot().round(),it.size)},contentAlignment=Alignment.Center){
     InputButton(R.drawable.ic_plus,stringResource(if(full)R.string.add_full_access else R.string.add_action),
-     20,bg=disc,tint=if(full)Alarm else Ink,feedback=Pulse.Open){vm.sheet=PocketSheet.Add}
+     20,tint=if(full)Alarm else Ink,feedback=Pulse.Open){vm.sheet=PocketSheet.Add}
     if(full)Glyph(R.drawable.ic_alert_triangle,Alarm,11,mod=Modifier.offset(x=8.dp,y=(-8).dp))
    }
    if(brief)Spacer(Modifier.weight(1f))
@@ -189,7 +187,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
    if(long&&!brief&&!expanded){
     InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){vm.draftExpanded=true}
    }
-   InputButton(if(hasContent||run!=null)R.drawable.ic_mic else R.drawable.ic_audio_lines,stringResource(R.string.voice_mic),18,bg=disc,feedback=null,onClick=begin)
+   InputButton(R.drawable.ic_mic,stringResource(R.string.voice_mic),19,feedback=null,onClick=begin)
    when{
     vm.importing||run?.submitting!=null||run?.stopping==true->Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
      val description=when{vm.importing->stringResource(R.string.importing);run?.stopping==true->"Остановка";else->"Отправка"}
@@ -222,7 +220,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
   // Keep the same BasicTextField and focus connection in both layouts.
   val shape=if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth().pane(Surface2,24)
   Box(shape,contentAlignment=Alignment.Center){
-   VoicePixels(voice,hasContent||run!=null,Modifier.matchParentSize())
+   VoiceAmbient(voice,Modifier.matchParentSize())
    Box(Modifier.fillMaxWidth().padding(horizontal=4.dp,vertical=margin),contentAlignment=Alignment.Center){
    Column(if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth()){
     if(waiting.isNotEmpty()&&!short&&!expanded){

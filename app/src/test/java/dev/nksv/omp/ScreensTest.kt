@@ -3,8 +3,13 @@ package dev.nksv.omp
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import org.junit.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -894,7 +899,39 @@ class ScreensTest {
   ui.runOnIdle{check(vm.draft=="Короткий текст"&&vm.attachments==files.drop(1))}
  }
 
- private class TestMic:AudioInput{
+ @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ fun meterShowsQuietAndLoudSamplesEvenWithEffectsOff(){
+  val vm=setupComposer()
+  vm.appearance.update{copy(theme=ThemeMode.SAVER)}
+  val wave=VoiceWave()
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    androidx.compose.material3.Surface(color=Ground){
+     Waveform(wave,Modifier.size(120.dp,36.dp).semantics{contentDescription="Громкость"})
+    }
+   }
+  }
+  ui.runOnIdle{listOf(0f,.3f,1f).forEach(wave::append)}
+  val bounds=ui.onNodeWithContentDescription("Громкость").fetchSemanticsNode().boundsInWindow
+  ui.runOnIdle{
+   val view=ui.activity.window.decorView
+   val frame=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
+   view.draw(Canvas(frame))
+   // At 320 dpi the 6 dp grid is 12 px. The newest sample is on the right.
+   fun litPixels(age:Int):Int{
+    val x=bounds.right.toInt()-6-12*age
+    return (bounds.top.toInt() until bounds.bottom.toInt()).count{y->
+     android.graphics.Color.red(frame.getPixel(x,y))>60
+    }
+   }
+   check(litPixels(2) in 3..7)
+   check(litPixels(1) in 18..30)
+   check(litPixels(0)>=65)
+   frame.recycle()
+  }
+ }
+
+ private class TestMic(private val seconds:Int=1):AudioInput{
   val end=kotlinx.coroutines.CompletableDeferred<Unit>()
   lateinit var pcm:ShortArray
   override fun finish(){end.complete(Unit)}
@@ -903,12 +940,46 @@ class ScreensTest {
    shortArrayOf(21,37,-12).copyInto(pcm)
    feed.preview("ещё один")
    listOf(.1f,.2f,.37f,.8f,.55f,.26f,.18f,.33f,.23f,.69f,.57f,.4f,.12f,.1f,.33f,.55f,.18f).forEach{
-    onLevel(VoiceMeter(1,it))
+    onLevel(VoiceMeter(seconds,it))
    }
    end.await()
    return 3
   }
  }
+ @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ fun compactVoiceKeepsCancelLeftAndStopAndSendRightThroughFinalDecode(){
+  val vm=setupComposer()
+  vm.appearance.update{copy(scale=maxScale,theme=ThemeMode.SAVER)}
+  val result=kotlinx.coroutines.CompletableDeferred<String>()
+  val voice=Dictation(vm,vm.scope,{TestMic(83)}){result.await()}
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    ChatLayout(vm){ComposerBody(vm,voice,voice::start,compact=true,project=true)}
+   }
+  }
+  ui.onNodeWithContentDescription("Диктовать").performClick()
+  val cancel=ui.onNodeWithContentDescription("Отменить запись")
+  val stop=ui.onNodeWithContentDescription("Вставить в черновик")
+  val send=ui.onNodeWithContentDescription("Отправить")
+  for(button in listOf(cancel,stop,send))button.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+  val wave=ui.onNodeWithContentDescription("Идёт запись",substring=true)
+  val timer=ui.onNodeWithText("1:23")
+  val row=listOf(cancel,wave,timer,stop,send).map{it.assertIsDisplayed().getUnclippedBoundsInRoot()}
+  for((a,b) in row.zipWithNext())check(a.right<=b.left)
+  check(row[1].right-row[1].left>=72.dp)
+  ui.onNodeWithText("ещё один").assertIsDisplayed()
+  stop.performClick()
+  ui.onNodeWithText(ui.activity.getString(R.string.voice_processing)).assertIsDisplayed()
+  stop.assertDoesNotExist()
+  send.assertDoesNotExist()
+  check(cancel.getUnclippedBoundsInRoot()==row.first())
+  cancel.performClick()
+  ui.runOnIdle{
+   result.complete("не вставлять")
+   check(vm.draft.isEmpty()&&!voice.active)
+  }
+ }
+
  @Test fun voiceButtonsAppendCancelAndSendWithoutReplacingAttachments(){
   val vm=setupComposer()
   val file=Attachment("Текст.txt")
