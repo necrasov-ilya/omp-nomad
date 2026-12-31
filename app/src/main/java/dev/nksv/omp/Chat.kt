@@ -56,18 +56,11 @@ import kotlin.math.*
  val dark=Ground.luminance()<.5f
  val look=LocalLook.current
  val top=HeaderTone
- val surface=when{
-  look.pack==ThemePack.GRAPHITE&&dark||look.theme==ThemeMode.SAVER||look.highContrast->Ground
-  dark->lerp(Ground,Panel,.86f)
-  else->Panel
- }
  val start=HeaderHeight
  val radius=(29*look.corners.factor).dp
- val shape=RoundedCornerShape(topStart=radius,topEnd=radius)
  // The wallpaper continues through the chat. Only the corners reveal the header behind it.
- val wallpaper=look.backdrop!=Backdrop.NONE
  val edge=Ink.copy(alpha=if(dark).075f else .09f)
- Box(Modifier.fillMaxSize().drawWithCache{
+ Spacer(Modifier.fillMaxSize().drawWithCache{
   val y=start.toPx().coerceAtMost(size.height)
   val r=min(radius.toPx(),size.width/2f)
   val outline=Path().apply{
@@ -81,9 +74,7 @@ import kotlin.math.*
    drawPath(cap,top)
    drawPath(outline,edge,style=Stroke(1.dp.toPx()))
   }
- }){
-  if(!wallpaper)Box(Modifier.matchParentSize().padding(top=start).background(surface,shape))
- }
+ })
 }
 
 @Composable fun Chat(vm:Pocket,drawer:()->Unit,dictate:()->Unit){

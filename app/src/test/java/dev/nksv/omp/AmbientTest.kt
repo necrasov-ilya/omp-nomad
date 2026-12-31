@@ -30,31 +30,106 @@ import kotlin.math.roundToInt
 class AmbientTest {
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
+ @Test fun activityBelongsToTheVisibleWorkspace(){
+  val vm=Pocket(ui.activity)
+  val other=ThreadData(projectId=uuid())
+  vm.runs[other.id]=LiveRun(other,1)
+  check(vm.ambientActivity()==AmbientActivity.Idle)
+  vm.tab=Tabs.Projects
+  vm.projectPage=uuid()
+  check(vm.ambientActivity()==AmbientActivity.Idle)
+  vm.projectPage=other.projectId
+  check(vm.ambientActivity()==AmbientActivity.Working)
+  vm.tab=Tabs.Settings
+  check(vm.ambientActivity()==AmbientActivity.Idle)
+  vm.tab=Tabs.Chat
+  vm.runs[vm.active.id]=LiveRun(vm.active,2)
+  check(vm.ambientActivity()==AmbientActivity.Working)
+  vm.runs.clear()
+  check(vm.ambientActivity()==AmbientActivity.Idle)
+ }
+
+ @Test fun energyFollowsSpeechAndScrubWithoutJumping(){
+  val motion=LightMotion(.125f)
+  repeat(10){motion.step(.02f,.125f,AmbientActivity.Recording,0f,false,0)}
+  val silence=motion.energy
+  val start=motion.phase
+  repeat(10){motion.step(.02f,.125f,AmbientActivity.Recording,.81f,false,0)}
+  check(silence<.15f&&motion.energy>.8f&&motion.phase-start>.06f)
+  motion.step(.016f,.875f,AmbientActivity.Idle,0f,true,1)
+  check(motion.focus>.125f&&motion.focus<.875f&&motion.flash>.85f)
+  repeat(150){motion.step(.016f,.875f,AmbientActivity.Idle,0f,false,1)}
+  check(motion.energy<.01f&&motion.flash<.01f&&motion.focus>.87f)
+ }
+
+ @Test fun spectrumMovesOverTheSamePixelsAboveTheDock(){
+  val width=392
+  val height=174+24
+  val art=PixelTide(androidx.compose.ui.geometry.Size(width.toFloat(),height.toFloat()),1f,174f,
+   Color(0xFFFF8FB5),Color(0xFF75E8D8),true,false,false)
+  fun draw(phase:Float):Bitmap{
+   val frame=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+   frame.eraseColor(android.graphics.Color.BLACK)
+   art.draw(Canvas(frame),.125f,phase,.35f)
+   return frame
+  }
+  val a=draw(0f)
+  val b=draw(.32f)
+  check((0 until width).count{a.getPixel(it,85)!=b.getPixel(it,85)}>width/2)
+  check((0 until width).count{a.getPixel(it,height-1)!=b.getPixel(it,height-1)}>width/2)
+  a.recycle();b.recycle()
+ }
+
  @Test fun defaultsAndExplicitChoicesSurviveRestartAndPowerSaving(){
   val vm=Pocket(ui.activity)
   val initial=vm.appearance.look
-  check(initial.ambientEnabled&&!initial.openAiPicker)
-  check(!initial.copy(pack=ThemePack.NORD).ambientEnabled)
+  check(initial.ambientEnabled&&initial.colorIcons&&!initial.openAiPicker)
+  check(ThemePack.entries.all{initial.copy(pack=it).ambientEnabled})
   check(!initial.copy(theme=ThemeMode.SAVER).effective(true).ambientEnabled)
   check(initial.effective(false).let{it.motion==Motion.OFF&&it.ambientEnabled})
   vm.tab=Tabs.Settings
   vm.panel=PocketPanel.Appearance
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithText("Фон").performClick()
-  ui.onNodeWithText("Ambient").assertIsOn().performClick().assertIsOff()
+  ui.onNodeWithText("Ambient").assertDoesNotExist()
   ui.onNodeWithText("Стиль").performClick()
+  ui.onNodeWithText("Ambient").assertIsOn().performClick().assertIsOff()
+  ui.onNodeWithText("Цветные значки").assertIsOn().performClick().assertIsOff()
   ui.onNodeWithText("Список").assertIsSelected()
   ui.onNodeWithText("OpenAI").performScrollTo().performClick().assertIsSelected()
   ui.runOnIdle{
    val saved=Appearance(vm.prefs).look
    check(!saved.ambientEnabled&&saved.openAiPicker)
-   check(saved==initial.copy(ambient=false,openAiPicker=true))
-   vm.appearance.update{copy(ambient=true,pack=ThemePack.PAPER,theme=ThemeMode.SAVER)}
+   check(saved==initial.copy(ambient=false,colorIcons=false,openAiPicker=true))
+   vm.appearance.update{copy(ambient=true,colorIcons=true,pack=ThemePack.PAPER,theme=ThemeMode.SAVER)}
    val eco=Appearance(vm.prefs).look
-   check(!eco.effective(true).ambientEnabled&&eco.ambientEnabled)
-   check(eco.copy(theme=ThemeMode.LIGHT).effective(true).ambientEnabled)
+   check(eco.ambient&&eco.colorIcons)
+   check(eco.effective(true).let{!it.ambientEnabled&&!it.colorIcons})
+   check(eco.copy(theme=ThemeMode.LIGHT).effective(true).let{it.ambientEnabled&&it.colorIcons})
    vm.appearance.update{DefaultLook}
-   check(Appearance(vm.prefs).look==DefaultLook&&!vm.prefs.contains("appearance.ambient"))
+   check(Appearance(vm.prefs).look==DefaultLook&&!vm.prefs.contains("appearance.ambient")&&!vm.prefs.contains("appearance.colorIcons"))
+  }
+ }
+
+ @Test fun changingPaletteOnlyChangesColours(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{
+   styled(Finish.GLASS).copy(glass=Glass.CLEAR,backdrop=Backdrop.MESH,motion=Motion.CALM,
+    corners=Corners.MEDIUM,spacing=Spacing.TIGHT,ambient=false,colorIcons=false,colorSteps=true)
+  }
+  val before=vm.appearance.look
+  vm.tab=Tabs.Settings
+  vm.panel=PocketPanel.Appearance
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Все ${ThemePack.available.size}").performClick()
+  for(pack in listOf(ThemePack.NORD,ThemePack.HIGH_CONTRAST,ThemePack.GRAPHITE)){
+   ui.onNodeWithText(pack.title).performScrollTo().performClick().assertIsSelected()
+   ui.runOnIdle{
+    val saved=Appearance(vm.prefs).look
+    check(saved==before.copy(pack=pack))
+    check(!saved.highContrast&&!saved.ambientEnabled&&!saved.colorIcons)
+    check(saved.effective(true)==saved)
+   }
   }
  }
 

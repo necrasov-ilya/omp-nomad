@@ -52,24 +52,32 @@ internal val DockFadeHeight=44.dp
 // Only fade the scrolling list. The background, including a live wallpaper,
 // stays continuous and the last row can scroll completely above the fade.
 @Composable internal fun Modifier.dockFade():Modifier{
- val wallpaper=LocalLook.current.backdrop!=Backdrop.NONE
- val color=if(wallpaper)Color.Black else Ground
- val layer=if(wallpaper)graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen} else this
- return layer.drawWithCache{
+ val transparent=LocalLook.current.backdrop!=Backdrop.NONE||LocalLook.current.ambientEnabled
+ val color=if(transparent)Color.Black else Ground
+ return drawWithCache{
   val height=minOf(DockFadeHeight.toPx(),size.height*.25f)
   val y=size.height-height
   val brush=Brush.verticalGradient(0f to color.copy(0f),.25f to color.copy(.13f),
    .5f to color.copy(.5f),.75f to color.copy(.88f),1f to color,startY=y,endY=size.height)
+  val strip=Rect(0f,y,size.width,size.height)
   val paint=Paint()
   onDrawWithContent{
-   val canvas=drawContext.canvas
-   val save=wallpaper&&!canvas.nativeCanvas.isHardwareAccelerated
-   if(save)canvas.saveLayer(Rect(Offset.Zero,size),paint)
-   drawContent()
-   drawRect(brush,Offset(0f,y),Size(size.width,height),blendMode=if(wallpaper)BlendMode.DstOut else BlendMode.SrcOver)
-   if(save)canvas.restore()
+   if(transparent){
+    // Replay the list's render node. Only the bottom strip needs a blending layer.
+    clipRect(bottom=y){this@onDrawWithContent.drawContent()}
+    clipRect(top=y){
+     val canvas=drawContext.canvas
+     canvas.saveLayer(strip,paint)
+     this@onDrawWithContent.drawContent()
+     drawRect(brush,strip.topLeft,strip.size,blendMode=BlendMode.DstOut)
+     canvas.restore()
+    }
+   }else{
+    drawContent()
+    drawRect(brush,strip.topLeft,strip.size)
+   }
   }
- }
+ }.then(if(transparent)Modifier.graphicsLayer() else Modifier)
 }
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
@@ -154,6 +162,8 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
   if(motion)tween(195,easing=LinearOutSlowInEasing) else snap(),label="focus")
  val departure=animateFloatAsState(if(tracking)scrub.offset else 0f,
   if(!motion)snap() else if(tracking)spring(.98f,1900f,.001f) else tween(160,easing=LinearOutSlowInEasing),label="page departure")
+ val binding=remember{AmbientBinding()}
+ CompositionLocalProvider(LocalAmbient provides binding){
  Box(Modifier.fillMaxSize()){
   val route=Page(vm.panel,vm.tab,when{
    vm.tab==Tabs.Projects->vm.projectPage
@@ -161,6 +171,11 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
    else->null
   })
   val bottomBar=bars.only(WindowInsetsSides.Bottom)
+  if(shown){
+   val position=if(tracking)scrub.position else if(recent)chatSlot.toFloat() else slot.toFloat()
+   DockAmbient(vm,Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{alpha=dockFraction},
+    dockSpace,bottomBar,(position+.5f)/destinations.size,tracking)
+  }
   val safeBottom=WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
   val dockInsets=bottomBar.add(WindowInsets(bottom=dockHeight+dockMargin*2)).union(safeBottom)
   val area=Modifier.fillMaxSize().then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
@@ -206,7 +221,6 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
    }
   }
   if(shown){
-   Ambient(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),dockSpace,bottomBar)
    if(motion)androidx.compose.animation.AnimatedVisibility(tracking,modifier=Modifier.align(Alignment.Center),
     enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
     TabPreview(scrub,rtl)
@@ -240,6 +254,7 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
     }
    }
   }
+ }
  }
  BackHandler(recent){recent=false}
 }
@@ -312,11 +327,11 @@ private fun magnetic(x:Float):Float{
   val recentTitle=stringResource(R.string.nav_recent)
   val look=LocalLook.current
   val dark=Ground.luminance()<.5f
-  val solid=dark&&look.graphiteAccent
+  val solid=look.ambientEnabled
   val ink=Ink
   val track=if(solid)Blue else Sky.copy(alpha=if(dark).18f else .13f)
   val highlight=OnBlue.copy(alpha=.14f)
-  if(look.ambientEnabled||solid){
+  if(solid){
    val face=if(look.highContrast)Ground else Panel.copy(if(dark).72f else .84f)
    val edge=Brush.verticalGradient(listOf(ink.copy(.13f),ink.copy(.04f),ink.copy(.10f)))
    Spacer(Modifier.matchParentSize().background(face,CircleShape).border(1.dp,edge,CircleShape))

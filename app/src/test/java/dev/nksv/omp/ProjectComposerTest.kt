@@ -97,23 +97,26 @@ class ProjectComposerTest{
   var panel=0
   ui.setContent{PocketTheme(vm.appearance){ground=Ground.toArgb();panel=Panel.toArgb();Root(vm)}}
   val header=ui.onNodeWithContentDescription("Меню").fetchSemanticsNode().boundsInWindow.center.y.toInt()
-  fun colors()=ui.runOnIdle{
+  fun colors(corner:Boolean=false)=ui.runOnIdle{
    val v=ui.activity.window.decorView
    val frame=Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888)
    v.draw(Canvas(frame))
-   frame.getPixel(v.width/2,header) to frame.getPixel(v.width/2,v.height/4)
+   val offset=(v.resources.displayMetrics.density*3).toInt()
+   val sample=if(corner)frame.getPixel(offset,header*2+offset) else frame.getPixel(v.width/2,v.height/4)
+   (frame.getPixel(v.width/2,header) to sample).also{frame.recycle()}
   }
   val (graphiteHeader,graphiteChat)=colors()
   check(graphiteHeader==panel&&graphiteChat==ground&&panel!=ground)
-  // Keep the transition check on a palette with a canvas distinct from its background.
+  // Switching palettes preserves the header, canvas and rounded cutout roles.
   ui.runOnIdle{vm.appearance.update{copy(pack=ThemePack.NORD)}}
   ui.mainClock.advanceTimeBy(600)
   val (top,chat)=colors()
-  check(top==ground&&top!=android.graphics.Color.BLACK&&chat!=top)
+  check(top==panel&&chat==ground&&panel!=ground)
+  check(colors(corner=true).second==panel)
   val dock=ui.onNodeWithContentDescription("Чат")
   dock.performTouchInput{down(center);moveTo(center.copy(x=center.x+width*2f))}
   ui.mainClock.advanceTimeBy(600)
-  check(colors().second==ground)
+  check(colors(corner=true).second==ground)
   dock.performTouchInput{up()}
   ui.onNodeWithContentDescription("Провайдеры").assertIsSelected()
  }
@@ -130,6 +133,13 @@ class ProjectComposerTest{
    val button=ui.onNodeWithContentDescription(action).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
     .getUnclippedBoundsInRoot()
    check(button.top==menu.top)
+   val first=when(tab){
+    Tabs.Projects->ui.onNodeWithText("Все")
+    Tabs.Providers->ui.onNode(hasSetTextAction())
+    Tabs.Settings->ui.onNodeWithText("Среда OMP")
+    else->continue
+   }
+   check(first.getUnclippedBoundsInRoot().top-menu.bottom>=18.dp){"Crowded header on $tab"}
   }
  }
 }

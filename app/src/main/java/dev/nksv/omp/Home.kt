@@ -217,7 +217,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     if(vm.busy)Setting("Активные задачи"){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet=PocketSheet.Runs}} else null
    ),
    listOf(
-    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация выбор модели список OpenAI"){
+    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация цветные значки иконки статусы эффекты выбор модели список OpenAI"){
      Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel=PocketPanel.Appearance}
     },
     Setting("Уведомления оповещения разрешения Android"){NotificationSetting(vm)},
@@ -276,8 +276,8 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   val results=rememberScrollState()
   LaunchedEffect(query){results.scrollTo(0)}
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().dockFade().verticalScroll(if(searching)results else normal)
-   .padding(horizontal=15.dp).padding(top=5.dp,bottom=DockFadeHeight),
-   verticalArrangement=Arrangement.spacedBy(16.dp+RowGap)){
+   .padding(horizontal=15.dp).padding(bottom=DockFadeHeight),
+   verticalArrangement=Arrangement.spacedBy(13.dp+RowGap)){
    if(filtered.isEmpty())Message("Ничего не найдено")
    filtered.forEach{section->
     SettingGroup{

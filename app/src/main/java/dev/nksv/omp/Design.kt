@@ -90,7 +90,7 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
   Finish.SOFT->accent.copy(alpha=.105f*amount).compositeOver(base)
  }
  val ground=if(look.black)Color.Black else tone(pack.ground,.62f)
- val surface=tone(if(look.black&&look.pack==ThemePack.GRAPHITE)Color(0xFF19191C) else pack.panel,1f)
+ val surface=tone(pack.panel,1f)
  val raised=tone(pack.surface,1.08f)
  fun limiting(a:Color,b:Color)=if((a.luminance()>b.luminance())==dark)a else b
  val baseTone=limiting(ground,limiting(surface,raised))
@@ -178,9 +178,10 @@ private fun typography(family:FontFamily):Typography{
  Icon(painterResource(icon),label,mod.size(size.dp),tint=tint)
 }
 internal val HeaderHeight=60.dp
-internal val HeaderTone:Color @Composable get(){
- val look=LocalLook.current
- return if(look.pack==ThemePack.GRAPHITE&&look.theme!=ThemeMode.SAVER&&!look.highContrast&&Ground.luminance()<.5f)Panel else Ground
+internal val HeaderTone:Color @Composable get()=if(LocalLook.current.black)Ground else Panel
+internal val HeaderGap:Dp @Composable get()=when{
+ LocalConfiguration.current.screenHeightDp<480->8.dp
+ else->15.dp+RowGap*.5f
 }
 private val LocalHeader=compositionLocalOf{false}
 
@@ -205,7 +206,7 @@ private val LocalHeader=compositionLocalOf{false}
 }
 @Composable internal fun HeaderRow(content:@Composable RowScope.()->Unit){
  CompositionLocalProvider(LocalHeader provides true,LocalFrost provides null){
-  Row(Modifier.fillMaxWidth().background(HeaderTone).padding(horizontal=13.dp).heightIn(min=HeaderHeight),
+  Row(Modifier.fillMaxWidth().padding(bottom=HeaderGap).background(HeaderTone).padding(horizontal=13.dp).heightIn(min=HeaderHeight),
    verticalAlignment=Alignment.CenterVertically,content=content)
  }
 }
@@ -310,8 +311,9 @@ private val LocalHeader=compositionLocalOf{false}
 }
 // The outer clip rounds only the exposed ends, even when search leaves a single row.
 private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
-@Composable internal fun SettingGroup(bg:Color=Panel,items:@Composable ColumnScope.()->Unit){
- CompositionLocalProvider(LocalTile provides bg){
+private val LocalSymbols=staticCompositionLocalOf{false}
+@Composable internal fun SettingGroup(bg:Color=Color.Unspecified,symbols:Boolean=bg==Color.Unspecified,items:@Composable ColumnScope.()->Unit){
+ CompositionLocalProvider(LocalTile provides (if(bg.isSpecified)bg else Panel),LocalSymbols provides symbols){
   Column(Modifier.fillMaxWidth().clip(rounded(17)),content=items)
  }
 }
@@ -341,15 +343,16 @@ private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
 }
 @Composable internal fun SettingSymbol(icon:Int,tint:Color,size:Int){
  val look=LocalLook.current
- if(LocalTile.current!=Panel||!look.graphiteAccent||look.highContrast||look.theme==ThemeMode.SAVER||Ground.luminance()>.5f){
+ if(!LocalSymbols.current||!look.colorIcons){
   Glyph(icon,tint,size)
   return
  }
- val color=if(tint!=Ink)tint else when(icon){
+ val dark=Panel.luminance()<.5f
+ val color=if(tint!=Ink)tint else if(look.highContrast||look.accent==Accent.MONO)Sky else when(icon){
   R.drawable.ic_terminal,R.drawable.ic_vibrate,R.drawable.ic_shield_check,R.drawable.ic_activity->Violet
-  R.drawable.ic_clock,R.drawable.ic_list_tree,R.drawable.ic_book_open->Color(0xFFFFC371)
-  R.drawable.ic_globe,R.drawable.ic_layers,R.drawable.ic_info->Color(0xFF81C2FF)
-  R.drawable.ic_brain,R.drawable.ic_sparkles->Color(0xFFC7A6FF)
+  R.drawable.ic_clock,R.drawable.ic_list_tree,R.drawable.ic_book_open->if(dark)Color(0xFFFFC371) else Color(0xFF954B09)
+  R.drawable.ic_globe,R.drawable.ic_layers,R.drawable.ic_info->if(dark)Color(0xFF81C2FF) else Color(0xFF165AB2)
+  R.drawable.ic_brain,R.drawable.ic_sparkles->if(dark)Color(0xFFC7A6FF) else Color(0xFF6D33A6)
   else->Sky
  }
  val shape=rounded(10)
