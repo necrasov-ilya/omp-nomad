@@ -228,7 +228,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  LaunchedEffect(recording,motion){
   if(motion)enter.animateTo(1f,spring(.87f,790f)) else enter.snapTo(1f)
  }
- @Composable fun controls(){
+ @Composable fun controls(openness:Float){
   val transition=Modifier.fillMaxWidth().graphicsLayer{
    alpha=enter.value.coerceIn(0f,1f)
    if(!recording)translationY=(1-enter.value)*10.dp.toPx()
@@ -242,8 +242,11 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
      20,tint=if(full)Alarm else Ink,feedback=Pulse.Open){vm.sheet=PocketSheet.Add}
     if(full)Glyph(R.drawable.ic_alert_triangle,Alarm,11,mod=Modifier.offset(x=8.dp,y=(-8).dp))
    }
-   if(brief)Spacer(Modifier.weight(1f))
-   else ModelControls(picker.model,level,Modifier.weight(1f),run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{picker.open=true})
+   // Keep the middle of the compact row free for the text field. The model
+   // label only fades in once the hint has cleared its baseline.
+   if(openness<=.58f)Spacer(Modifier.weight(1f))
+   else ModelControls(picker.model,level,Modifier.weight(1f).graphicsLayer{alpha=(openness-.58f)/.42f},
+    !brief&&run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{picker.open=true})
    if(long&&!brief&&!expanded){
     InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){expandDraft(true)}
    }
@@ -273,7 +276,12 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  }){
   val short=maxHeight<210.dp
   val roomForFiles=maxHeight>=140.dp
-  val margin=if(brief)0.dp else 2.dp
+  // One reversible transition, anchored at the bottom. Keep the buttons
+  // and editor mounted in place while the empty line moves between them.
+  val goal=if(brief)0f else 1f
+  val openness=if(!motion)goal else animateFloatAsState(goal,
+   tween(if(fullMotion)235 else 120,easing=FastOutSlowInEasing),label="composer openness").value
+  val margin=2.dp*openness
   val photoHeight=if(vm.attachments.any{it.image})(maxHeight*.27f).coerceIn(48.dp,108.dp) else 52.dp
   val line=with(LocalDensity.current){21.sp.toDp()}
   val available=(maxHeight-68.dp-(if(vm.attachments.isEmpty()||!roomForFiles)0.dp else photoHeight+8.dp)
@@ -284,7 +292,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
   // Keep the same BasicTextField and focus connection in both layouts.
   val shape=if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth().pane(Surface2,24)
   Box(shape.padding(horizontal=4.dp,vertical=margin),contentAlignment=Alignment.Center){
-   Column(if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth()){
+   Column((if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth()).padding(bottom=48.dp*openness)){
     if(waiting.isNotEmpty()&&!short&&!expanded){
      val item=waiting.last()
      val status=if(item.mode==Delivery.Queue)"В очереди" else "Уточнение"
@@ -298,11 +306,13 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
       keyboard?.hide();focus.clearFocus();vm.openFile(it)
      }
     }
-    val side=if(brief)50.dp else 12.dp
+    val side=50.dp-38.dp*openness
+    val space=lerp(48.dp,height,openness)
+    val alignment=BiasAlignment(if(project)-openness else -1f,0f)
     if(!brief||!recording)Box(Modifier.fillMaxWidth().weight(1f,fill=expanded).padding(start=side,end=if(expanded&&!showFiles)44.dp else side)
-     .padding(top=if(brief)0.dp else 11.dp,bottom=if(brief)0.dp else 5.dp)
-     .then(if(expanded)Modifier.fillMaxHeight() else Modifier.height(if(brief)48.dp else height))
-     .scrollFade(scroll,if(expanded)Ground else Surface2),contentAlignment=when{brief&&project->Alignment.Center;brief->Alignment.CenterStart;else->Alignment.TopStart}){
+     .padding(top=11.dp*openness,bottom=5.dp*openness)
+     .then(if(expanded)Modifier.fillMaxHeight() else Modifier.height(space))
+     .scrollFade(scroll,if(expanded)Ground else Surface2),contentAlignment=if(openness<1f)alignment else Alignment.TopStart){
      if(value.text.isEmpty())Text(if(project&&vm.attachments.isEmpty())"Новый чат" else stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
       color=Muted,fontSize=15.sp,lineHeight=21.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      if(project)LaunchedEffect(vm.focusRequest){
@@ -323,12 +333,11 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
       }else false
      }.onFocusChanged{focused=it.isFocused},onTextLayout={layout=it},
       textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.sp,lineHeight=21.sp),cursorBrush=SolidColor(if(project&&brief)Color.Transparent else Sky),
-      decorationBox={inner->Box(Modifier.fillMaxWidth().then(if(brief)Modifier.heightIn(min=48.dp) else Modifier),
-       contentAlignment=if(brief)Alignment.CenterStart else Alignment.TopStart){inner()}})
+      decorationBox={inner->Box(Modifier.fillMaxWidth().then(if(openness<1f)Modifier.heightIn(min=space) else Modifier),
+       contentAlignment=Alignment.CenterStart){inner()}})
     }
-    if(!brief)controls()
    }
-   if(brief)controls()
+   Box(Modifier.align(Alignment.BottomCenter)){controls(openness)}
    if(expanded)Box(Modifier.align(Alignment.TopEnd)){
     InputButton(R.drawable.ic_contract,"Свернуть поле ввода",18){expandDraft(false)}
    }

@@ -3,7 +3,10 @@ package dev.nksv.omp
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -50,6 +53,53 @@ class DraftTransitionTest{
   val config=field.assertIsFocused().fetchSemanticsNode().config
   check(config[SemanticsProperties.TextSelectionRange]==range)
   ui.runOnIdle{check(vm.draftExpanded==expanded&&vm.draft==text)}
+ }
+
+ @Test fun historyMorphReversesAndFocusRestoresTheEditor(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.FULL)}
+  val history=mutableStateOf(false)
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    ChatLayout(vm){
+     Spacer(Modifier.weight(1f))
+     Composer(vm,{},compact=history.value)
+    }
+   }
+  }
+  val mic=ui.onNodeWithContentDescription("Диктовать")
+  fun bounds()=field.getUnclippedBoundsInRoot()
+  val full=bounds()
+  val start=mic.getUnclippedBoundsInRoot()
+  ui.mainClock.autoAdvance=false
+  fun read(value:Boolean){
+   ui.runOnIdle{history.value=value;Snapshot.sendApplyNotifications()}
+   ui.mainClock.advanceTimeByFrame()
+  }
+  read(true)
+  ui.mainClock.advanceTimeBy(96)
+  val partial=bounds()
+  check(partial.left>full.left&&partial.top>full.top){"Expected intermediate state, got $full -> $partial"}
+  read(false)
+  ui.mainClock.advanceTimeBy(64)
+  check(bounds().left>full.left)
+  ui.mainClock.advanceTimeBy(300)
+  check(bounds()==full)
+  read(true)
+  ui.mainClock.advanceTimeBy(300)
+  val compact=bounds()
+  check(compact.left>partial.left&&compact.top>partial.top)
+  mic.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+  check(mic.getUnclippedBoundsInRoot().left==start.left)
+  ui.onNodeWithContentDescription("Выбрать модель").assertDoesNotExist()
+  field.performTouchInput{click()}
+  ui.mainClock.advanceTimeBy(96)
+  field.assertIsFocused()
+  check(bounds().left>full.left&&bounds().left<compact.left){"Expected focus transition from $compact to $full, got ${bounds()}"}
+  ui.mainClock.advanceTimeBy(300)
+  field.assertIsFocused().performTextInput("Новая мысль")
+  ui.mainClock.advanceTimeBy(300)
+  ui.runOnIdle{check(vm.draft=="Новая мысль")}
  }
 
  @Test fun backAndReversalsKeepTheSameFocusedDraft(){
