@@ -274,7 +274,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   val results=rememberScrollState()
   LaunchedEffect(query){results.scrollTo(0)}
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().dockFade().verticalScroll(if(searching)results else normal)
-   .padding(horizontal=15.dp).padding(top=5.dp,bottom=DockFadeHeight),
+   .padding(horizontal=15.dp).padding(bottom=DockFadeHeight),
    verticalArrangement=Arrangement.spacedBy(16.dp+RowGap)){
    if(filtered.isEmpty())Message("Ничего не найдено")
    filtered.forEach{section->

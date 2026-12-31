@@ -68,33 +68,45 @@ internal fun Modifier.enterTurn(turn:NewTurn?,rise:Dp=6.dp,bubble:Boolean=false)
 
 private enum class Reading{Follow,Paused,History}
 
-// Measure the floating input first. The list can draw under its rounded edges,
-// but both the last baseline and the return button always clear the input.
-@Composable internal fun Conversation(vm:Pocket,modifier:Modifier,turn:NewTurn?,input:@Composable ColumnScope.(Boolean)->Unit){
+// Measure both overlays before laying out the list. Only its scrollable padding
+// reserves their space, so moving bubbles can pass behind the controls.
+@Composable internal fun Conversation(vm:Pocket,modifier:Modifier,turn:NewTurn?,
+ topBar:@Composable ColumnScope.()->Unit={},input:@Composable ColumnScope.(Boolean)->Unit){
  val reading=remember(vm.active.id){mutableStateOf(if(vm.filter.isBlank())Reading.Follow else Reading.Paused)}
  SubcomposeLayout(modifier.fillMaxWidth()){limits->
+  val bar=subcompose("bar"){Column(Modifier.fillMaxWidth(),content=topBar)}.single().measure(limits.copy(minHeight=0))
+  val top=bar.height.toDp()
   val footer=subcompose("input"){Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){input(reading.value==Reading.History&&vm.filter.isEmpty())}}
-   .single().measure(limits.copy(minHeight=0))
+   .single().measure(limits.copy(minHeight=0,maxHeight=(limits.maxHeight-top.roundToPx()).coerceAtLeast(0)))
   val hidden=vm.draftExpanded
   val bottom=if(hidden)0.dp else footer.height.toDp()
   val page=subcompose("page"){
    CompositionLocalProvider(LocalFiguresVisible provides !hidden){
     Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
-     if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
-     else key(vm.active.id){MessageThread(vm,bottom,(limits.maxHeight-footer.height).toDp(),turn,reading)}
+     if(vm.active.lines.isEmpty())Box(Modifier.padding(top=top,bottom=bottom)){Welcome(vm)}
+     else key(vm.active.id){MessageThread(vm,top,bottom,(limits.maxHeight-footer.height).toDp()-top,turn,reading)}
     }
    }
   }.single().measure(limits)
   layout(page.width,page.height){
-   if(!hidden)page.place(0,0)
+   if(!hidden){
+    page.place(0,0)
+    bar.place(0,0)
+   }
    footer.place(0,page.height-footer.height)
   }
  }
 }
 
-private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen}.drawWithCache{
+private fun Modifier.fadingEdge(top:Dp,bottom:Dp,fadeDepth:Dp)=graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen}.drawWithCache{
  val edge=size.height-bottom.toPx()
  val mask=Brush.verticalGradient(listOf(Color.White,Color.Transparent),startY=edge-6.dp.toPx(),endY=edge+36.dp.toPx())
+ // Fade the scrolling pixels only. The first message rests below the fade;
+ // tall search/project controls keep the text behind them nearly invisible.
+ val end=minOf(top.toPx()+8.dp.toPx(),edge.coerceAtLeast(0f))
+ val start=(end-fadeDepth.toPx()).coerceAtLeast(0f)
+ val header=if(end>0f)Brush.verticalGradient(0f to Color.Transparent,.3f to Color.White.copy(alpha=.09f),
+  .64f to Color.White.copy(alpha=.55f),1f to Color.White,startY=start,endY=end) else null
  val paint=Paint()
  onDrawWithContent{
   // Software Canvas ignores offscreen graphics layers. Mask the list alone,
@@ -103,6 +115,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
   val software=!canvas.nativeCanvas.isHardwareAccelerated
   if(software)canvas.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero,size),paint)
   drawContent()
+  if(header!=null)drawRect(header,size=androidx.compose.ui.geometry.Size(size.width,end),blendMode=BlendMode.DstIn)
   drawRect(mask,blendMode=BlendMode.DstIn)
   if(software)canvas.restore()
  }
@@ -127,7 +140,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
 
 private class TailAnchor(var height:Dp,var request:Int,var filter:String)
 
-@Composable private fun BoxScope.MessageThread(vm:Pocket,bottom:Dp,height:Dp,turn:NewTurn?,reading:MutableState<Reading>){
+@Composable private fun BoxScope.MessageThread(vm:Pocket,top:Dp,bottom:Dp,height:Dp,turn:NewTurn?,reading:MutableState<Reading>){
  // Read the same flag in the gesture and after every suspended scroll frame.
  // A Boolean captured at composition time can still push the user back down.
  var mode by reading
@@ -215,7 +228,8 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
    }
   }
  }
- LazyColumn(Modifier.fillMaxSize().fadingEdge(bottom).nestedScroll(gesture),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=10.dp,bottom=bottom+10.dp)){
+ val fadeDepth=if(vm.filtering||vm.project!=null)32.dp else 84.dp
+ LazyColumn(Modifier.fillMaxSize().fadingEdge(top,bottom,fadeDepth).nestedScroll(gesture),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=top+10.dp,bottom=bottom+10.dp)){
   itemsIndexed(rows,key={_,r->r.id}){index,r->
    val entry=when(r.id){
     turn?.user->Modifier.enterTurn(turn,rise,bubble=true)

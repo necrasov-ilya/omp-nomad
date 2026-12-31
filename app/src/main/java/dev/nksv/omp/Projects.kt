@@ -4,7 +4,6 @@ package dev.nksv.omp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -81,10 +80,9 @@ private fun Pocket.editProject(p:Project?){
     val ink=(tints.find{it.key==color}?:tints.first()).ink()
     for(mark in marks){
      val selected=icon==mark.key
-     Box(Modifier.size(48.dp).clip(rounded(15))
-      .selectable(selected,role=Role.RadioButton,onClick=touch{icon=mark.key}),contentAlignment=Alignment.Center){
-      Box(Modifier.size(40.dp).clip(rounded(13)).background(if(selected)ink.copy(.15f) else Color.Transparent),
-       contentAlignment=Alignment.Center){Glyph(mark.icon,if(selected)ink else Muted,21,mark.name)}
+     SelectableCell(selected,Modifier.size(48.dp),Modifier.size(40.dp),rounded(13),
+      if(selected)ink.copy(.15f) else Color.Transparent,onClick={icon=mark.key}){
+      Glyph(mark.icon,if(selected)ink else Muted,21,mark.name)
      }
     }
    }
@@ -93,11 +91,9 @@ private fun Pocket.editProject(p:Project?){
     for(tint in tints){
      val selected=color==tint.key
      val ink=tint.ink()
-     Box(Modifier.size(48.dp).clip(CircleShape).semantics{contentDescription=tint.name}
-      .selectable(selected,role=Role.RadioButton,onClick=touch{color=tint.key}),contentAlignment=Alignment.Center){
-      Box(Modifier.size(26.dp).background(ink,CircleShape),contentAlignment=Alignment.Center){
-       if(selected)Glyph(R.drawable.ic_check,if(ink.luminance()<.4f)Color.White else Color.Black,16)
-      }
+     SelectableCell(selected,Modifier.size(48.dp).semantics{contentDescription=tint.name},
+      Modifier.size(26.dp),CircleShape,ink,onClick={color=tint.key}){
+      if(selected)Glyph(R.drawable.ic_check,if(ink.luminance()<.4f)Color.White else Color.Black,16)
      }
     }
    }
@@ -152,9 +148,9 @@ private fun Pocket.editProject(p:Project?){
   horizontalArrangement=Arrangement.spacedBy(5.dp)){
   labels.forEachIndexed{i,label->
    val active=selection==i
-   Box(Modifier.heightIn(min=48.dp).clip(CircleShape).selectable(active,role=Role.Tab,onClick=touch{choose(i)}),
-    contentAlignment=Alignment.Center){
-    Text(label,Modifier.background(if(active)Surface2 else Color.Transparent,CircleShape).padding(15.dp,10.dp),
+   SelectableCell(active,Modifier.heightIn(min=48.dp),Modifier,CircleShape,
+    if(active)Surface2 else Color.Transparent,role=Role.Tab,onClick={choose(i)}){
+    Text(label,Modifier.padding(15.dp,10.dp),
      fontSize=14.sp,lineHeight=19.sp,color=if(active)Ink else Muted,fontWeight=if(active)Medium else null)
    }
   }

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
@@ -176,6 +177,11 @@ private fun typography(family:FontFamily):Typography{
  Icon(painterResource(icon),label,mod.size(size.dp),tint=tint)
 }
 internal val HeaderHeight=60.dp
+internal val HeaderTone:Color @Composable get()=Ground
+internal val HeaderGap:Dp @Composable get()=when{
+ LocalConfiguration.current.screenHeightDp<480->8.dp
+ else->15.dp+RowGap*.5f
+}
 private val LocalHeader=compositionLocalOf{false}
 
 @Composable fun Round(icon:Int,label:String,bg:Color=Surface2,tint:Color=Ink,size:Int=48,glyph:Int=22,onTap:()->Unit){
@@ -197,9 +203,12 @@ private val LocalHeader=compositionLocalOf{false}
   }
  }
 }
-@Composable internal fun HeaderRow(content:@Composable RowScope.()->Unit){
+@Composable internal fun HeaderRow(content:@Composable RowScope.()->Unit)=
+ HeaderRow(Modifier.padding(bottom=HeaderGap).background(HeaderTone),content)
+
+@Composable internal fun HeaderRow(modifier:Modifier,content:@Composable RowScope.()->Unit){
  CompositionLocalProvider(LocalHeader provides true){
-  Row(Modifier.fillMaxWidth().padding(horizontal=13.dp).heightIn(min=HeaderHeight),
+  Row(modifier.fillMaxWidth().padding(horizontal=13.dp).heightIn(min=HeaderHeight),
    verticalAlignment=Alignment.CenterVertically,content=content)
  }
 }
@@ -221,10 +230,20 @@ private val LocalHeader=compositionLocalOf{false}
    Text(text,fontSize=if(compact)14.5.sp else 16.sp,lineHeight=21.sp,fontWeight=Bold,color=if(enabled)fg else Quiet,textAlign=TextAlign.Center)
  }
 }
+// Route presses from the larger accessibility target to the actual painted face.
+@Composable internal fun SelectableCell(selected:Boolean,modifier:Modifier,face:Modifier,shape:Shape,
+ color:Color=Color.Transparent,role:Role=Role.RadioButton,onClick:()->Unit,content:@Composable BoxScope.()->Unit){
+ val press=remember{MutableInteractionSource()}
+ Box(modifier.selectable(selected,press,null,role=role,onClick=touch(onClick)),contentAlignment=Alignment.Center){
+  Box(face.clip(shape).background(color).indication(press,LocalIndication.current),
+   contentAlignment=Alignment.Center,content=content)
+ }
+}
+
 @Composable fun Tag(label:String,selected:Boolean=false,icon:Int=0,onTap:()->Unit){
- Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clip(rounded(20))
-  .selectable(selected,role=Role.RadioButton,onClick=touch(onTap)),contentAlignment=Alignment.Center){
-  Row(Modifier.heightIn(min=40.dp).background(if(selected)Blue else Surface2,rounded(20)).padding(horizontal=15.dp,vertical=8.dp),
+ SelectableCell(selected,Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp),Modifier.heightIn(min=40.dp),
+  rounded(20),if(selected)Blue else Surface2,onClick=onTap){
+  Row(Modifier.padding(horizontal=15.dp,vertical=8.dp),
    horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
    val c=if(selected)OnBlue else Ink
    if(icon!=0)Glyph(icon,c,16)
@@ -285,10 +304,10 @@ private val LocalHeader=compositionLocalOf{false}
    else detectHorizontalDragGestures(::slide,::finish,::cancel){change,_->slide(change.position)}
   }
   @Composable fun choice(index:Int,mod:Modifier){
-   Box(mod.height(cellHeight).clip(rounded(20))
-    .selectable(index==selected,role=Role.RadioButton,onClick=touch{onSelect(index)})
-    .padding(horizontal=5.dp),contentAlignment=Alignment.Center){
-    Text(options[index],style=style,color=if(compact){if(active==index)Ink else Muted}else if(active==index)OnBlue else Ink,textAlign=TextAlign.Center)
+   SelectableCell(index==selected,mod.height(cellHeight),Modifier.fillMaxSize().padding(if(compact)4.dp else 0.dp),
+    rounded(if(compact)14 else 20),onClick={onSelect(index)}){
+    Text(options[index],modifier=Modifier.padding(horizontal=if(compact)1.dp else 5.dp),style=style,
+     color=if(compact){if(active==index)Ink else Muted}else if(active==index)OnBlue else Ink,textAlign=TextAlign.Center)
    }
   }
   if(stacked)Column(track){options.indices.forEach{choice(it,Modifier.fillMaxWidth())}}

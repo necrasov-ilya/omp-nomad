@@ -103,10 +103,11 @@ private val tileShape=RoundedCornerShape(14.dp)
   }){
    tabs.forEachIndexed{i,title->
     val selected=pager.currentPage==i
-    Box(Modifier.weight(1f).heightIn(min=54.dp).selectable(selected,role=Role.Tab,onClick=touch{
+    SelectableCell(selected,Modifier.weight(1f).heightIn(min=54.dp),Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=6.dp).heightIn(min=42.dp),
+     rounded(21),role=Role.Tab,onClick={
      scope.launch{if(motion==Motion.FULL)pager.animateScrollToPage(i) else pager.scrollToPage(i)}
-    }).padding(vertical=10.dp),contentAlignment=Alignment.Center){
-     Text(title,color=if(selected)Sky else Muted,fontWeight=if(selected)Bold else Medium,fontSize=label,lineHeight=20.sp,textAlign=TextAlign.Center)
+    }){
+     Text(title,Modifier.padding(vertical=7.dp),color=if(selected)Sky else Muted,fontWeight=if(selected)Bold else Medium,fontSize=label,lineHeight=20.sp,textAlign=TextAlign.Center)
     }
    }
   }
@@ -224,16 +225,14 @@ private val tileShape=RoundedCornerShape(14.dp)
  Grid(Accent.entries,5,48.dp,0.dp){accent->
   val chosen=accent==look.accent
   val c=accent.color(dark,own)
-  Box(Modifier.fillMaxWidth().height(48.dp).clip(tileShape).semantics{contentDescription=accent.title}
-   .selectable(chosen,role=Role.RadioButton,onClick=touch{a.update{copy(accent=accent)}}),contentAlignment=Alignment.Center){
-   Box(Modifier.size(34.dp).clip(CircleShape).background(c),contentAlignment=Alignment.Center){
+  SelectableCell(chosen,Modifier.fillMaxWidth().height(48.dp).semantics{contentDescription=accent.title},
+   Modifier.size(34.dp),CircleShape,c,onClick={a.update{copy(accent=accent)}}){
     if(accent==Accent.AUTO){
      val partner=LocalPartner.current
      Canvas(Modifier.matchParentSize()){drawArc(partner,-45f,180f,true)}
     }
     if(chosen)Glyph(R.drawable.ic_check,if(c.luminance()>.18f)Color.Black else Color.White,21)
     else if(accent==Accent.AUTO)Glyph(R.drawable.ic_sparkles,OnBlue,17)
-   }
   }
  }
  Spacer(Modifier.height(10.dp))
