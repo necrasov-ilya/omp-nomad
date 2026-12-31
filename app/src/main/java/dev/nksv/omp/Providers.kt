@@ -25,7 +25,7 @@ private const val GoId="opencode-go"
 private const val ZenId="opencode-zen"
 private val openCodeIds=listOf(GoId,ZenId)
 private val openCodePlans=listOf("Go","Кредиты")
-private val providerOrder=connectionVendors.sortedByDescending{it.id in openCodeIds}
+internal val providerOrder=connectionVendors.sortedByDescending{it.id in openCodeIds}
 private val routesByVendor=loginRoutes.groupBy{it.baseId}
 
 internal fun Vendor.matchesProvider(word:String):Boolean=
@@ -360,70 +360,5 @@ private fun LoginRoute.description()=when(providerId){
   val text=if(route.providerId=="google-ai-ultra")"Google отзовёт доступ OMP к этому аккаунту на всех устройствах. Чаты останутся."
    else "Устройство забудет это подключение OMP. Переписка и отдельно добавленные ключи API останутся."
   Confirm("Выйти из ${route.title}?",text,"Выйти",{remove=false}){remove=false;auth.logout(route)}
- }
-}
-
-@Composable fun Models(vm:Pocket){
- var search by remember{mutableStateOf("")}
- var source by remember{mutableStateOf(vm.pickerSource)}
- var favorites by remember{mutableStateOf(false)}
- val accountList=remember(vm.accounts){providerOrder.filter{it.id in vm.accounts}}
- val current=remember(vm.models,vm.chosen){vm.current}
- var choice by remember(vm.models,vm.accounts,current,vm.pickerSource){
-  fun available(m:Model)=m.source in vm.accounts&&(source.isEmpty()||source==m.source)
-  mutableStateOf(current?.takeIf(::available)?:vm.models.firstOrNull(::available))
- }
- val rows=remember(search,vm.models,vm.accounts,source,favorites,vm.favourites,vm.recent){
-  val word=search.trim()
-  val matches=if(word.isEmpty())emptySet() else accountList.filter{it.matchesProvider(word)}.mapTo(mutableSetOf()){it.id}
-  vm.models.filter{m->(m.source in vm.accounts)&&(source.isEmpty()||source==m.source)&&(!favorites||m.key in vm.favourites)&&
-   (word.isEmpty()||m.source in matches||m.name.contains(word,true)||m.key.contains(word,true))}
-   .sortedBy{m->when{m.key in vm.favourites->-1;m.key in vm.recent->vm.recent.indexOf(m.key);else->20}}
- }
- val list=rememberLazyListState()
- LaunchedEffect(search,source,favorites){
-  list.scrollToItem(if(search.isBlank())rows.indexOfFirst{it==choice}.coerceAtLeast(0) else 0)
- }
- Sheet(vm,"Выбрать модель"){
-  if(accountList.isEmpty()){
-   Message("Нет подключений"){
-    EmptyAction("Подключить провайдера"){if(vm.leaveProject()){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}}
-   }
-  }else{
-   Field(search,"Поиск среди моделей",R.drawable.ic_search){search=it}
-   LazyRow(Modifier.padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-    item{Tag("Все",source==""&&!favorites){source="";favorites=false}}
-    item{Tag("Избранное",favorites,R.drawable.ic_star){favorites=!favorites;source=""}}
-    items(accountList){v-> Tag(v.name,v.id==source,v.icon){source=v.id;favorites=false}}
-   }
-   LazyColumn(Modifier.fillMaxWidth().heightIn(min=70.dp,max=(LocalConfiguration.current.screenHeightDp*.54f).dp).weight(1f,fill=false).selectableGroup(),state=list){
-    if(rows.isEmpty())item{Message(if(favorites)"Нет избранных моделей" else "Модели не найдены")}
-    items(rows,key={it.key}){m->
-     val v=vendor(m.source)
-     val checked=choice==m
-     val face=if(checked)Modifier.pane(Surface2,17) else Modifier.clip(rounded(17))
-     Row(Modifier.fillMaxWidth().padding(vertical=2.dp).then(face)
-      .selectable(checked,role=Role.RadioButton,onClick=touch{choice=m})
-      .padding(start=10.dp,end=3.dp,top=7.dp,bottom=7.dp),
-      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-       Glyph(v.icon,Ink,23)
-       Column(Modifier.weight(1f)){
-        Text(m.name,fontSize=15.sp,color=Ink,fontWeight=Medium,lineHeight=20.sp)
-        Text(m.contextLabel?.let{"${v.name}  ·  $it"}?:v.name,color=Muted,fontSize=13.sp,lineHeight=18.sp)
-       }
-       if(checked)Glyph(R.drawable.ic_check,Sky,20)
-       val fav=m.key in vm.favourites
-       Round(R.drawable.ic_star,if(fav)"Убрать из избранного" else "В избранное",
-        if(fav)Blue else Color.Transparent,if(fav)OnBlue else Quiet,48,20){vm.favorite(m)}
-     }
-    }
-   }
-   val selected=choice?.takeIf{it in rows}
-   if(vm.activeBusy)Text("Дождитесь завершения задачи",modifier=Modifier.padding(top=10.dp),fontSize=14.sp,color=Muted)
-   Spacer(Modifier.height(12.dp))
-   Primary("Готово",selected!=null&&!vm.activeBusy){
-    selected?.let{m->vm.select(m,vm.effort.takeIf{m==current&&it in m.efforts}?:"inherit")}
-   }
-  }
  }
 }

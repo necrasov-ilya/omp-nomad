@@ -256,8 +256,81 @@ class ScreensTest {
    check(vm.current==code&&vm.searchRoute()==null&&Pocket(ui.activity).search==SearchChoice())
   }
  }
+ @Test fun listPickerFiltersPinsAndCommitsOnlyOnDone(){
+  val vm=Pocket(ui.activity)
+  val direct=Model("openai","gpt-6.3-astra","GPT 6.3 Astra",272000,listOf("medium","high"))
+  val code=Model("opencode-go","glm-5.3","GLM-5.3",128000,listOf("low","high"))
+  val ds=code.copy(id="deepseek-v4",name="DeepSeek V4 Flash")
+  val alt=code.copy(source="openrouter",name="GLM-5.3 Router")
+  vm.accounts=setOf(direct.source,code.source,alt.source)
+  vm.models=listOf(direct,code,ds,alt)
+  vm.select(direct,"medium")
+  vm.updateDraft("Мой черновик")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  fun tap(value:String)=ui.onNodeWithText(value).performClick()
+  fun action(value:String)=ui.onNodeWithContentDescription(value).performClick()
+  action("Выбрать модель")
+  save("Models",true)
+  tap("Другие модели")
+  tap("OpenCode Go")
+  ui.onNodeWithText("Поиск среди моделей").performTextInput("glm")
+  ui.onNodeWithText(alt.name).assertDoesNotExist()
+  ui.onNodeWithText(ds.name).assertDoesNotExist()
+  ui.onNodeWithText("Готово").assertIsNotEnabled()
+  action("Закрепить "+code.name)
+  action("Очистить")
+  action("Закрепить "+ds.name)
+  action("Настроить закреплённые")
+  action("Поднять "+ds.name)
+  tap("Скрыть остальные")
+  ui.runOnIdle{
+   val loaded=Pocket(ui.activity)
+   check(loaded.pinnedOnly&&loaded.favourites==listOf(ds.key,code.key))
+  }
+  save("PinnedModels",true)
+  tap("Готово")
+  action("Назад")
+  ui.onNodeWithText(alt.name).assertDoesNotExist()
+  tap(code.name)
+  tap("Уровень усилий")
+  ui.onNodeWithText("Fast").assertDoesNotExist()
+  tap("Высокий")
+  ui.runOnIdle{check(vm.current==direct&&vm.effort=="medium")}
+  tap("Готово")
+  ui.runOnIdle{check(vm.current==code&&vm.effort=="high"&&vm.draft=="Мой черновик"){"${vm.current} ${vm.effort} ${vm.draft}"}}
+  action("Выбрать модель")
+  ui.onNodeWithText(direct.name).assertDoesNotExist()
+  tap("Другие модели")
+  ui.onNodeWithText(direct.name).assertIsDisplayed()
+  tap(alt.name)
+  ui.onNodeWithText(alt.name).assertIsSelected()
+  action("Закрыть")
+  ui.runOnIdle{check(vm.current==code&&vm.effort=="high")}
+ }
+
+ @Test fun oldStarsKeepBothAccountsAndOrderAcrossReconnect(){
+  val a=Model("anthropic","sonnet","Sonnet")
+  val b=a.copy(source="oauth-anthropic")
+  val extra=Model("openai","astra","Astra")
+  val vm=Pocket(ui.activity)
+  vm.prefs.edit().putStringSet("fav",setOf(a.key,b.key)).apply()
+  val next=Pocket(ui.activity)
+  check(next.favourites==listOf(a.key,b.key))
+  next.swapPins(a,b)
+  val all=listOf(extra,a,b)
+  val accounts=all.map{it.source}.toSet()
+  fun results(sources:Set<String>,query:String="")=modelShelf(all,sources,Pocket(ui.activity).favourites,listOf(extra.key),query=query)
+  check(results(accounts-b.source)==listOf(a,extra))
+  check(results(accounts)==listOf(b,a,extra))
+  check(results(accounts,"OAuth sonnet")==listOf(b))
+  next.showPinnedOnly(true)
+  next.favorite(a);next.favorite(b)
+  check(!next.pinnedOnly&&Pocket(ui.activity).favourites.isEmpty())
+ }
+
  @Test fun effortIsAdjustedBelowTheDraftWithoutChangingModel(){
   val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(openAiPicker=true)}
   val m=Model("openai","gpt-6.3-astra","GPT 6.3 Astra",thinking=listOf("low","medium","high","xhigh"))
   val plain=Model("openai","text","Текстовая модель")
   vm.accounts=setOf(m.source);vm.models=listOf(m,plain)

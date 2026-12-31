@@ -363,7 +363,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
       Text(v.name+"  ·  "+m.detail,fontSize=12.sp,lineHeight=16.sp,color=Muted)
      }
      val action=if(favorite)R.string.nav_unfavorite else R.string.nav_favorite
-     Round(R.drawable.ic_star,stringResource(action,m.name),if(favorite)Bubble else Color.Transparent,if(favorite)Blue else Quiet,40,18){vm.favorite(m)}
+     Round(if(favorite)R.drawable.ic_pin_off else R.drawable.ic_pin,stringResource(action,m.name),if(favorite)Bubble else Color.Transparent,if(favorite)Sky else Quiet,40,18){vm.favorite(m)}
     }
    }
   }

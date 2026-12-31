@@ -95,7 +95,13 @@ class Pocket(val ctx:Context){
  var readyUi by mutableStateOf(false)
  var models by mutableStateOf<List<Model>>(emptyList())
  var accounts by mutableStateOf(vendors.filter{vault.has(it.id)}.map{it.id}.toSet())
- var favourites by mutableStateOf(prefs.getStringSet("fav",emptySet()).orEmpty().toSet())
+ // Store provider/model keys in display order. Older builds used an unordered star set.
+ var favourites by mutableStateOf(readModelPins(prefs))
+  private set
+ var pinnedOnly by mutableStateOf(prefs.getBoolean("modelPinsOnly",false)&&favourites.isNotEmpty())
+  private set
+ internal var pickerEfforts=false
+  private set
  var recent by mutableStateOf(prefs.getString("recent","").orEmpty().split('\n').filter{it.isNotBlank()})
  var chosen by mutableStateOf(prefs.getString("chosen","").orEmpty())
  var effort by mutableStateOf(prefs.getString("effort","inherit").orEmpty())
@@ -311,8 +317,20 @@ class Pocket(val ctx:Context){
   }
  }
  fun favorite(m:Model){
-  favourites=if(m.key in favourites)favourites-m.key else favourites+m.key
-  prefs.edit().putStringSet("fav",favourites).apply()
+  savePins(if(m.key in favourites)favourites-m.key else favourites+m.key,pinnedOnly)
+ }
+ private fun savePins(keys:List<String>,only:Boolean){
+  favourites=keys
+  pinnedOnly=only&&keys.isNotEmpty()
+  prefs.edit().putString("modelPins",JSONArray(keys).toString())
+   .putBoolean("modelPinsOnly",pinnedOnly).remove("fav").apply()
+ }
+ internal fun showPinnedOnly(only:Boolean)=savePins(favourites,only)
+ internal fun swapPins(first:Model,second:Model){
+  val a=favourites.indexOf(first.key)
+  val b=favourites.indexOf(second.key)
+  if(a<0||b<0||a==b)return
+  savePins(favourites.toMutableList().apply{set(a,second.key);set(b,first.key)},pinnedOnly)
  }
  fun select(m:Model,lvl:String){
   if(activeBusy){toast("Дождитесь окончания задачи в этом чате");return}
@@ -332,9 +350,9 @@ class Pocket(val ctx:Context){
   }
   picked=v;sheet=PocketSheet.Connection
  }
- fun pickModels(source:String=""){
+ fun pickModels(source:String="",efforts:Boolean=false){
   if(accounts.isEmpty()){if(!leaveProject())return;panel=PocketPanel.None;sheet=PocketSheet.None;tab=Tabs.Providers;return}
-  pickerSource=source;sheet=PocketSheet.Models
+  pickerEfforts=efforts;pickerSource=source;sheet=PocketSheet.Models
  }
  fun updateDraft(text:String){
   draft=text.take(DraftLimit)

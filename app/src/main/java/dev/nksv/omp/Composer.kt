@@ -138,6 +138,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  val waiting=run?.waiting.orEmpty()
  val motion=LocalMotion.current
  val pulse=rememberPulse()
+ val openAiPicker=LocalLook.current.openAiPicker
  val back=when{
   picker.open||delivery.menu!=null||vm.sheet!=PocketSheet.None->Modifier
   voice.active->effortBack{pulse(Pulse.Cancel);voice.cancel()}
@@ -183,7 +184,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
     if(full)Glyph(R.drawable.ic_alert_triangle,Alarm,11,mod=Modifier.offset(x=8.dp,y=(-8).dp))
    }
    if(brief)Spacer(Modifier.weight(1f))
-   else ModelControls(picker.model,level,Modifier.weight(1f),run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{picker.open=true})
+   else ModelControls(picker.model,level,Modifier.weight(1f),run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{if(openAiPicker)picker.open=true else vm.pickModels(efforts=true)})
    if(long&&!brief&&!expanded){
     InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){vm.draftExpanded=true}
    }
