@@ -11,11 +11,79 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowPowerManager
+import java.io.File
+import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35],application=PocketApp::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class RunServiceTest {
+ @Test fun oneWakeLeaseCoversAllActiveTasksAndReleasesWhileWaiting(){
+  val service=Robolectric.buildService(RunService::class.java).create()
+  val vm=(service.get().application as PocketApp).vm
+  val first=LiveRun(vm.active,1)
+  vm.runs[first.id]=first
+  service.startCommand(0,1)
+  val wake=checkNotNull(ShadowPowerManager.getLatestWakeLock())
+  fun sync(){
+   Snapshot.sendApplyNotifications()
+   shadowOf(Looper.getMainLooper()).idle()
+  }
+  check(wake.isHeld)
+  first.progress="Читаю проект"
+  vm.background()
+  sync()
+  check(wake.isHeld&&shadowOf(wake).timesHeld==1)
+  val second=LiveRun(ThreadData(),2)
+  vm.runs[second.id]=second
+  first.receive(json("id" to "prompt"))
+  sync()
+  check(wake.isHeld&&shadowOf(wake).timesHeld==1)
+  vm.runs.remove(second.id)
+  sync()
+  check(!wake.isHeld)
+  first.advance()
+  sync()
+  check(wake.isHeld)
+  service.destroy()
+  check(!wake.isHeld)
+ }
+
+ @Test fun interruptedTurnsKeepTheLatestCheckpointEvenAfterSwitchingChats(){
+  val vm=Pocket(org.robolectric.RuntimeEnvironment.getApplication())
+  val empty=Line("agent")
+  val chat=ThreadData(lines=listOf(Line("user","Собери отчёт"),empty),running=true)
+  vm.active=chat
+  val task=LiveRun(chat,1)
+  vm.runs[chat.id]=task
+  vm.replace(chat)
+  val file=File(vm.ctx.filesDir,"messages/${chat.id}.json")
+  fun expect(body:String):ThreadData{
+   repeat(1000){
+    shadowOf(Looper.getMainLooper()).idle()
+    val restored=if(file.isFile)ThreadData.read(JSONObject(file.readText())) else null
+    if(restored!=null&&restored.lines.last().body==body)return restored
+    Thread.sleep(5)
+   }
+   error("Missing checkpoint")
+  }
+  vm.publish(task,empty.copy(body="Начало"),"Пишу")
+  check(expect("Начало").lines.last().interruptedTurn)
+  vm.publish(task,empty.copy(body="Первая часть"),"Пишу")
+  vm.newChat(null)
+  vm.updateDraft("Другой вопрос")
+  vm.background()
+  val partial=expect("Первая часть")
+  check(!partial.running&&partial.lines.last().interruptedTurn)
+  vm.publish(task,empty.copy(body="Есть ответ"),"Готово",boundary=true)
+  check(expect("Есть ответ").lines.first().body=="Собери отчёт")
+  check(vm.draft=="Другой вопрос"&&vm.active.lines.isEmpty())
+  vm.runs.remove(task.id)
+  vm.publish(task,empty.copy(body="Опоздал"),"Пишу",boundary=true)
+  check(vm.chats.single().lines.last().body=="Есть ответ")
+ }
+
  @Test fun progressPromptAndResultOpenTheSameChatWithoutLeakingMessages(){
   val service=Robolectric.buildService(RunService::class.java).create()
   val app=service.get().application as PocketApp

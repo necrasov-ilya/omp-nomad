@@ -17,6 +17,7 @@ internal class LiveRun(chat:ThreadData,val slot:Int,val model:Model?=null){
  var submitting by mutableStateOf<Input?>(null)
  var waiting by mutableStateOf(listOf<Input>())
  var reply:Line?=null
+ var checkpointAt:Long?=null
  var progress by mutableStateOf("Запускаю")
  private val queue=ArrayDeque<JSONObject>()
  var pending by mutableStateOf<JSONObject?>(null);private set

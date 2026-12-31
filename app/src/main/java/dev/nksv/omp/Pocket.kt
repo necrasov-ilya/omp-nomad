@@ -80,6 +80,7 @@ class Pocket(val ctx:Context){
  val engine=PocketRuntime(ctx)
  val oauth=OAuthController(this)
  private val archive=Archive(File(ctx.filesDir,"messages"))
+ private var finishingRuns=0
  var setup by mutableStateOf(Setup());private set
  var readyUi by mutableStateOf(false)
  var models by mutableStateOf<List<Model>>(emptyList())
@@ -396,9 +397,26 @@ class Pocket(val ctx:Context){
   return true
  }
  fun replace(c:ThreadData){
+  // Pinning or renaming from the drawer may pass an older copy of the running chat.
+  val live=if(c.running)runs[c.id]?.reply else null
+  saveThread(if(live==null)c else c.withReply(live))
+ }
+ private fun saveThread(c:ThreadData):Job{
   if(c.id==active.id)active=c
   chats=(listOf(c)+chats.filter{it.id!=c.id}).sortedByDescending{it.time}
-  scope.launch(disk){runCatching{ archive.put(c) }.onFailure{scope.launch{toast("Не удалось сохранить историю")}}}
+  return scope.launch(disk){runCatching{archive.put(c)}.onFailure{scope.launch{toast("Не удалось сохранить историю")}}}
+ }
+ internal fun background(){
+  visible=false
+  flushDraft()
+  for(run in runs.values)checkpoint(run)
+ }
+ private fun checkpoint(run:LiveRun){
+  val reply=run.reply?:return
+  val chat=chats.firstOrNull{it.id==run.id&&it.running}?:return
+  if(chat.lines.lastOrNull()==reply)return
+  run.checkpointAt=android.os.SystemClock.elapsedRealtime()
+  saveThread(chat.withReply(reply))
  }
  private fun archiveDraft(){
   flushDraft()
@@ -729,6 +747,7 @@ class Pocket(val ctx:Context){
   accepted(run,input)
   run.waiting=run.waiting-input
   run.reply=next
+  run.checkpointAt=null
   replace(chats.first{it.id==run.id}.continueWith(previous,input,next))
   if(active.id==run.id)goBottom++
  }
@@ -778,7 +797,7 @@ class Pocket(val ctx:Context){
   val chat=active.copy(title=if(active.lines.isEmpty()&&active.title in listOf("","Файлы проекта","Черновик"))shown.lines().first().take(58) else active.pretty,
    lines=active.lines+Line("user",shown,attachments=a,orchestrated=delegate)+row,time=System.currentTimeMillis(),running=true,model=model.key,level=effort)
   if(!busy)try{
-   ctx.startForegroundService(Intent(ctx,RunService::class.java))
+   ctx.startForegroundService(Intent(ctx,RunService::class.java).putExtra("chat",chat.id))
   }catch(e:IllegalStateException){
    toast("Android не разрешил фоновый запуск. Вернитесь в приложение и повторите.")
    return
@@ -854,7 +873,7 @@ class Pocket(val ctx:Context){
         last=now
         val reply=state.line.redact(keys.values)
         val progress=state.progress
-        scope.launch{publish(run,reply,progress)}
+        scope.launch{publish(run,reply,progress,type=="message_end"||type=="tool_execution_end")}
        }
       }
      }
@@ -870,22 +889,32 @@ class Pocket(val ctx:Context){
     runs.remove(chat.id)
     // Keep edits to the title and pin made during generation, even off screen.
     val saved=chats.first{it.id==chat.id}
-    replace(saved.withReply(result).copy(running=false))
+    val finalWrite=saveThread(saved.withReply(result).copy(running=false))
     if(run.submitting!=null)toast("Сообщение осталось в черновике")
     if(info.isNotBlank()&&result.body.isBlank()&&!stopped)restoreFailedDraft(chat.id,latest?.text?:original,latest?.files?:a)
     recoverWaiting(run)
     filesKey++
-    if(!busy)ctx.stopService(Intent(ctx,RunService::class.java))
-    RunService.finished(ctx,chat.id,visible,stopped,info.isNotBlank())
+    // Keep foreground priority through the atomic write, including concurrent finishes.
+    finishingRuns++
+    try{finalWrite.join()}finally{
+     if(--finishingRuns==0&&!busy)ctx.stopService(Intent(ctx,RunService::class.java))
+    }
+    if(chat.id !in runs.keys&&chats.any{it.id==chat.id})
+     RunService.finished(ctx,chat.id,visible,stopped,info.isNotBlank())
    }
   }
  }
- private fun publish(run:LiveRun,reply:Line,progress:String){
+ internal fun publish(run:LiveRun,reply:Line,progress:String,boundary:Boolean=false){
   if(runs[run.id]!==run||run.stopping)return
   run.progress=progress
-  if(run.reply==reply)return
-  run.reply=reply
-  if(active.id==run.id)active=active.withReply(reply)
+  if(run.reply!=reply){
+   run.reply=reply
+   if(active.id==run.id)active=active.withReply(reply)
+  }
+  // Persist only the already redacted snapshot. A process death used to leave
+  // an empty reply even after several minutes of successful streaming.
+  val last=run.checkpointAt
+  if(boundary||last==null||android.os.SystemClock.elapsedRealtime()-last>=2000L)checkpoint(run)
  }
  internal fun restoreFailedDraft(id:String,text:String,files:List<Attachment>){
   if(active.id==id){

@@ -158,6 +158,9 @@ data class Step(val id:String,val name:String,val args:String,val output:String=
 // Number of tool starts before this provider block. Older archives have no ordering information.
 data class Thought(val text:String,val after:Int,val narration:Boolean=false)
 
+private const val InterruptedTurn="Сессия прервалась. Проверьте файлы перед повтором."
+internal val Line.interruptedTurn get()=note==InterruptedTurn
+
 // Usage is a snapshot of the session, not the sum of each assistant turn's billable tokens.
 data class ContextUsage(val tokens:Int,val contextWindow:Int){
  companion object {
@@ -205,7 +208,7 @@ data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Li
   fun read(j:JSONObject):ThreadData {
    val id=UUID.fromString(j.getString("id")).toString()
    val rows=j.optJSONArray("lines").objects(Line::read).toMutableList()
-   if(j.optBoolean("running")&&rows.lastOrNull()?.who=="agent") rows[rows.lastIndex]=rows.last().copy(note="Сессия прервалась. Проверьте файлы перед повтором.")
+   if(j.optBoolean("running")&&rows.lastOrNull()?.who=="agent") rows[rows.lastIndex]=rows.last().copy(note=InterruptedTurn)
    fun uuidField(key:String)=if(j.isNull(key))null else UUID.fromString(j.getString(key)).toString()
    return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),uuidField("project"),false,j.optString("model"),j.optString("level","inherit"),
     uuidField("parent"),j.optString("forkAt").ifBlank{null},j.optInt("inherited").coerceIn(0,rows.size),uuidField("folder"))
