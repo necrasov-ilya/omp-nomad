@@ -624,11 +624,19 @@ class Pocket(val ctx:Context){
    }finally{importing=false}
   }
  }
- private fun importFile(workspaceId:String,uri:Uri,source:Boolean):Attachment{
+ private suspend fun importFile(workspaceId:String,uri:Uri,source:Boolean):Attachment{
   val resolver=ctx.contentResolver
+  var expected:Long?=null
   val display=runCatching{
-   resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}
+   val columns=if(source)arrayOf(OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE) else arrayOf(OpenableColumns.DISPLAY_NAME)
+   resolver.query(uri,columns,null,null,null)?.use{cursor->
+    if(!cursor.moveToFirst())return@use null
+    val size=cursor.getColumnIndex(OpenableColumns.SIZE)
+    if(size>=0&&!cursor.isNull(size))expected=cursor.getLong(size)
+    cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+   }
   }.getOrNull()
+  val space=if(source)SourceSpace(expected){ctx.cacheDir.usableSpace} else null
   val name=safeFile(display?:uri.lastPathSegment?.substringAfterLast('/')?:"file.txt")
   val mime=runCatching{resolver.getType(uri)}.getOrNull()
   val image=mime?.startsWith("image/")==true||((mime==null||mime=="application/octet-stream")&&name.substringAfterLast('.',"").lowercase() in imageExtensions)
@@ -643,8 +651,10 @@ class Pocket(val ctx:Context){
      val buffer=ByteArray(64*1024)
      var size=0L
      while(true){
+      currentCoroutineContext().ensureActive()
       val n=src.read(buffer)
       if(n<0)break
+      space?.reserve(n)
       size+=n
       if(!source)require(size<=MaxFileBytes){ctx.getString(R.string.draft_file_too_big,MaxFileMiB)}
       out.write(buffer,0,n)
@@ -653,6 +663,7 @@ class Pocket(val ctx:Context){
    }
    var index=0
    while(true){
+    currentCoroutineContext().ensureActive()
     val target=File(dir,if(index==0)name else "$index-$name")
     check(!Files.isSymbolicLink(root.toPath())&&!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
     try{

@@ -16,6 +16,20 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 
 class ProjectDataTest{
+ @Test fun sourceImportChecksSpaceBeforeCopyAndAgainForUnknownOrIncorrectSizes(){
+  val mib=1024*1024
+  val free=65L*mib
+  check(runCatching{SourceSpace(2L*mib){free}}.exceptionOrNull() is IllegalStateException)
+  for(expected in listOf(null,1L)){
+   var checks=0
+   val space=SourceSpace(expected){if(checks++==0)100L*mib else 64L*mib}
+   repeat(64){space.reserve(64*1024)}
+   check(checks==1)
+   check(runCatching{space.reserve(1)}.exceptionOrNull() is IllegalStateException)
+   check(checks==2)
+  }
+ }
+
  @Test fun legacyMetadataKeepsTheFolderAndNewProjectsRoundTrip(){
   val id=uuid()
   val legacy=json("name" to "Первый","id" to id)

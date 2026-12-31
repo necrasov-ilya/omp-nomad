@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,6 +25,21 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 internal const val SourceFolder="pocket-sources"
+
+// SAF providers can omit or misreport the size. Leave room for chat history and keep
+// checking the destination volume while streaming large videos from external storage.
+internal class SourceSpace(expected:Long?,private val usableSpace:()->Long){
+ private fun allowance(minimum:Long):Long{
+  val left=usableSpace()-64L*1024*1024
+  check(left>=minimum){"Недостаточно места для копии. Освободите память на устройстве."}
+  return minOf(left,4L*1024*1024)
+ }
+ private var available=allowance(expected?.coerceAtLeast(0L)?:0L)
+ fun reserve(bytes:Int){
+  if(available<bytes)available=allowance(bytes.toLong())
+  available-=bytes
+ }
+}
 
 internal fun binarySourceIcon(extension:String)=when(extension.lowercase()){
  "mp4","m4v","mov","mkv","webm","avi","3gp","mpeg"->R.drawable.ic_monitor_smartphone
