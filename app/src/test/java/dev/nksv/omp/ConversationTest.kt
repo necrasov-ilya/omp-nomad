@@ -25,6 +25,58 @@ import kotlin.math.abs
 class ConversationTest{
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
+ @Test fun smallDragPausesEvenWhenTheEditorShrinksAndAQueuedTurnArrives()=readHistory(true)
+ @Test fun smallDragOnFinishedReplyDoesNotSnapBack()=readHistory(false)
+
+ private fun readHistory(running:Boolean){
+  val vm=Pocket(ui.activity)
+  val reply=Line("agent","Первая строка\n"+"Текст ответа\n".repeat(55))
+  vm.active=ThreadData(lines=listOf(Line("user","Запрос"),reply),running=running)
+  vm.chats=listOf(vm.active)
+  val run=LiveRun(vm.active,1)
+  if(running)vm.runs[run.id]=run
+  val shorter=mutableStateOf(false)
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    Conversation(vm,Modifier.height(580.dp),rememberNewTurn(vm)){compact->
+     Spacer(Modifier.height(if(compact||shorter.value)48.dp else 104.dp).testTag(if(compact)"brief" else "full"))
+    }
+   }
+  }
+  val feed=ui.onNode(hasScrollToIndexAction())
+  val text=ui.onNodeWithText("Первая строка",substring=true)
+  val end=ui.onNodeWithContentDescription("В конец")
+  fun top()=text.getUnclippedBoundsInRoot().top
+  val start=top()
+  feed.performTouchInput{swipe(center,center.copy(y=center.y+height*.04f),durationMillis=600)}
+  end.assertIsDisplayed()
+  ui.onNodeWithTag("full").assertExists()
+  check(top()>start)
+  ui.runOnIdle{shorter.value=true}
+  end.assertIsDisplayed()
+  val before=top()
+  if(running){
+   val more=reply.copy(body=reply.body+"Продолжение\n".repeat(6))
+   ui.runOnIdle{vm.active=vm.active.withReply(more)}
+   check(top()==before)
+   ui.runOnIdle{vm.delivered(run,Input("Дальше",emptyList(),Delivery.Queue),more,Line("agent"))}
+   end.assertIsDisplayed()
+   check(top()==before)
+  }
+  ui.runOnIdle{shorter.value=false}
+  end.assertIsDisplayed()
+  feed.performTouchInput{swipeDown()}
+  ui.onNodeWithTag("brief").assertExists()
+  end.performClick()
+  end.assertDoesNotExist()
+  ui.onNodeWithTag("full").assertExists()
+  feed.performTouchInput{swipe(center,center.copy(y=center.y+height*.3f),durationMillis=600)}
+  end.assertIsDisplayed()
+  feed.performTouchInput{swipeUp()}
+  end.assertDoesNotExist()
+  ui.onNodeWithTag("full").assertExists()
+ }
+
  @Test fun keyboardAndInputResizeKeepTheTailPinnedWithinTheSameFrame(){
   val vm=Pocket(ui.activity)
   val reply=Line("agent","Строка текста\n".repeat(55))

@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,12 +66,14 @@ internal fun Modifier.enterTurn(turn:NewTurn?,rise:Dp=6.dp,bubble:Boolean=false)
  }
 }
 
+private enum class Reading{Follow,Paused,History}
+
 // Measure the floating input first. The list can draw under its rounded edges,
 // but both the last baseline and the return button always clear the input.
 @Composable internal fun Conversation(vm:Pocket,modifier:Modifier,turn:NewTurn?,input:@Composable ColumnScope.(Boolean)->Unit){
- var follow by remember(vm.active.id){mutableStateOf(vm.filter.isBlank())}
+ val reading=remember(vm.active.id){mutableStateOf(if(vm.filter.isBlank())Reading.Follow else Reading.Paused)}
  SubcomposeLayout(modifier.fillMaxWidth()){limits->
-  val footer=subcompose("input"){Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){input(!follow&&vm.filter.isEmpty())}}
+  val footer=subcompose("input"){Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){input(reading.value==Reading.History&&vm.filter.isEmpty())}}
    .single().measure(limits.copy(minHeight=0))
   val hidden=vm.draftExpanded
   val bottom=if(hidden)0.dp else footer.height.toDp()
@@ -78,7 +81,7 @@ internal fun Modifier.enterTurn(turn:NewTurn?,rise:Dp=6.dp,bubble:Boolean=false)
    CompositionLocalProvider(LocalFiguresVisible provides !hidden){
     Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
      if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
-     else key(vm.active.id){MessageThread(vm,bottom,(limits.maxHeight-footer.height).toDp(),turn,follow){follow=it}}
+     else key(vm.active.id){MessageThread(vm,bottom,(limits.maxHeight-footer.height).toDp(),turn,reading)}
     }
    }
   }.single().measure(limits)
@@ -124,7 +127,10 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
 
 private class TailAnchor(var height:Dp,var request:Int,var filter:String)
 
-@Composable private fun BoxScope.MessageThread(vm:Pocket,bottom:Dp,height:Dp,turn:NewTurn?,follow:Boolean,setFollow:(Boolean)->Unit){
+@Composable private fun BoxScope.MessageThread(vm:Pocket,bottom:Dp,height:Dp,turn:NewTurn?,reading:MutableState<Reading>){
+ // Read the same flag in the gesture and after every suspended scroll frame.
+ // A Boolean captured at composition time can still push the user back down.
+ var mode by reading
  val term=vm.filter.trim()
  val rows=remember(vm.active.lines,term){
   if(term.isEmpty())vm.active.lines else vm.active.lines.filter{it.body.contains(term,true)}
@@ -137,10 +143,36 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
  val smooth=motion==Motion.FULL
+ val threshold by rememberUpdatedState(with(LocalDensity.current){maxOf(bottom,72.dp).toPx()})
  val gesture=remember{object:NestedScrollConnection{
+  private var towardEnd=false
+  private var travel=0f
   override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset{
-   if(source==NestedScrollSource.UserInput&&available.y>0f&&list.canScrollBackward)setFollow(false)
+   if(source==NestedScrollSource.UserInput&&available.y!=0f){
+    towardEnd=available.y<0f
+    if(!towardEnd&&list.canScrollBackward&&mode==Reading.Follow){
+     travel=0f
+     mode=Reading.Paused
+    }
+   }
    return Offset.Zero
+  }
+  // A shorter editor or a collapsed journal can expose the end without the
+  // reader asking to follow it. Resume only on a return drag or its momentum.
+  override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset{
+   if(towardEnd&&(consumed.y<0f||available.y<0f)&&!list.canScrollForward&&vm.filter.isBlank()){
+    mode=Reading.Follow
+   }else if(mode==Reading.Paused){
+    // Shrinking a tall editor immediately would cancel a short drag by clamping
+    // the list back to its new, shorter end. Wait for a full editor of travel.
+    travel=(travel+consumed.y).coerceAtLeast(0f)
+    if(travel>=threshold)mode=Reading.History
+   }
+   return Offset.Zero
+  }
+  override suspend fun onPostFling(consumed:Velocity,available:Velocity):Velocity{
+   towardEnd=false
+   return Velocity.Zero
   }
  }}
  // This page is subcomposed before its list is measured. Pin the end in that
@@ -150,29 +182,24 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
  SideEffect{
   val jump=anchor.filter!=term||anchor.request!=request
   if(jump){
-   setFollow(term.isEmpty())
+   mode=if(term.isEmpty())Reading.Follow else Reading.Paused
    list.requestScrollToItem(if(term.isEmpty())rows.size else 0)
-  }else if(anchor.height!=height&&height>0.dp&&follow&&term.isEmpty()&&!list.isScrollInProgress){
+  }else if(anchor.height!=height&&height>0.dp&&mode==Reading.Follow&&term.isEmpty()&&!list.isScrollInProgress){
    list.requestScrollToItem(rows.size)
   }
   anchor.height=height
   anchor.request=request
   anchor.filter=term
  }
- LaunchedEffect(list){
-  snapshotFlow{list.canScrollForward||list.isScrollInProgress}.collect{away->
-   if(!away&&vm.filter.isBlank())setFollow(true)
-  }
- }
  // Follow measured growth, not tokens. Never scroll back.
- LaunchedEffect(list,follow,smooth){
-  if(!follow)return@LaunchedEffect
+ LaunchedEffect(list,mode==Reading.Follow,smooth){
+  if(mode!=Reading.Follow)return@LaunchedEffect
   snapshotFlow{list.canScrollForward&&!list.isScrollInProgress}.collect{behind->
    if(!behind)return@collect
    var previous=0L
-   while(follow&&list.canScrollForward&&!list.isScrollInProgress){
+   while(mode==Reading.Follow&&list.canScrollForward&&!list.isScrollInProgress){
     val frame=withFrameNanos{it}
-    if(!follow||list.isScrollInProgress)break
+    if(mode!=Reading.Follow||list.isScrollInProgress)break
     val layout=list.layoutInfo
     val last=layout.visibleItemsInfo.lastOrNull()?:break
     val extra=if(last.index==layout.totalItemsCount-1)0 else layout.mainAxisItemSpacing+1
@@ -208,7 +235,7 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
   if(rows.isEmpty())item{Message("Нет совпадений")}
   item("end"){Spacer(Modifier.height(1.dp))}
  }
- if(!follow&&list.canScrollForward&&term.isEmpty())Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
+ if(mode!=Reading.Follow&&term.isEmpty())Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
   Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
    scope.launch{
     val layout=list.layoutInfo
@@ -224,7 +251,7 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
      }
      else->list.animateScrollToItem(rows.size)
     }
-    setFollow(true)
+    mode=Reading.Follow
    }
   }
  }
