@@ -45,7 +45,7 @@ internal val destinations=listOf(
 private val chatSlot=destinations.indexOfFirst{it.tab==Tabs.Chat}
 
 private val dockHeight=48.dp
-private val dockMargin=9.dp
+private val dockMargin=6.dp
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
 @Stable private class TabScrub {
@@ -106,7 +106,7 @@ private val dockMargin=9.dp
    val dismissLabel=stringResource(R.string.nav_close_recent)
    if(recent)Box(Modifier.matchParentSize().semantics{contentDescription=dismissLabel}
     .clickable(remember{MutableInteractionSource()},indication=null){recent=false})
-   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=384.dp).fillMaxWidth().padding(horizontal=20.dp,vertical=dockMargin)){
+   Box(Modifier.align(Alignment.BottomCenter).widthIn(max=360.dp).fillMaxWidth().padding(horizontal=24.dp,vertical=dockMargin)){
     val origin=TransformOrigin(.15f,1f)
     androidx.compose.animation.AnimatedVisibility(recent,modifier=Modifier.align(Alignment.BottomStart).padding(bottom=dockHeight+dockMargin),
      enter=if(motion)fadeIn(tween(125))+scaleIn(spring(.84f,520f),.78f,origin)+slideInVertically(tween(185,easing=LinearOutSlowInEasing)){it/8} else EnterTransition.None,
@@ -152,7 +152,7 @@ private val dockMargin=9.dp
     vm.runs[chat.id]?.let{RunIndicator(it)}
    }
   if(vm.chats.isNotEmpty())Item(R.drawable.ic_history,stringResource(R.string.nav_history)){close();openHistory()}
-  Item(R.drawable.ic_square_pen,stringResource(R.string.nav_new_chat),arrow=false){close();vm.newChat()}
+  Item(R.drawable.ic_square_pen,stringResource(R.string.nav_new_chat),arrow=false){close();vm.newChat(null)}
  }
 }
 
@@ -197,7 +197,7 @@ private fun magnetic(x:Float):Float{
   val ink=Ink
   val track=surface.copy(alpha=if(Ground.luminance()<.5f).18f else .13f)
   val highlight=if(Ground.luminance()<.5f)ink.copy(alpha=.062f) else ink.copy(alpha=.045f)
-  Box(Modifier.align(Alignment.CenterStart).size(pill,39.dp).graphicsLayer{
+  Box(Modifier.align(Alignment.CenterStart).size(pill,36.dp).graphicsLayer{
    val gap=lead.value-tail.value
    val center=lead.value-.38f*gap
    val stretch=abs(gap).coerceAtMost(.56f)
@@ -304,7 +304,7 @@ private fun magnetic(x:Float):Float{
  val touch=animateFloatAsState(if(pressed&&motion)1f else 0f,if(motion)spring(.77f,810f) else snap(),label="glyph press")
  val ink=Blue
  val muted=lerp(Muted,Ink,.22f)
- Spacer(Modifier.size(24.dp).graphicsLayer{
+ Spacer(Modifier.size(21.dp).graphicsLayer{
   val near=1f-abs(position.value-index).coerceIn(0f,1f)
   val amount=lift.value*near
   val scale=1f+amount*.095f-touch.value*.052f

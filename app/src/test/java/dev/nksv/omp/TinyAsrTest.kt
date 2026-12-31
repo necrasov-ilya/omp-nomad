@@ -78,6 +78,27 @@ class TinyAsrTest {
         assertTrue(engine.installed())
     }
 
+    @Test fun sameLengthTelegramWeightsAreReplacedOnlyAfterVerification() {
+        val pack = org.json.JSONObject(BuildConfig.TINY_ASR_PACK)
+        val next = pack.getJSONObject("speech")
+        assertEquals(38257705, next.getInt("bytes"))
+        assertTrue(next.getString("url").contains("/alesha-pro/TinyASR-RU-IT/resolve/"))
+        assertTrue(pack.getJSONObject("vad").getString("url").contains("/TelegramMessenger/TinyASR/"))
+        val legacy = File(dir.apply { mkdirs() }, "en-ru-uk.tzf").also { it.writeBytes(data) }
+        File(dir, vad.name).writeBytes(data)
+        val models = listOf(file.copy(name = next.getString("name")), vad)
+        val engine = TinyAsr(dir, models) { _, read -> read(compressed.inputStream()) }
+        assertFalse(engine.installed())
+        assertTrue(engine.legacyPack())
+        assertThrows(CancellationException::class.java) {
+            runBlocking { engine.install { if (it > 0) throw CancellationException() } }
+        }
+        assertArrayEquals(data, legacy.readBytes())
+        runBlocking { engine.install() }
+        assertTrue(engine.installed())
+        assertFalse(engine.legacyPack())
+    }
+
     @Test fun onlyHttpsHuggingFaceRedirects() {
         for (host in listOf("huggingface.co", "us.aws.cdn.hf.co", "cdn-lfs.huggingface.co")) {
             assertEquals(host, modelUrl(URL("https://$host/path")).host)

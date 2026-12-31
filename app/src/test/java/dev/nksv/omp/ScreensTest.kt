@@ -165,11 +165,16 @@ class ScreensTest {
   check(Appearance(prefs).look==DefaultLook)
   check(DefaultLook.effective(false).motion==Motion.OFF)
  }
- @Test fun settingsAreOneSearchableDestinationFromChatAndDrawer(){
+ @Test fun chatActionsAreLocalAndSettingsRemainSearchable(){
   val vm=Pocket(ui.activity)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithContentDescription("Действия чата").performClick()
-  ui.onNode(hasText("Настройки") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+  for(title in listOf("Настройки","Провайдеры","Рассуждения","Доступ к командам","Поиск в интернете")){
+   ui.onNode(hasText(title) and hasAnyAncestor(isPopup())).assertDoesNotExist()
+  }
+  ui.onNode(hasText("Файлы проекта") and hasAnyAncestor(isPopup())).assertIsDisplayed().performClick()
+  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithContentDescription("Настройки").performClick()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
   ui.onNodeWithText("Среда OMP").assertIsDisplayed()
   ui.onNodeWithContentDescription("Поиск в настройках").performClick()
@@ -183,8 +188,7 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Меню").performClick()
   ui.onNodeWithText("Настройки").performClick()
   ui.onNodeWithText("Доступ к командам").assertIsDisplayed()
-  ui.onNodeWithText("Файлы проекта").performScrollTo().performClick()
-  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithText("Файлы проекта").assertDoesNotExist()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
  }
  @Test fun webSearchFollowsSubscriptionAndKeepsKeylessChoice(){
@@ -209,7 +213,7 @@ class ScreensTest {
   ui.onNodeWithText("Авто · Exa").assertIsDisplayed()
   ui.runOnIdle{vm.tab=Tabs.Chat;vm.chosen=account.key}
   ui.onNodeWithContentDescription("Поиск в интернете: Авто · ChatGPT").assertDoesNotExist()
-  ui.onNodeWithContentDescription("Добавить").performClick()
+  ui.onNodeWithContentDescription("Настройки").performClick()
   ui.onNodeWithText("Авто · ChatGPT").assertIsDisplayed()
   tap("Поиск в интернете")
   save("Search",true)
@@ -226,7 +230,6 @@ class ScreensTest {
    check(saved==SearchChoice(SearchService.Exa)&&saved.resolve(account)?.keyless==true)
    check(!vm.vault.has(SearchService.Exa.vaultId))
   }
-  ui.onNodeWithContentDescription("Добавить").performClick()
   tap("Поиск в интернете")
   tap("Выключен")
   ui.runOnIdle{check(vm.search.resolve(account)==null)}
@@ -242,7 +245,20 @@ class ScreensTest {
   val control=ui.onNodeWithContentDescription("Изменить уровень рассуждения")
   val editor=ui.onNode(hasSetTextAction())
   check(control.fetchSemanticsNode().boundsInRoot.top>=editor.fetchSemanticsNode().boundsInRoot.bottom)
+  ui.runOnIdle{vm.setAccess(Approval.Full)}
+  ui.onNodeWithContentDescription("Добавить · полный доступ").assertIsDisplayed()
   save("Composer")
+  val send=ui.onNodeWithContentDescription("Отправить")
+  send.performTouchInput{down(center)}
+  ui.mainClock.advanceTimeBy(400)
+  ui.onNodeWithText("Интеллект").assertIsDisplayed()
+  val high=ui.onNodeWithText("Высокий").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+  val centerY=send.fetchSemanticsNode().boundsInRoot.center.y
+  send.performTouchInput{moveBy(androidx.compose.ui.geometry.Offset(0f,high.center.y-centerY))}
+  save("Intelligence")
+  send.performTouchInput{moveTo(center);up()}
+  ui.onNodeWithText("Интеллект").assertDoesNotExist()
+  ui.runOnIdle{check(vm.effort=="medium"&&vm.draft=="Сверь размеры и сохрани результат"&&!vm.busy)}
   control.performClick()
   val track=ui.onNodeWithContentDescription("Уровень рассуждения")
   track.performTouchInput{swipeLeft()}
@@ -368,6 +384,9 @@ class ScreensTest {
   ui.runOnIdle{vm.runs.clear();vm.open(first)}
   ui.onNodeWithText("ECONNRESET").assertIsDisplayed()
   ui.onNodeWithText("Контекст 19%").assertIsDisplayed()
+  // Tap the outer inset that used to sit outside the clickable node.
+  meter.performTouchInput{click(center.copy(x=2f))}
+  ui.onNodeWithText("12 480 из 65 536 токенов").assertIsDisplayed()
  }
  @Test fun eventsShareOneCollapsibleChainAndOpenTheirOwnDetails(){
   val vm=Pocket(ui.activity)
@@ -438,6 +457,68 @@ class ScreensTest {
   ui.onNodeWithText("Полный доступ").performClick()
   ui.onNodeWithText("Вручную").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Manual)}
+ }
+
+ @Test fun drawerMenuStaysOnItsRowAndLeavesDraftAlone(){
+  val vm=Pocket(ui.activity)
+  val target=ThreadData(title="Диктовка в Pocket",lines=listOf(Line("user","Проверь распознавание")))
+  val other=ThreadData(title="Сравнение моделей",lines=listOf(Line("user","Сравни метрики")))
+  vm.chats=listOf(other,target,ThreadData(title="Наброски интерфейса"),ThreadData(title="Новый проект",pinned=true))
+  vm.active=other
+  vm.updateDraft("Вернуться к графику")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Действия чата").performClick()
+  ui.onNodeWithText("Найти в чате").assertIsDisplayed()
+  ui.onNodeWithText("Новая ветка").assertIsDisplayed()
+  save("ChatActions",true)
+  ui.runOnIdle{vm.sheet=PocketSheet.None}
+  ui.onNodeWithContentDescription("Меню").performClick()
+  save("Drawer")
+  ui.onNodeWithText(target.pretty).performTouchInput{longClick()}
+  ui.onNodeWithText("Закрепить").assertIsDisplayed()
+  ui.onNodeWithText("Рассуждения").assertDoesNotExist()
+  save("HistoryActions",true)
+  ui.onNodeWithText("Закрепить").performClick()
+  ui.runOnIdle{
+   check(vm.active==other&&vm.draft=="Вернуться к графику")
+   check(vm.chats.single{it.id==target.id}.pinned)
+  }
+ }
+
+ @Test fun regenerationAsksBeforeUsingDraftOrOpeningANewBranch(){
+  val vm=Pocket(ui.activity)
+  val model=Model("openai","test","GPT",thinking=listOf("low","medium","high"))
+  vm.models=listOf(model)
+  vm.accounts=setOf(model.source)
+  vm.select(model,"medium")
+  val ask=Line("user","Сравни три сборки по времени запуска. Покажи, что изменилось после оптимизации.")
+  val reply=Line("agent","""На холодном старте третья сборка открывается за 1,2 секунды. Это вдвое быстрее первой.
+
+```chart
+{"type":"bar","title":"Время запуска","unit":"с","labels":["Первая","Вторая","Третья"],"series":[{"name":"Холодный","values":[2.4,1.8,1.2]},{"name":"Повторный","values":[1.1,0.8,0.6]}]}
+```""",usage=ContextUsage(9630,65536))
+  vm.active=ThreadData(title="Время запуска",lines=listOf(ask,reply),model=model.key)
+  vm.chats=listOf(vm.active)
+  vm.updateDraft("А сколько занимает загрузка модели?")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Развернуть график").assertIsDisplayed()
+  save("ChartCard")
+  ui.onNodeWithContentDescription("Развернуть график").performClick()
+  ui.onNodeWithText("Повторный").performClick()
+  save("Chart",true)
+  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithContentDescription("Создать ответ заново").performClick()
+  ui.onNodeWithText("Повторить").assertIsDisplayed()
+  ui.onNodeWithText("Вставить в черновик").assertIsDisplayed()
+  save("Regenerate",true)
+  ui.onNodeWithText("Отмена").performClick()
+  ui.onNodeWithContentDescription("Создать ветку отсюда").performClick()
+  ui.onNodeWithText("Начать новую ветку?").assertIsDisplayed()
+  ui.onNodeWithText("Отмена").performClick()
+  ui.runOnIdle{
+   check(vm.draft=="А сколько занимает загрузка модели?"&&vm.chats.single()==vm.active)
+   check(vm.pendingFork==null&&vm.runs.isEmpty())
+  }
  }
 
  @Test fun tour(){
@@ -511,8 +592,10 @@ class ScreensTest {
    check(readOnly.tools(listOf("new_context")).none{it in listOf("write","bash","new_context","task","eval","retain")})
    vm.toggle("editing",true)
   }
-  ui.onNodeWithText("Слова").performClick()
+  save("Agent")
+  ui.onNodeWithText("Магические слова").performClick()
   ui.onNodeWithText("workflowz",substring=true).assertExists()
+  ui.onNodeWithContentDescription("Назад").performClick()
   ui.onNodeWithContentDescription("Назад").performClick()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
   ui.onNodeWithText("Оформление").performClick()
@@ -545,7 +628,7 @@ class ScreensTest {
   ui.onNodeWithText("Отклонить").assertIsDisplayed()
   ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
-  save("Drawer")
+  ui.onNodeWithText("Здесь появятся ваши чаты").assertIsDisplayed()
  }
  @Test fun dictationAndFilesStayAvailableWithAnUnsentMessage(){
   val vm=Pocket(ui.activity)
@@ -559,7 +642,7 @@ class ScreensTest {
   mic.assertIsDisplayed().performClick()
   val download=ui.activity.getString(R.string.voice_size,TinyAsr.downloadMb)
   ui.waitUntil(10000){ui.onAllNodesWithText(download).fetchSemanticsNodes().isNotEmpty()}
-  ui.onNodeWithText("TinyASR от Telegram").assertIsDisplayed()
+  ui.onNodeWithText("TinyASR RU-IT").assertIsDisplayed()
   ui.onNodeWithText("Диктовать через Android").performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Русский").performClick().assertIsSelected()
   ui.onNodeWithText(download).assertIsDisplayed()
@@ -572,7 +655,9 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Добавить").performClick()
   val first=ui.onNodeWithText("Фото").assertIsDisplayed().getUnclippedBoundsInRoot()
   val second=ui.onNodeWithText("Файлы").assertIsDisplayed().getUnclippedBoundsInRoot()
-  check(first.right<=second.left)
+  check(first.bottom<=second.top)
+  ui.onNodeWithText("Провайдеры").assertDoesNotExist()
+  ui.onNodeWithText("Поиск в интернете").assertDoesNotExist()
   save("Attachments",true)
   ui.onNodeWithText("Из проекта").performClick()
   ui.onNodeWithText("Файлы проекта").assertIsDisplayed()

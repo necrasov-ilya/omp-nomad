@@ -20,50 +20,53 @@ import kotlin.math.*
 
 private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").replace('.',',')+if(unit.isBlank())"" else " $unit"
 
-@Composable internal fun ChartView(chart:ChartData){
- var full by remember{mutableStateOf(false)}
+@Composable internal fun ChartView(data:ChartData){
+ var full by remember(data){mutableStateOf(false)}
+ var scenario by remember(data){mutableIntStateOf(0)}
+ val chart=remember(data,scenario){data.copy(index=scenario)}
  val title=chart.title.ifBlank{when(chart.type){"line"->"График";"donut"->"Доли";else->"Сравнение"}}
- val selected=remember(chart){mutableIntStateOf(if(chart.type=="line")chart.labels.lastIndex else chart.values.indexOf(chart.values.max()))}
- Group{
-  Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp,top=4.dp),verticalAlignment=Alignment.CenterVertically){
-   Text(title,Modifier.weight(1f),fontSize=16.sp,lineHeight=21.sp,fontWeight=Bold,color=Ink,maxLines=2,overflow=TextOverflow.Ellipsis)
-   Round(R.drawable.ic_external_link,"Развернуть график",Color.Transparent,Muted,48,18){full=true}
+ val selected=remember(data){mutableIntStateOf(if(chart.type=="line")chart.labels.lastIndex else chart.values.indexOf(chart.values.max()))}
+ val i=selected.intValue
+ FigureCard(title,R.drawable.ic_activity,open={full=true},openLabel="Развернуть график"){
+  Row(Modifier.semantics{contentDescription="${chart.labels[i]}: ${chart.value(i)}"},
+   horizontalArrangement=Arrangement.spacedBy(5.dp)){
+   val name=chart.series[scenario].name
+   val prefix=if(name.isEmpty())"" else "$name · "
+   Text(prefix+chart.labels[i],Modifier.weight(1f,fill=false),color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+   Text(chart.value(i),color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   }
-  Plot(chart,selected,false)
  }
  if(full)ReaderWindow(title,{full=false}){
-  Column(Modifier.widthIn(max=760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=10.dp,vertical=12.dp)){
-   Plot(chart,selected,true)
-   if(chart.type=="line"){
-    HorizontalDivider(color=LineColor)
-    chart.labels.indices.forEach{i->Datum(chart,i,selected,if(i==selected.intValue)Sky else Quiet)}
+  Column(Modifier.widthIn(max=760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp)){
+   if(chart.series.size>1){
+    ChoiceBar(chart.series.map{it.name},scenario){scenario=it}
+    Spacer(Modifier.height(16.dp))
+   }
+   when(chart.type){
+    "line"->{
+     LinePlot(chart,selected)
+     HorizontalDivider(Modifier.padding(top=12.dp),color=LineColor)
+     chart.labels.indices.forEach{n->Datum(chart,n,selected,if(n==selected.intValue)Sky else Quiet)}
+    }
+    "donut"->RingPlot(chart,selected)
+    else->Bars(chart)
    }
   }
  }
 }
 
-@Composable private fun Plot(chart:ChartData,selected:MutableIntState,full:Boolean){
- Column(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,bottom=12.dp)){
-  when(chart.type){
-   "line"->LinePlot(chart,selected,full)
-   "donut"->RingPlot(chart,selected)
-   else->Bars(chart,full)
-  }
- }
-}
-
-@Composable private fun Bars(chart:ChartData,full:Boolean){
- val low=minOf(0.0,chart.values.min())
- val high=maxOf(0.0,chart.values.max())
+@Composable private fun Bars(chart:ChartData){
+ // Keep the scale fixed when a user compares scenarios.
+ val low=minOf(0.0,chart.series.minOf{it.points.min()})
+ val high=maxOf(0.0,chart.series.maxOf{it.points.max()})
  val range=if(high==low)1.0 else high-low
  val zero=(-low/range).toFloat()
  val track=LineColor
- val count=if(full)chart.labels.size else minOf(7,chart.labels.size)
- repeat(count){i->
+ chart.labels.indices.forEach{i->
   val v=chart.values[i]
   val color=if(v<0)Violet else Sky
   Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true){}.padding(top=8.dp,bottom=5.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-   Text(chart.labels[i],Modifier.weight(1f),color=Ink,fontSize=14.sp,maxLines=if(full)Int.MAX_VALUE else 2,overflow=TextOverflow.Ellipsis)
+   Text(chart.labels[i],Modifier.weight(1f),color=Ink,fontSize=14.sp)
    Text(chart.value(i),Modifier.widthIn(max=140.dp),textAlign=TextAlign.End,fontSize=14.sp,fontWeight=Bold,color=Ink)
   }
   Canvas(Modifier.fillMaxWidth().height(8.dp)){
@@ -76,26 +79,32 @@ private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").repla
   }
   Spacer(Modifier.height(6.dp))
  }
- if(count<chart.labels.size)Text("Показано $count из ${chart.labels.size}",color=Muted,fontSize=13.sp)
 }
 
-@Composable private fun LinePlot(chart:ChartData,selected:MutableIntState,full:Boolean){
+@Composable private fun LinePlot(chart:ChartData,selected:MutableIntState){
  val i=selected.intValue
  val values=chart.values
  val last=values.lastIndex
- val low=values.min();val high=values.max()
+ val low=chart.series.minOf{it.points.min()}
+ val high=chart.series.maxOf{it.points.max()}
  val sky=Sky;val line=LineColor;val background=Panel
+ val pulse=rememberPulse()
+ fun pick(x:Float,width:Int){
+  if(width==0)return
+  val next=(x/width*last).roundToInt().coerceIn(0,last)
+  if(next!=selected.intValue){selected.intValue=next;pulse(Pulse.Tick)}
+ }
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   Text(chart.value(i),Modifier.weight(1f,false),fontSize=23.sp,lineHeight=28.sp,fontWeight=Bold,color=Ink)
   Text(chart.labels[i],Modifier.weight(1f),color=Muted,fontSize=14.sp)
  }
- Canvas(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp).height(if(full)234.dp else 140.dp)
+ Canvas(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp).height(234.dp)
   .semantics{
    contentDescription="${chart.labels[i]}: ${chart.value(i)}"
    progressBarRangeInfo=ProgressBarRangeInfo(i.toFloat(),0f..last.toFloat(),last-1)
    setProgress{selected.intValue=it.roundToInt().coerceIn(0,last);true}
-  }.pointerInput(last){detectTapGestures{selected.intValue=(it.x/size.width*last).roundToInt().coerceIn(0,last)}}
-  .pointerInput(last){detectHorizontalDragGestures{change,_->selected.intValue=(change.position.x/size.width*last).roundToInt().coerceIn(0,last)}}){
+  }.pointerInput(last,selected,pulse){detectTapGestures{pick(it.x,size.width)}}
+  .pointerInput(last,selected,pulse){detectHorizontalDragGestures{change,_->pick(change.position.x,size.width)}}){
   val pad=7.dp.toPx()
   fun pos(index:Int):Offset{
    val fraction=if(low==high).5f else ((high-values[index])/(high-low)).toFloat()
@@ -144,7 +153,7 @@ private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").repla
 @Composable private fun Datum(chart:ChartData,i:Int,selected:MutableIntState,color:Color){
  val active=i==selected.intValue
  Row(Modifier.fillMaxWidth().background(if(active)Sky.copy(.09f) else Color.Transparent,rounded(12))
-  .clickable(role=Role.Button){selected.intValue=i}.heightIn(min=48.dp).padding(horizontal=10.dp),
+  .clickable(role=Role.Button,onClick=touch{selected.intValue=i}).heightIn(min=48.dp).padding(horizontal=10.dp),
   horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
   Dot(color,9)
   Text(chart.labels[i],Modifier.weight(1f),fontSize=14.sp,color=Ink)

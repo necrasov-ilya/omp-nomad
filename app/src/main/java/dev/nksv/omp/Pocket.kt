@@ -162,6 +162,9 @@ class Pocket(val ctx:Context){
  }
  var goBottom by mutableIntStateOf(0)
  var pendingDelete by mutableStateOf<ThreadData?>(null)
+ internal var pendingFork by mutableStateOf<ForkRequest?>(null)
+ internal var forking by mutableStateOf(false)
+  private set
  var pickerSource by mutableStateOf("")
  private var setupJob:Job?=null
  val current get()=models.find{it.key==chosen}
@@ -390,6 +393,7 @@ class Pocket(val ctx:Context){
  fun open(t:ThreadData){
   if(importing&&active.id!=t.id){toast(ctx.getString(R.string.import_wait));return}
   if(active.id!=t.id){
+   pendingFork=null
    flushDraft()
    if(active.lines.isEmpty()&&(draft.isNotBlank()||attachments.isNotEmpty()))
     replace(active.copy(title=active.title.ifEmpty{"Черновик"},model=chosen,level=effort))
@@ -403,6 +407,57 @@ class Pocket(val ctx:Context){
   prefs.edit().putString("last",t.id).putString("lastProject",t.projectId).apply()
  }
  fun newChat(projectId:String?=active.projectId)=open(ThreadData(projectId=projectId))
+ internal fun forkChat(chat:ThreadData,at:Line?=chat.lines.lastOrNull(),regenerate:Boolean=false){
+  if(at==null||forking)return
+  val source=if(active.id==chat.id)active else chats.find{it.id==chat.id}?:return
+  if(source.id in runs||source.running){toast("Дождитесь окончания задачи в этом чате");return}
+  if(importing){toast(ctx.getString(R.string.import_wait));return}
+  val request=source.branch(active.id,at,regenerate)?:return
+  sheet=PocketSheet.None
+  pendingFork=request
+ }
+ internal fun confirmFork(request:ForkRequest){
+  if(forking||pendingFork!==request)return
+  val source=request.source
+  val child=request.child
+  fun currentSource()=if(active.id==source.id)active else chats.find{it.id==source.id}
+  fun valid()=pendingFork===request&&active.id==request.origin&&!importing&&
+   source.id !in runs&&source==currentSource()
+  if(!valid()){pendingFork=null;return}
+  val retry=request.retry?.requestParts()
+  forking=true
+  scope.launch{
+   val sessions=File(engine.user,"chats")
+   try{
+    val native=withContext(disk){
+     val copied=request.createSession(sessions)
+     try{archive.put(child)}catch(e:Exception){erase(File(sessions,child.id));throw e}
+     copied
+    }
+    // A notification or share intent may have switched chats while the disk
+    // copy was running. Never send a replay into that chat or touch its draft.
+    if(!valid()){
+     withContext(disk){archive.delete(child.id);erase(File(sessions,child.id))}
+     return@launch
+    }
+    chats=listOf(child)+chats
+    pendingFork=null
+    open(child)
+    if(!native)toast("История восстановлена по сообщениям без служебного журнала OMP")
+    if(retry!=null){
+     draft=retry.first
+     draftFiles=retry.second
+     saveDraft()
+     send()
+    }
+   }catch(e:CancellationException){throw e}
+   catch(_:Exception){toast("Не удалось создать ветку. Проверьте свободное место.")}
+   finally{
+    if(pendingFork===request)pendingFork=null
+    forking=false
+   }
+  }
+ }
  private fun saveProjects(list:List<Project>){
   projects=list
   prefs.edit().putString("projects",JSONArray(list.map{it.asJson()}).toString()).apply()
@@ -452,7 +507,7 @@ class Pocket(val ctx:Context){
    archive.delete(t.id)
    erase(File(engine.user,"chats/"+t.id))
   }
-  if(t.projectId==null)deleteWorkspace(t.id)
+  if(t.projectId==null&&chats.none{it.workspaceId==t.workspaceId})deleteWorkspace(t.workspaceId)
  }
  private fun deleteWorkspace(id:String){
   features.forgetProject(id)
@@ -770,7 +825,7 @@ class Pocket(val ctx:Context){
 
 private fun Pocket.makePrompt(text:String,files:List<Attachment>,model:Model,folder:File):JSONObject{
  for(a in files)check(safeProjectEntry(folder,File(folder,a.name))){ctx.getString(R.string.draft_file_missing,a.name)}
- val body=if(files.isEmpty())text else text+"\n\nФайлы проекта в рабочей папке\n"+files.joinToString("\n"){"• "+it.name}
+ val body=promptBody(text,files)
  val obj=json("id" to "turn","type" to "prompt","message" to body)
  if(model.vision)obj.addPreviews(folder,files)
  return obj

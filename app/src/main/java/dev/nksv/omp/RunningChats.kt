@@ -2,12 +2,10 @@ package dev.nksv.omp
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -30,26 +28,26 @@ import kotlinx.coroutines.delay
   val hasMeter=run!=null||usage!=null
   val waiting=vm.runs.values.any{it.pending!=null}
   val density=LocalDensity.current
-  var tip by remember(vm.active.id,vm.sheet){mutableStateOf(false)}
+  var tip by remember(vm.active.id,vm.sheet,vm.busy){mutableStateOf(false)}
   val shape=rounded(24)
   val face=Modifier.widthIn(max=218.dp).shadow(3.dp,shape,clip=false).pane(Surface2,24)
   if(vm.busy){
    val label=run?.label?:if(waiting)"Нужен ответ" else "Задачи"
    Row(face.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-    BoxWithConstraints(Modifier.weight(1f).clip(CircleShape).clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runs})
+    BoxWithConstraints(Modifier.weight(1f).clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runs})
      .semantics{contentDescription="Активные задачи";stateDescription="$label, ${vm.runs.size} из $RunLimit"}
      .heightIn(min=48.dp).padding(start=12.dp,end=if(hasMeter)0.dp else 12.dp)){
      val wide=maxWidth>=with(density){133.sp.toDp()}
      Row(Modifier.align(Alignment.Center),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
       if(wide||waiting)Dot(if(waiting)Alarm else Sky,7)
-      Text(label,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=14.sp,fontWeight=Medium)
+      Text(label,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=13.sp,fontWeight=Medium)
       if(wide||run==null)Text("${vm.runs.size}/$RunLimit",color=Muted,fontSize=12.sp,maxLines=1)
       Glyph(R.drawable.ic_chevron_down,Muted,14)
      }
     }
     if(hasMeter)ContextMeter(usage,Modifier.size(48.dp)){tip=!tip}
    }
-  }else ContextMeter(usage,face.heightIn(min=48.dp).padding(horizontal=12.dp),summary=true){tip=!tip}
+  }else ContextMeter(usage,face.heightIn(min=48.dp),summary=true){tip=!tip}
   if(tip){
    LaunchedEffect(Unit){delay(4000);tip=false}
    val message=remember(usage){
@@ -69,11 +67,11 @@ import kotlinx.coroutines.delay
  val percent=fill?.let{"${(100*it).roundToInt()}%"}
  val track=Muted.copy(alpha=.28f)
  val tint=if(fill!=null&&fill>=.9f)Alarm else Sky
- Row(modifier.clip(CircleShape).clickable(role=Role.Button,onClick=touch(tap)).semantics{
+ Row(modifier.clickable(role=Role.Button,onClick=touch(tap)).semantics{
    contentDescription="Заполнение контекста"
    stateDescription=percent?:"Нет данных"
-  },horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
-  Canvas(Modifier.size(21.dp).padding(2.dp)){
+  }.padding(horizontal=if(summary)12.dp else 0.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+  Canvas(Modifier.size(19.dp).padding(2.dp)){
    val width=3.dp.toPx()
    drawCircle(track,style=Stroke(width))
    if(fill!=null&&fill>0f)drawArc(tint,-90f,360f*fill,false,style=Stroke(width,cap=StrokeCap.Round))

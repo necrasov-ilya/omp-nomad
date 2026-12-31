@@ -19,7 +19,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
@@ -49,6 +48,7 @@ val Violet:Color @Composable get()=MaterialTheme.colorScheme.secondary
 val Mono=FontFamily.Monospace
 val Medium=FontWeight.Medium
 val Bold=FontWeight.SemiBold
+internal val LocalCompactUi=staticCompositionLocalOf{true}
 val LocalTouch=staticCompositionLocalOf{true}
 val LocalMotion=compositionLocalOf{true}
 private val LocalLink=staticCompositionLocalOf{Color.Unspecified}
@@ -174,29 +174,33 @@ private fun typography(family:FontFamily):Typography{
 }
 
 @Composable fun touch(onClick:()->Unit):()->Unit{
- val h=LocalHapticFeedback.current
- val enabled=LocalTouch.current
- return {if(enabled)h.performHapticFeedback(HapticFeedbackType.TextHandleMove);onClick()}
+ val pulse=rememberPulse()
+ return {pulse(Pulse.Tick);onClick()}
 }
 @Composable fun Glyph(icon:Int,tint:Color=Ink,size:Int=21,label:String?=null,mod:Modifier=Modifier){
  Icon(painterResource(icon),label,mod.size(size.dp),tint=tint)
 }
 @Composable fun Round(icon:Int,label:String,bg:Color=Surface2,tint:Color=Ink,size:Int=48,glyph:Int=22,onTap:()->Unit){
- val face=if(bg==Surface2)Modifier.pane(bg,size/2) else Modifier.clip(CircleShape).background(bg)
+ val compact=LocalCompactUi.current
+ val visual=if(compact)minOf(size,41) else size
+ val face=if(bg==Surface2)Modifier.pane(bg,visual/2) else Modifier.clip(CircleShape).background(bg)
+ val pulse=rememberPulse()
+ val press=if(icon==R.drawable.ic_ellipsis_vertical||icon==R.drawable.ic_panel_left)Pulse.Open else Pulse.Tick
  TooltipBox(positionProvider=TooltipDefaults.rememberPlainTooltipPositionProvider(),
   tooltip={PlainTooltip{Text(label)}},state=rememberTooltipState()){
   // Reserve independent touch targets even on dense rows of small glyphs.
-  Box(Modifier.minimumInteractiveComponentSize().size(size.dp).then(face)
-   .clickable(role=Role.Button,onClick=touch(onTap)),contentAlignment=Alignment.Center){
-   Glyph(icon,tint,glyph,label)
+  Box(Modifier.minimumInteractiveComponentSize().size(visual.dp).then(face)
+   .clickable(role=Role.Button){pulse(press);onTap()},contentAlignment=Alignment.Center){
+   Glyph(icon,tint,if(compact)minOf(glyph,19) else glyph,label)
   }
  }
 }
 @Composable fun Head(title:String,leftIcon:Int=R.drawable.ic_arrow_left,onBack:()->Unit,right:@Composable ()->Unit={}){
- Box(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=9.dp).heightIn(min=48.dp)){
+ val compact=LocalCompactUi.current
+ Box(Modifier.fillMaxWidth().padding(horizontal=if(compact)13.dp else 18.dp,vertical=if(compact)5.dp else 9.dp).heightIn(min=48.dp)){
   Box(Modifier.align(Alignment.CenterStart)){Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)"Назад" else "Меню",onTap=onBack)}
   val style=LocalLook.current.finish
-  Text(title,Modifier.align(Alignment.Center).padding(horizontal=55.dp).semantics{heading()},color=Ink,fontSize=18.sp,lineHeight=23.sp,
+  Text(title,Modifier.align(Alignment.Center).padding(horizontal=55.dp).semantics{heading()},color=Ink,fontSize=if(compact)16.sp else 18.sp,lineHeight=if(compact)22.sp else 23.sp,
    fontWeight=if(style==Finish.BRUTAL)FontWeight.ExtraBold else Medium,fontFamily=if(style==Finish.SIGNAL)Mono else null,
    maxLines=2,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
   Box(Modifier.align(Alignment.CenterEnd)){right()}
@@ -204,11 +208,12 @@ private fun typography(family:FontFamily):Typography{
 }
 @Composable fun Dot(color:Color,size:Int=7){Box(Modifier.size(size.dp).background(color,CircleShape))}
 @Composable fun Primary(text:String,enabled:Boolean=true,background:Color=Blue,fg:Color=OnBlue,icon:Int=0,onTap:()->Unit){
- Row(Modifier.fillMaxWidth().heightIn(min=54.dp+RowGap).pane(if(enabled)background else Surface2,27,solidInk=true)
+ val compact=LocalCompactUi.current
+ Row(Modifier.fillMaxWidth().heightIn(min=if(compact)48.dp+RowGap.coerceAtLeast(0.dp) else 54.dp+RowGap).pane(if(enabled)background else Surface2,27,solidInk=true)
    .clickable(enabled=enabled,role=Role.Button,onClick=touch(onTap)).padding(horizontal=16.dp,vertical=11.dp),
    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
    if(icon!=0){Glyph(icon,if(enabled)fg else Quiet,20);Spacer(Modifier.width(8.dp))}
-   Text(text,fontSize=16.sp,lineHeight=21.sp,fontWeight=Bold,color=if(enabled)fg else Quiet,textAlign=TextAlign.Center)
+   Text(text,fontSize=if(compact)14.5.sp else 16.sp,lineHeight=21.sp,fontWeight=Bold,color=if(enabled)fg else Quiet,textAlign=TextAlign.Center)
  }
 }
 @Composable fun Tag(label:String,selected:Boolean=false,icon:Int=0,onTap:()->Unit){
@@ -280,26 +285,31 @@ private fun typography(family:FontFamily):Typography{
  }
 }
 @Composable fun Section(title:String){
- Text(title,color=Muted,fontSize=14.sp,fontWeight=Medium,modifier=Modifier.padding(start=5.dp,top=20.dp,bottom=11.dp).semantics{heading()})
+ val compact=LocalCompactUi.current
+ Text(title,color=Muted,fontSize=if(compact)13.sp else 14.sp,fontWeight=Medium,modifier=Modifier.padding(start=5.dp,top=if(compact)14.dp else 20.dp,bottom=if(compact)7.dp else 11.dp).semantics{heading()})
 }
 @Composable fun Group(bg:Color=Panel,items:@Composable ColumnScope.()->Unit){
- Column(Modifier.fillMaxWidth().pane(bg,24),content=items)
+ Column(Modifier.fillMaxWidth().pane(bg,if(LocalCompactUi.current)19 else 24),content=items)
 }
 @Composable fun Rule(){HorizontalDivider(color=LineColor,modifier=Modifier.padding(start=48.dp))}
 @Composable fun Item(icon:Int,title:String,detail:String="",tint:Color=Ink,extra:String="",arrow:Boolean=true,toggle:Boolean?=null,action:()->Unit){
- val click=touch(action)
+ val pulse=rememberPulse()
+ val compact=LocalCompactUi.current
+ val click={pulse(if(toggle==null)Pulse.Tick else Pulse.Confirm);action()}
  val hit=if(toggle==null)Modifier.clickable(role=Role.Button,onClick=click) else Modifier.toggleable(toggle,role=Role.Switch){click()}
  val stackExtra=extra.isNotEmpty()&&(LocalDensity.current.fontScale>1.25f||LocalConfiguration.current.screenWidthDp<360)
- Row(Modifier.fillMaxWidth().then(hit).heightIn(min=56.dp+RowGap*2).padding(horizontal=15.dp,vertical=(if(toggle==null)13.dp else 5.dp)+RowGap),
-  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-  Glyph(icon,tint,21)
+ val height=if(compact)maxOf(48.dp,48.dp+RowGap*2) else 56.dp+RowGap*2
+ val padding=if(compact)maxOf(4.dp,8.dp+RowGap) else (if(toggle==null)13.dp else 5.dp)+RowGap
+ Row(Modifier.fillMaxWidth().then(hit).heightIn(min=height).padding(horizontal=if(compact)14.dp else 15.dp,vertical=padding),
+  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(compact)11.dp else 13.dp)){
+  Glyph(icon,tint,if(compact)18 else 21)
   Column(Modifier.weight(1f)){
-   Text(title,color=tint,fontSize=15.5.sp,lineHeight=20.sp,overflow=TextOverflow.Ellipsis)
-   if(detail.isNotBlank())Text(detail,fontSize=13.sp,lineHeight=18.sp,color=Muted,modifier=Modifier.padding(top=3.dp))
+   Text(title,color=tint,fontSize=if(compact)14.5.sp else 15.5.sp,lineHeight=20.sp,overflow=TextOverflow.Ellipsis)
+   if(detail.isNotBlank())Text(detail,fontSize=if(compact)12.5.sp else 13.sp,lineHeight=if(compact)17.sp else 18.sp,color=Muted,modifier=Modifier.padding(top=if(compact)1.dp else 3.dp))
    if(stackExtra)Text(extra,fontSize=13.sp,lineHeight=18.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
   }
   if(extra.isNotEmpty()&&!stackExtra)Text(extra,fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=125.dp))
-  if(toggle!=null)Switch(toggle,null,colors=SwitchDefaults.colors(
+  if(toggle!=null)Switch(toggle,null,modifier=if(compact)Modifier.scale(.83f) else Modifier,colors=SwitchDefaults.colors(
    checkedThumbColor=OnBlue,checkedTrackColor=Blue,checkedBorderColor=Color.Transparent,
    uncheckedThumbColor=Ink,uncheckedTrackColor=Ink.copy(alpha=.19f).compositeOver(Surface2),uncheckedBorderColor=Color.Transparent))
   else if(arrow)Glyph(R.drawable.ic_chevron_right,Quiet,17)

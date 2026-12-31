@@ -1,0 +1,66 @@
+package dev.nksv.omp
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.*
+
+// Prefer the free space next to the pressed row. The visible frame can shrink
+// while the IME is open, or become narrower than the menu in split-screen.
+internal class ActionPosition(private val end:Boolean, private val gap:Int,private val anchorGap:Int=gap):PopupPositionProvider {
+ override fun calculatePosition(anchorBounds:IntRect,windowSize:IntSize,layoutDirection:LayoutDirection,popupContentSize:IntSize):IntOffset {
+  val right=end==(layoutDirection==LayoutDirection.Ltr)
+  val x=if(right)anchorBounds.right-popupContentSize.width else anchorBounds.left
+  val above=anchorBounds.top-anchorGap-popupContentSize.height
+  val below=anchorBounds.bottom+anchorGap
+  val lastY=windowSize.height-popupContentSize.height-gap
+  val y=when {
+   below<=lastY -> below
+   above>=gap -> above
+   anchorBounds.top>windowSize.height-anchorBounds.bottom -> above
+   else -> below
+  }
+  return IntOffset(x.coerceIn(gap,(windowSize.width-popupContentSize.width-gap).coerceAtLeast(gap)),
+   y.coerceIn(gap,lastY.coerceAtLeast(gap)))
+ }
+}
+
+@Composable internal fun ActionBubble(title:String,end:Boolean=false,anchorGap:Dp=8.dp,close:()->Unit,content:@Composable ColumnScope.()->Unit){
+ val density=LocalDensity.current
+ val gap=with(density){8.dp.roundToPx()}
+ val config=LocalConfiguration.current
+ val width=minOf((config.screenWidthDp-24).coerceAtLeast(1).dp,(244+64*(density.fontScale-1f).coerceIn(0f,1f)).dp)
+ val height=(config.screenHeightDp-64).coerceAtLeast(48).dp
+ val shape=RoundedCornerShape(22.dp)
+ val inset=with(density){anchorGap.roundToPx()}
+ Popup(remember(end,gap,inset){ActionPosition(end,gap,inset)},onDismissRequest=close,
+  properties=PopupProperties(focusable=true,dismissOnBackPress=true,dismissOnClickOutside=true)){
+  Surface(Modifier.width(width).heightIn(max=height).semantics{paneTitle=title},
+   shape=shape,color=Ink.copy(alpha=.065f).compositeOver(Panel),
+   border=BorderStroke(1.dp,Ink.copy(.08f)),shadowElevation=12.dp){
+   Column(Modifier.verticalScroll(rememberScrollState()).padding(6.dp),content=content)
+  }
+ }
+}
+
+@Composable internal fun BubbleAction(icon:Int,title:String,tint:Color=Ink,onClick:()->Unit){
+ val pulse=rememberPulse()
+ Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+  .clickable(role=Role.Button){pulse(Pulse.Tick);onClick()}
+  .heightIn(min=48.dp).padding(horizontal=14.dp,vertical=7.dp),
+  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+  Glyph(icon,tint,19)
+  Text(title,Modifier.weight(1f),fontSize=14.5.sp,lineHeight=19.sp,color=tint)
+ }
+}

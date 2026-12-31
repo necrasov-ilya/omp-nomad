@@ -11,6 +11,44 @@ class InteractiveFigureTest {
  private fun child(doc:Document)=Jsoup.parse(doc.select("iframe").single().attr("srcdoc"))
  private fun policy(doc:Document)=doc.select("meta[http-equiv=Content-Security-Policy]").single().attr("content").split("; ").toSet()
 
+ @Test fun onlyChatMarkupOffersExecution(){
+  for(kind in FigureKind.entries){
+   val fence=replyBlocks("```${kind.name.uppercase()}\n<p>Test</p>\n```").single() as ReplyBlock.Fence
+   assertEquals(kind,fence.figureKind(inChat=true))
+   assertNull(fence.figureKind(inChat=false))
+  }
+  assertNull(ReplyBlock.Fence("js","test()",true).figureKind(inChat=true))
+  assertEquals("A & B",figureTitle("<title>A &amp; B</title><h1>Title</h1>",FigureKind.Html))
+  assertEquals("Карта",figureTitle("<h1>Ка\u202eрта</h1>",FigureKind.Interactive))
+  assertEquals("Схема SVG",figureTitle("<svg/>",FigureKind.Svg))
+ }
+
+ @Test fun fullScreenSvgRetainsItsAspectRatioAndEvents(){
+  val markup="""<svg width="640px" height="360" onload="start()"><title>Орбита</title><circle cx="45" cy="50" r="20"/></svg>"""
+  val result=figurePage(markup,true,0,1,2,false,svg=true) as FigurePage.Document
+  val svg=child(Jsoup.parse(result.html)).select("svg").single()
+  assertEquals("0 0 640.0 360.0",svg.attr("viewBox"))
+  assertEquals("start()",svg.attr("onload"))
+  assertEquals("Орбита",figureTitle(markup,FigureKind.Svg))
+  assertTrue(figurePage("<p>Test</p>",true,0,1,2,false,svg=true) is FigurePage.Invalid)
+ }
+
+ @Test fun modelInstructionsAndSwitchableScenariosMatchTheRenderer(){
+  val example=replyBlocks(VisualInstructions).filterIsInstance<ReplyBlock.Fence>().single()
+  assertTrue(example.closed&&example.language=="chart")
+  assertEquals(listOf(5.0,8.0),readChart(example.source)!!.values)
+  val data="""{"type":"line","labels":["A","B"],"series":[{"name":"До","values":[5,8]},{"name":"После","values":[3,6]}]}"""
+  val chart=readChart(data)!!
+  assertEquals(listOf("До","После"),chart.series.map{it.name})
+  assertEquals(listOf(3.0,6.0),chart.copy(index=1).values)
+  assertNull(readChart(data.replace("3,6","3")))
+  assertNull(readChart(data.replace("3,6","3,\"6\"")))
+  assertNull(readChart(data.replace("После","До")))
+  assertNull(readChart(data.replace("После","  ")))
+  assertNull(readChart(data.replace("line","donut").replace("3,6","0,0")))
+  assertNull(readChart(data.replaceFirst("{","{\"values\":[1,2],")))
+ }
+
  @Test fun htmlCannotCloseTheFrameOrInjectAttributesIntoItsHost(){
   val code="""const label = '" onload="bad()"></iframe><img src=x>&quot; &#34; & < >';"""
   val doc=host("""<!doctype html><button onclick="this.textContent=label">Ещё</button><script>$code</script>""")

@@ -48,12 +48,15 @@ import kotlin.math.*
  val searchOnly=vm.filtering&&LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  ChatLayout(vm){
-  if(!searchOnly)Row(Modifier.padding(17.dp,10.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+  if(!searchOnly)Row(Modifier.padding(13.dp,5.dp).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
    RunningChats(vm,Modifier.weight(1f))
    Row(Modifier.pane(Surface2,24)){
     Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,48,20){vm.newChat()}
-    Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,48,21){vm.sheet=PocketSheet.Menu}
+    Box{
+     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,48,19){vm.sheet=PocketSheet.Menu}
+     if(vm.sheet==PocketSheet.Menu)ChatMenu(vm)
+    }
    }
   }
   if(!searchOnly)vm.project?.let{project->
@@ -116,8 +119,9 @@ import kotlin.math.*
      Round(R.drawable.ic_share_2,"Поделиться",Color.Transparent,Muted,48,18){vm.shareChat(ctx,listOf(row),single=true)}
     }
     if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,"Журнал действий",Color.Transparent,Muted,48,19){vm.openJournal(row)}
-    Round(R.drawable.ic_rotate_ccw,"Вставить запрос в поле ввода",Color.Transparent,Muted,48,18){
-     vm.insertRequest(row)
+    if(!vm.activeBusy){
+     Round(R.drawable.ic_rotate_ccw,"Создать ответ заново",Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row,true)}
+     Round(R.drawable.ic_git_branch,"Создать ветку отсюда",Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row)}
     }
     if(vm.showStats)Text(if(row.tokens>0)row.tokens.toString()+" ток." else row.model,Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
    }
@@ -149,38 +153,32 @@ fun summary(s:Step):String{
 }
 @Composable internal fun Markdown(s:String,running:Boolean,open:(String)->Unit){
  val parts=remember(s){replyBlocks(s)}
- var web=0
- parts.forEachIndexed{i,part->
-  val auto=if(part is ReplyBlock.Fence&&part.isWeb())web++<2 else false
-  ReplyPart(part,running&&i==parts.lastIndex,auto,open)
- }
+ parts.forEachIndexed{i,part->ReplyPart(part,running&&i==parts.lastIndex,open)}
 }
 
 @Composable internal fun MarkdownDocument(text:String){
  val parts=remember(text){replyBlocks(text)}
  LazyColumn(Modifier.widthIn(max=920.dp).fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  items(parts.size){i->ReplyPart(parts[i],false,true,null)}
+  items(parts.size){i->ReplyPart(parts[i],false,null)}
  }
 }
 
-private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equals("svg",true)
-
-@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,auto:Boolean,open:((String)->Unit)?){
+@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,open:((String)->Unit)?){
  when(part){
   is ReplyBlock.Fence->{
-   val interactive=open!=null&&part.language.equals("interactive",true)
+   val figure=part.figureKind(inChat=open!=null)
    val math=part.language.equals("math",true)||part.language.equals("latex",true)
    val chart=part.language.equals("chart",true)
    val data=if(chart&&part.closed)remember(part.source){readChart(part.source)} else null
    when{
-    live&&!part.closed&&(interactive||math||chart||part.isWeb())->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+    live&&!part.closed&&(figure!=null||math||chart)->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      Glyph(R.drawable.ic_activity,Sky,18)
-     Text(when{math->"Набираю формулу";chart->"Строю график";else->"Готовлю предпросмотр"},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
+     Text(when{math->"Набираю формулу";chart->"Строю график";else->"Готовлю визуализацию"},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
     }
-    part.closed&&interactive&&part.source.isNotBlank()->InteractiveFigure(part.source)
+    part.closed&&figure!=null&&part.source.isNotBlank()->InteractiveFigure(part.source,figure)
     part.closed&&math&&part.source.isNotBlank()->MathBlock(part.source)
     data!=null->ChartView(data)
-    part.closed&&part.isWeb()&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),auto)
+    part.closed&&open==null&&part.language.lowercase() in listOf("html","svg")&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),true)
     else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
    }
   }
@@ -193,40 +191,45 @@ private fun ReplyBlock.Fence.isWeb()=language.equals("html",true)||language.equa
 }
 
 
-@Composable fun ChatMenu(vm:Pocket){
+@Composable private fun ChatMenu(vm:Pocket){
  val ctx=LocalContext.current
- val a=vm.active
- Sheet(vm,a.pretty){
-  Column(Modifier.verticalScroll(rememberScrollState())){
-   Item(R.drawable.ic_folder_open,"Файлы проекта"){vm.panel=PocketPanel.Files;vm.sheet=PocketSheet.None}
-   if(a.lines.isNotEmpty()){
-    Rule()
-    Item(R.drawable.ic_share_2,"Поделиться",arrow=false){vm.sheet=PocketSheet.None;vm.shareChat(ctx,a.lines)}
-    Item(if(a.pinned)R.drawable.ic_pin_off else R.drawable.ic_pin,if(a.pinned)"Открепить" else "Закрепить",arrow=false){vm.replace(a.copy(pinned=!a.pinned));vm.sheet=PocketSheet.None}
-    Item(R.drawable.ic_pencil,"Переименовать",arrow=false){vm.sheet=PocketSheet.Rename}
-    Item(R.drawable.ic_search,"Найти в чате",arrow=false){vm.filtering=true;vm.sheet=PocketSheet.None}
-   }
-   if(a.projectId!=null)Item(R.drawable.ic_message_square,"Чат вне проекта",arrow=false){vm.newChat(null)}
-   Item(R.drawable.ic_folder,"Проекты"){vm.projectPage=a.projectId;vm.tab=Tabs.Projects;vm.sheet=PocketSheet.None}
-   Item(R.drawable.ic_zap,"Команды и Magic Words"){vm.sheet=PocketSheet.Shortcuts}
-   SearchItem(vm)
-   Item(R.drawable.ic_shield_check,"Доступ к командам",extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet=PocketSheet.Access}
-   Item(R.drawable.ic_brain,"Рассуждения",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
-   Item(R.drawable.ic_layers,"Провайдеры"){vm.tab=Tabs.Providers;vm.sheet=PocketSheet.None}
-   Item(R.drawable.ic_settings,"Настройки"){vm.tab=Tabs.Settings;vm.sheet=PocketSheet.None}
-   if(!vm.activeBusy&&!vm.importing&&vm.chats.any{it.id==a.id}){
-    Rule()
-    Item(R.drawable.ic_trash_2,"Удалить чат",tint=Alarm,arrow=false){vm.pendingDelete=a;vm.sheet=PocketSheet.None}
-   }
+ val chat=vm.active
+ val close={vm.sheet=PocketSheet.None}
+ ActionBubble("Действия чата",end=true,close=close){
+  BubbleAction(R.drawable.ic_folder_open,"Файлы проекта"){close();vm.panel=PocketPanel.Files}
+  if(chat.lines.isNotEmpty()){
+   BubbleAction(R.drawable.ic_search,"Найти в чате"){close();vm.filtering=true}
+   BubbleAction(R.drawable.ic_share_2,"Поделиться"){close();vm.shareChat(ctx,chat.lines)}
+   if(!vm.activeBusy&&!vm.importing)BubbleAction(R.drawable.ic_git_branch,"Новая ветка"){close();vm.forkChat(chat)}
+  }
+  if(vm.chats.any{it.id==chat.id}){
+   Rule()
+   ManageChat(vm,chat,close,rename={vm.sheet=PocketSheet.Rename})
   }
  }
 }
-@Composable fun Rename(vm:Pocket){
- var s by remember{mutableStateOf(vm.active.pretty)}
- Sheet(vm,"Название чата"){
+
+@Composable internal fun ManageChat(vm:Pocket,chat:ThreadData,close:()->Unit,rename:()->Unit,extra:@Composable ()->Unit={}){
+ BubbleAction(if(chat.pinned)R.drawable.ic_pin_off else R.drawable.ic_pin,if(chat.pinned)"Открепить" else "Закрепить"){
+  close()
+  vm.chats.firstOrNull{it.id==chat.id}?.let{vm.replace(it.copy(pinned=!it.pinned))}
+ }
+ BubbleAction(R.drawable.ic_pencil,"Переименовать"){close();rename()}
+ extra()
+ if(chat.id !in vm.runs&&!vm.importing){
+  BubbleAction(R.drawable.ic_trash_2,"Удалить чат",Alarm){close();vm.pendingDelete=chat}
+ }
+}
+
+@Composable fun Rename(vm:Pocket,chat:ThreadData=vm.active,close:()->Unit={vm.sheet=PocketSheet.None}){
+ var s by remember(chat.id){mutableStateOf(chat.pretty)}
+ Sheet(vm,"Название чата",close){
   Field(s,"Название"){s=it.take(100)}
   Spacer(Modifier.height(16.dp))
-  Primary("Готово",s.isNotBlank()){vm.replace(vm.active.copy(title=s.trim()));vm.sheet=PocketSheet.None}
+  Primary("Готово",s.isNotBlank()){
+   vm.chats.firstOrNull{it.id==chat.id}?.let{vm.replace(it.copy(title=s.trim()))}
+   close()
+  }
  }
 }
 @Composable fun Steps(vm:Pocket){

@@ -1,8 +1,9 @@
 <resources>
     <string name="voice_title">Голосовой ввод</string>
     <string name="voice_mic">Диктовать</string>
-    <string name="voice_local">TinyASR от Telegram</string>
-    <string name="voice_description">Речь распознаётся на телефоне. Аудио остаётся в памяти только на время диктовки. Текст можно проверить перед отправкой.</string>
+    <string name="voice_local">TinyASR RU-IT</string>
+    <string name="voice_upgrade">Скачайте RU-IT для замены прежней модели</string>
+    <string name="voice_description">Модель alesha-pro для русской речи с английскими терминами. Запись обрабатывается в памяти телефона и не сохраняется.</string>
     <string name="voice_size">Скачать с Hugging Face · %1$d МБ</string>
     <string name="voice_downloading">Загрузка модели · %1$d %%</string>
     <string name="voice_installed">Модель на устройстве</string>

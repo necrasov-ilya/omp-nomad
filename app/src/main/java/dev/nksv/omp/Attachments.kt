@@ -3,18 +3,10 @@ package dev.nksv.omp
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.*
+import androidx.compose.ui.unit.dp
 
 @Composable internal fun rememberImport(vm: Pocket): (String) -> Unit {
  var owner by rememberSaveable { mutableStateOf<String?>(null) }
@@ -42,32 +34,19 @@ import androidx.compose.ui.unit.*
  }
 }
 
-@Composable private fun RowScope.AttachmentTile(icon: Int, label: String, onTap: () -> Unit) {
- Column(Modifier.weight(1f).clip(rounded(20)).background(Surface2)
-  .clickable(role=Role.Button, onClick=touch(onTap)).padding(horizontal=4.dp, vertical=14.dp),
-  horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.spacedBy(8.dp)) {
-  Glyph(icon, Sky, 24)
-  Text(label, color=Ink, fontWeight=Medium, fontSize=14.sp, lineHeight=18.sp, textAlign=TextAlign.Center)
- }
-}
+// Keep the activity result launcher in Root even when the menu disappears.
+internal val LocalAttachmentPicker = staticCompositionLocalOf<(String)->Unit> { error("Missing attachment picker") }
 
-@Composable internal fun AddSheet(vm: Pocket, pick: (String) -> Unit) {
- Sheet(vm, stringResource(R.string.add_title)) {
-  Column(Modifier.verticalScroll(rememberScrollState())) {
-   Row(Modifier.fillMaxWidth().padding(top=4.dp).height(IntrinsicSize.Min), horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-    AttachmentTile(R.drawable.ic_image, stringResource(R.string.add_photo)) { pick("image/*") }
-    AttachmentTile(R.drawable.ic_paperclip, stringResource(R.string.add_files)) { pick("*/*") }
-    AttachmentTile(R.drawable.ic_folder_open, stringResource(R.string.add_workspace)) { vm.sheet=PocketSheet.None; vm.panel=PocketPanel.Files }
-   }
-   Text(stringResource(R.string.add_limit, vm.attachments.size, AttachmentLimit, MaxFileMiB),
-    Modifier.padding(vertical=12.dp).fillMaxWidth(), color=Muted, textAlign=TextAlign.Center, fontSize=13.sp)
-   Rule()
-   SearchItem(vm)
-   Item(R.drawable.ic_zap, "Команды и Magic Words") { vm.sheet=PocketSheet.Shortcuts }
-   if (vm.editing && vm.approval == Approval.Full)
-    Item(R.drawable.ic_alert_triangle, "Полный доступ", "Команды и изменения без подтверждения", tint=Alarm) { vm.sheet=PocketSheet.Access }
-   else Item(R.drawable.ic_shield_check, "Доступ к командам", extra=if(vm.editing) vm.approval.label else "Чтение") { vm.sheet=PocketSheet.Access }
-   Item(R.drawable.ic_layers, "Провайдеры") { vm.sheet=PocketSheet.None; vm.tab=Tabs.Providers }
-  }
+@Composable internal fun AddBubble(vm:Pocket) {
+ val pick=LocalAttachmentPicker.current
+ val close={vm.sheet=PocketSheet.None}
+ ActionBubble(stringResource(R.string.add_title),anchorGap=0.dp,close=close) {
+  BubbleAction(R.drawable.ic_image,stringResource(R.string.add_photo)){close();pick("image/*")}
+  BubbleAction(R.drawable.ic_paperclip,stringResource(R.string.add_files)){close();pick("*/*")}
+  BubbleAction(R.drawable.ic_folder_open,stringResource(R.string.add_workspace)){close();vm.panel=PocketPanel.Files}
+  Rule()
+  BubbleAction(R.drawable.ic_zap,"Быстрые действия"){vm.sheet=PocketSheet.Shortcuts}
+  if(vm.editing&&vm.approval==Approval.Full)
+   BubbleAction(R.drawable.ic_alert_triangle,"Полный доступ",Alarm){vm.sheet=PocketSheet.Access}
  }
 }

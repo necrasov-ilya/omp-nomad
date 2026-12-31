@@ -4,9 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color.TRANSPARENT
 import android.net.Uri
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.*
@@ -16,57 +14,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import kotlin.math.abs
 
 internal fun supportsFigures()=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)&&
  WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROCESS)&&WebViewCompat.isMultiProcessEnabled()
 
-// Claim DOWN before Compose's drawer sees the drag. Release vertical gestures
-// to the chat at touch slop; in the reader the page owns both axes.
-private class FigureHost(context:Context,val expanded:Boolean):FrameLayout(context){
- private val slop=ViewConfiguration.get(context).scaledTouchSlop
- private var x0=0f
- private var y0=0f
- private var deciding=false
- override fun requestDisallowInterceptTouchEvent(disallow:Boolean){
-  if(expanded)super.requestDisallowInterceptTouchEvent(disallow)
- }
- override fun dispatchTouchEvent(event:MotionEvent):Boolean{
-  if(!expanded)when(event.actionMasked){
-   MotionEvent.ACTION_DOWN->{
-    x0=event.x;y0=event.y;deciding=true
-    super.requestDisallowInterceptTouchEvent(true)
-   }
-   MotionEvent.ACTION_MOVE->if(deciding){
-    val dx=abs(event.x-x0);val dy=abs(event.y-y0)
-    if(maxOf(dx,dy)>slop){
-     deciding=false
-     if(dy>dx)super.requestDisallowInterceptTouchEvent(false)
-    }
-   }
-   MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->super.requestDisallowInterceptTouchEvent(false)
-  }
-  return super.dispatchTouchEvent(event)
- }
-}
-
-// A single instance follows the widget between the chat and ReaderWindow without
-// serializing the DOM, replaying scripts, or leaving a second instance running.
+// The dialog owns the entire surface. Retain the host so a dead or backgrounded
+// renderer can be detached immediately, even while Compose is not drawing frames.
 internal class FigureSession(private val page:FigurePage.Document,private val active:Boolean){
  private var web:WebView?=null
  var error by mutableStateOf<String?>(null)
   private set
 
- fun mount(context:Context,expanded:Boolean):FrameLayout{
-  val host=FigureHost(context,expanded)
-  val view=web?:makeView(context).also{web=it}
-  (view.parent as? ViewGroup)?.removeView(view)
-  view.settings.setSupportZoom(expanded)
-  view.settings.builtInZoomControls=expanded
-  view.isVerticalScrollBarEnabled=expanded
-  view.isHorizontalScrollBarEnabled=expanded
-  view.importantForAccessibility=if(active||expanded)View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-  host.addView(view,MATCH_PARENT,MATCH_PARENT)
+ fun mount(context:Context):FrameLayout{
+  val host=FrameLayout(context)
+  try{
+   val view=WebView(context)
+   web=view
+   configure(view)
+   host.addView(view,MATCH_PARENT,MATCH_PARENT)
+  }catch(_:RuntimeException){
+   close()
+   error="Не удалось запустить Android System WebView."
+  }
   return host
  }
 
@@ -79,7 +48,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
 
  @SuppressLint("SetJavaScriptEnabled")
  @Suppress("DEPRECATION")
- private fun makeView(context:Context)=WebView(context).apply{
+ private fun configure(view:WebView)=with(view){
   setBackgroundColor(TRANSPARENT)
   isSaveEnabled=false
   isSaveFromParentEnabled=false
@@ -107,6 +76,8 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
    setSupportMultipleWindows(true) // Refuse new windows instead of replacing this one.
    javaScriptCanOpenWindowsAutomatically=false
    disabledActionModeMenuItems=WebSettings.MENU_ITEM_PROCESS_TEXT or WebSettings.MENU_ITEM_SHARE or WebSettings.MENU_ITEM_WEB_SEARCH
+   setSupportZoom(true)
+   builtInZoomControls=true
    displayZoomControls=false
   }
   webViewClient=object:WebViewClient(){

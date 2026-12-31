@@ -98,12 +98,20 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
 }
 
 @Composable fun RuntimeOptions(vm:Pocket){
- Section("Встроенные инструменты")
+ val prefs=vm.features.prefs
+ Section("Инструменты")
  Group{
-  Item(R.drawable.ic_database,"Память OMP","Mnemopi хранит диалоги локально и подбирает контекст для новых чатов этой папки. Найденный текст получит модель.",toggle=vm.nativeMemory){vm.toggle("nativeMemory",!vm.nativeMemory)}
+  Item(R.drawable.ic_database,"Память OMP","Mnemopi подбирает для модели записи из чатов этой папки.",
+   toggle=vm.nativeMemory){vm.toggle("nativeMemory",!vm.nativeMemory)}
   Rule()
-  Item(R.drawable.ic_git_branch,"Субагенты и JavaScript","Инструменты task, wait и eval. Субагенты используют выбранную модель и расходуют дополнительные токены.",toggle=vm.advancedTools){vm.toggle("advanced",!vm.advancedTools)}
-  if(!vm.busy)Item(R.drawable.ic_trash_2,"Очистить память OMP",vm.project?.name?:"Текущая папка",tint=Alarm,arrow=false){vm.sheet=PocketSheet.ForgetMemory}
+  Item(R.drawable.ic_git_branch,"Субагенты и JavaScript","Параллельные задачи и eval. Субагенты расходуют токены.",
+   toggle=vm.advancedTools){vm.toggle("advanced",!vm.advancedTools)}
+  Rule()
+  Item(R.drawable.ic_book_open,"Рабочая тетрадь","До 16 КиБ заметок при смене окна контекста.",
+   toggle=prefs.notebook){vm.features.update(prefs.copy(notebook=!prefs.notebook))}
  }
- if(!vm.editing)Text("Эти инструменты приостановлены в режиме чтения.",fontSize=13.sp,lineHeight=18.sp,color=Muted)
+ if(!vm.editing||prefs.notebook)Text(
+  if(!vm.editing)"В режиме чтения эти инструменты приостановлены."
+  else "Тетрадь позволяет сменить окно даже при выключенном автосжатии.",
+  Modifier.padding(horizontal=5.dp,vertical=8.dp),fontSize=12.5.sp,lineHeight=17.sp,color=Muted)
 }
