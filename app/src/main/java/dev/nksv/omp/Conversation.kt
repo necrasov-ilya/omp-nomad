@@ -50,9 +50,16 @@ import kotlin.math.*
 private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen}.drawWithCache{
  val edge=size.height-bottom.toPx()
  val mask=Brush.verticalGradient(listOf(Color.White,Color.Transparent),startY=edge-6.dp.toPx(),endY=edge+36.dp.toPx())
+ val paint=Paint()
  onDrawWithContent{
+  // Software Canvas ignores offscreen graphics layers. Mask the list alone,
+  // leaving the wallpaper and the background below the composer intact.
+  val canvas=drawContext.canvas
+  val software=!canvas.nativeCanvas.isHardwareAccelerated
+  if(software)canvas.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero,size),paint)
   drawContent()
   drawRect(mask,blendMode=BlendMode.DstIn)
+  if(software)canvas.restore()
  }
 }
 

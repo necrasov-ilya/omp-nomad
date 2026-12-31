@@ -95,7 +95,9 @@ private val chatHeaderHeight=60.dp
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  ChatLayout(vm){
   if(header)Row(Modifier.fillMaxWidth().height(chatHeaderHeight).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
-   Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
+   Box(Modifier.background(Surface2,CircleShape)){
+    Round(R.drawable.ic_panel_left,"Меню",Color.Transparent,onTap=drawer)
+   }
    RunningChats(vm,Modifier.weight(1f))
    Row(horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
     Box(Modifier.background(Surface2,RoundedCornerShape(24.dp,6.dp,6.dp,24.dp))){

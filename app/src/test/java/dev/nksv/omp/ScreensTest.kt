@@ -450,7 +450,7 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Убрать Замеры.csv").performClick()
   ui.runOnIdle{check(vm.attachments.isEmpty()&&csv.isFile)}
   ui.onNodeWithContentDescription("Добавить · полный доступ").performClick()
-  ui.onNodeWithText("Полный доступ").performClick()
+  ui.onNodeWithText("Доступ к командам").performClick()
   ui.onNodeWithText("Вручную").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Manual)}
  }
@@ -535,9 +535,10 @@ class ScreensTest {
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   save("Projects")
   ui.onNodeWithContentDescription("Меню").performClick()
-  ui.onNodeWithText("Путеводитель по Уралу").assertIsDisplayed()
+  val pinned=ui.onNode(hasTextExactly(atlas.name) and hasClickAction())
+  pinned.assertIsDisplayed()
   save("ProjectDrawer")
-  ui.onNodeWithText("Путеводитель по Уралу").performClick()
+  pinned.performClick()
   ui.onNodeWithText("Маршрут на выходные").assertIsDisplayed()
   save("Project")
   ui.onNodeWithText("Источники").performClick()
@@ -657,7 +658,8 @@ class ScreensTest {
   ui.onNodeWithText("Отклонить").assertIsDisplayed()
   ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
-  ui.onNodeWithText("Здесь появятся ваши чаты").assertIsDisplayed()
+  ui.onNode(hasTextExactly("Атлас") and hasClickAction()).assertIsDisplayed()
+  ui.onNodeWithText("Здесь появятся ваши чаты").assertDoesNotExist()
  }
  @Test fun dictationAndFilesStayAvailableWithAnUnsentMessage(){
   val vm=Pocket(ui.activity)
