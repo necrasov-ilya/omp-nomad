@@ -108,6 +108,7 @@ private fun Dictation.light()=when{
 }
 
 internal class LightMotion(initialFocus:Float){
+ val speech=SpeechMotion()
  var focus=initialFocus;private set
  var phase=0f;private set
  var energy=0f;private set
@@ -151,7 +152,7 @@ internal class LightMotion(initialFocus:Float){
  if(running)LaunchedEffect(light,binding){
   var previous=withInfiniteAnimationFrameNanos{it}
   while(true){
-   val active=state.value!=AmbientActivity.Idle||drag.value||light.flash>.03f||abs(light.focus-target.value)>.002f
+   val active=state.value!=AmbientActivity.Idle||light.speech.opacity>0f||drag.value||light.flash>.03f||abs(light.focus-target.value)>.002f
    if(!active)delay(40)
    val now=withInfiniteAnimationFrameNanos{it}
    val elapsed=now-previous
@@ -159,6 +160,7 @@ internal class LightMotion(initialFocus:Float){
    val wave=mic.value?.wave
    val level=if(wave==null)0f else wave.level(wave.count.toFloat())
    light.step(elapsed*1e-9f,target.value,state.value,level,drag.value,binding?.pulse?:0)
+   light.speech.step(elapsed*1e-9f,wave,state.value)
    frame=now
    previous=now
   }
@@ -177,7 +179,8 @@ internal class LightMotion(initialFocus:Float){
     val moving=animate&&frame!=0L
     val position=if(moving)light.focus else target.value
     val center=if(inside).5f else if(rtl)1f-position else position
-    field.draw(drawContext.canvas.nativeCanvas,center,light.phase,light.energy)
+    if(!animate)light.speech.still(mic.value?.wave,state.value)
+    field.draw(drawContext.canvas.nativeCanvas,center,light.phase,light.energy,light.speech)
    }
   }
  }
@@ -187,10 +190,12 @@ internal class LightMotion(initialFocus:Float){
 // The immutable mask contains the glow and a complete, ragged pixel grid.
 // Two moving shaders sample it. No per-cell work, blur or bitmap uploads on frames.
 internal class PixelTide(
- size:Size,density:Float,body:Float,accent:Color,partner:Color,dark:Boolean,mono:Boolean,private val inside:Boolean
+ size:Size,private val density:Float,body:Float,accent:Color,partner:Color,private val dark:Boolean,mono:Boolean,private val inside:Boolean
 ){
  private val w=size.width
  private val h=size.height
+ private val inset=(h-body).coerceAtLeast(0f)
+ private var voice:SpeechTide?=null
  private val paint=Paint(Paint.FILTER_BITMAP_FLAG)
  private val shift=Matrix()
  private val opacity=(if(dark)1f else .72f)*(if(mono).52f else 1f)
@@ -215,7 +220,6 @@ internal class PixelTide(
   val width=columns*tile
   val pixels=IntArray(width*rows*tile)
   val random=Random(741)
-  val inset=(h-body).coerceAtLeast(0f)
   val threeButtons=inset>=36f*density
   for(col in 0 until columns){
    val u=(col+.5f)/columns
@@ -254,25 +258,34 @@ internal class PixelTide(
   focus=ComposeShader(texture,spot,PorterDuff.Mode.SRC_IN)
  }
 
- fun draw(canvas:AndroidCanvas,position:Float,phase:Float,energy:Float){
+ fun draw(canvas:AndroidCanvas,position:Float,phase:Float,energy:Float,speech:SpeechMotion?=null){
+  val bed=opacity*(1f-(speech?.opacity?:0f)*(if(inside).68f else .26f))
   val t=phase*2f*PI.toFloat()
   // One period of the gradient projected onto the horizontal axis.
   shift.setTranslate(phase*w*(.96f+.16f*.16f/.96f),sin(t)*h*.13f)
   shader.setLocalMatrix(shift)
   paint.shader=spectrum
-  paint.alpha=((if(inside)98+146*energy else 178+77*energy)*opacity).roundToInt()
+  paint.alpha=((if(inside)98+146*energy else 178+77*energy)*bed).roundToInt()
   canvas.drawRect(0f,0f,w,h,paint)
-  val x=w*.5f+(position-.5f)*span
-  val drift=if(inside).28f else .04f
-  val cx=x+w*drift*sin(t)
-  val cy=h*(.84f-.23f*energy)
-  val rx=w*(.27f+.15f*energy)
-  val ry=h*(.65f+.43f*energy)
-  shift.setScale(rx,ry)
-  shift.postTranslate(cx,cy)
-  spot.setLocalMatrix(shift)
-  paint.shader=focus
-  paint.alpha=((if(inside)24+136*energy else 80+96*energy)*opacity).roundToInt()
-  canvas.drawRect(max(0f,cx-rx),max(0f,cy-ry),min(w,cx+rx),min(h,cy+ry),paint)
+  // The travelling crest takes over from the navigation spotlight.
+  val spotAlpha=((if(inside)24+136*energy else 80+96*energy)*bed*(1f-(speech?.opacity?:0f))).roundToInt()
+  if(spotAlpha>0){
+   val x=w*.5f+(position-.5f)*span
+   val drift=if(inside).28f else .04f
+   val cx=x+w*drift*sin(t)
+   val cy=h*(.84f-.23f*energy)
+   val rx=w*(.27f+.15f*energy)
+   val ry=h*(.65f+.43f*energy)
+   shift.setScale(rx,ry)
+   shift.postTranslate(cx,cy)
+   spot.setLocalMatrix(shift)
+   paint.shader=focus
+   paint.alpha=spotAlpha
+   canvas.drawRect(max(0f,cx-rx),max(0f,cy-ry),min(w,cx+rx),min(h,cy+ry),paint)
+  }
+  if(speech!=null&&speech.opacity>0f){
+   val tide=voice?:SpeechTide(w,h,density,inset,inside,dark).also{voice=it}
+   tide.draw(canvas,shader,speech,opacity)
+  }
  }
 }
