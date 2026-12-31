@@ -72,14 +72,14 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
  var confirm by remember{mutableStateOf(false)}
  Sheet(vm,"Доступ к командам"){
   Column(Modifier.verticalScroll(rememberScrollState())){
-   Item(R.drawable.ic_file_code_2,"Изменения и команды","При выключении доступно только чтение",toggle=vm.editing){vm.toggle("editing",!vm.editing)}
+   Item(R.drawable.ic_file_code_2,"Изменения и команды",toggle=vm.editing){vm.toggle("editing",!vm.editing)}
    if(vm.editing){
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(6.dp))
     ChoiceBar(Approval.entries.map{it.label},vm.approval.ordinal){index->
      val mode=Approval.entries[index]
      if(mode==Approval.Full&&vm.approval!=mode)confirm=true else vm.setAccess(mode)
     }
-    Text(vm.approval.explanation,Modifier.padding(6.dp,14.dp),fontSize=15.sp,lineHeight=21.sp,color=if(vm.approval==Approval.Full)Alarm else Ink)
+    Text(vm.approval.explanation,Modifier.padding(6.dp,9.dp),fontSize=14.sp,lineHeight=19.sp,color=if(vm.approval==Approval.Full)Alarm else Ink)
     if(vm.approval==Approval.Automatic){
      var expanded by remember{mutableStateOf(false)}
      TextButton(onClick={expanded=!expanded}){
@@ -91,7 +91,7 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
      Text(stringResource(R.string.nav_commands_hint),Modifier.padding(6.dp,4.dp),fontSize=13.sp,lineHeight=19.sp,color=Muted)
     }
    }
-   Text("Настройка действует со следующего запроса во всех чатах. Рабочая папка не изолирует процесс от данных приложения.",Modifier.padding(6.dp,12.dp),fontSize=13.sp,lineHeight=19.sp,color=Muted)
+   Text("Настройка общая для всех чатов. Команды могут затронуть другие проекты.",Modifier.padding(6.dp,12.dp),fontSize=13.sp,lineHeight=19.sp,color=Muted)
   }
   if(confirm)Confirm("Разрешить полный доступ?","Команды получат доступ к файлам других проектов и окружению с ключом модели. Включайте только для доверенных задач.","Разрешить",{confirm=false}){vm.setAccess(Approval.Full);confirm=false}
  }
@@ -100,14 +100,14 @@ data class Access(val editing:Boolean,val approval:Approval,val advanced:Boolean
 @Composable fun RuntimeOptions(vm:Pocket){
  val prefs=vm.features.prefs
  Section("Инструменты")
- Group{
-  Item(R.drawable.ic_database,"Память OMP","Mnemopi подбирает для модели записи из чатов этой папки.",
+ SettingGroup{
+  Item(R.drawable.ic_database,"Память OMP","Записи из чатов этой папки",
    toggle=vm.nativeMemory){vm.toggle("nativeMemory",!vm.nativeMemory)}
   Rule()
-  Item(R.drawable.ic_git_branch,"Субагенты и JavaScript","Параллельные задачи и eval. Субагенты расходуют токены.",
+  Item(R.drawable.ic_git_branch,"Субагенты и JavaScript","Параллельные задачи расходуют больше токенов",
    toggle=vm.advancedTools){vm.toggle("advanced",!vm.advancedTools)}
   Rule()
-  Item(R.drawable.ic_book_open,"Рабочая тетрадь","До 16 КиБ заметок при смене окна контекста.",
+  Item(R.drawable.ic_book_open,"Рабочая тетрадь","Заметки при смене контекста",
    toggle=prefs.notebook){vm.features.update(prefs.copy(notebook=!prefs.notebook))}
  }
  if(!vm.editing||prefs.notebook)Text(

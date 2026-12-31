@@ -43,11 +43,11 @@ import androidx.compose.ui.unit.*
 
 @Composable private fun SearchRow(title:String,detail:String,active:Boolean,opens:Boolean=false,icon:@Composable ()->Unit,onTap:()->Unit){
  val hit=if(opens)Modifier.clickable(role=Role.Button,onClick=touch(onTap)) else Modifier.selectable(active,role=Role.RadioButton,onClick=touch(onTap))
- Row(Modifier.fillMaxWidth().background(if(active)Bubble else Color.Transparent).then(hit).heightIn(min=56.dp+RowGap*2)
-  .padding(horizontal=15.dp,vertical=12.dp+RowGap),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+ Row(Modifier.fillMaxWidth().settingTile().background(if(active)Sky.copy(alpha=.075f) else Color.Transparent).then(hit).heightIn(min=maxOf(48.dp,50.dp+RowGap*2))
+  .padding(horizontal=13.dp,vertical=9.dp+RowGap),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
   icon()
   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
-   Text(title,color=Ink,fontWeight=if(active)Bold else Medium,fontSize=16.sp,lineHeight=21.sp)
+   Text(title,color=if(active)Sky else Ink,fontWeight=if(active)Bold else Medium,fontSize=14.5.sp,lineHeight=21.sp)
    if(detail.isNotEmpty())Text(detail,color=Muted,fontSize=13.sp,lineHeight=18.sp)
   }
   if(active)Glyph(R.drawable.ic_check,Blue,21,"Выбрано")
@@ -96,22 +96,22 @@ import androidx.compose.ui.unit.*
    return@Sheet
   }
   Column(Modifier.verticalScroll(scroll)){
-   Text("Агент сам решает, когда искать. Выбранный сервис получает поисковые запросы из всех чатов.",
+   Text("Сервис получит поисковые запросы из всех чатов.",
     Modifier.padding(start=5.dp,end=5.dp,bottom=15.dp),color=Muted,fontSize=14.sp,lineHeight=20.sp)
    val selected=vm.search.service
-   Group(Surface2){
+   SettingGroup(Surface2){
     val off=SearchService.Off
     SearchRow(off.title,"",selected==off,icon={SearchLogo(off)}){vm.chooseSearch(SearchChoice())}
     Rule()
     val auto=SearchChoice(SearchService.Auto)
     val now=auto.resolve(vm.current)!!
-    SearchRow("Авто",if(now.keyless)"Сейчас Exa без ключа. С подпиской доступен поиск модели." else "Сейчас ${now.title}. Без поддержки поиска в подписке используется Exa без ключа.",
+    SearchRow("Авто",if(now.keyless)"Exa без ключа или поиск по подписке" else "${now.title} или Exa без ключа",
      selected==auto.service,icon={SearchLogo(auto.service)}){vm.chooseSearch(auto)}
     Rule()
     AccountRow(vm)
    }
    Section("Отдельный сервис")
-   Group(Surface2){
+   SettingGroup(Surface2){
     for(engine in SearchService.entries){
      if(!engine.keyless&&engine.env==null)continue
      if(engine!=SearchService.Exa)Rule()
@@ -129,7 +129,7 @@ import androidx.compose.ui.unit.*
      }
     }
    }
-   Text("Изменения действуют со следующего запроса. Выключение поиска не блокирует интернет для команд и чтения ссылок.",
+   Text("Команды и ссылки могут использовать сеть даже при выключенном поиске.",
     Modifier.padding(5.dp,15.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
   }
  }

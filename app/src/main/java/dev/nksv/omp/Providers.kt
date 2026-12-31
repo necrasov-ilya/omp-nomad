@@ -63,8 +63,18 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
 @Composable private fun ProviderTile(v:Vendor,detail:String,wide:Boolean,modifier:Modifier,
  active:Boolean=false,settings:(()->Unit)?=null,open:()->Unit){
  val brand=v.tileColor()
- val bg=if(settings!=null)brand else lerp(Color(0xFF101116),brand,.275f)
- val fg=if(settings==null||bg.luminance()<=.179f)Color.White else Color.Black
+ val light=Ground.luminance()>.5f
+ val bg=when{
+  light->lerp(Color.White,brand,if(settings==null).17f else .34f)
+  settings!=null->brand
+  else->lerp(Color(0xFF101116),brand,.275f)
+ }
+ val fg=when{
+  light->lerp(Color(0xFF10121B),brand,.14f)
+  settings==null||bg.luminance()<=.179f->Color.White
+  else->Color.Black
+ }
+ val logo=if(light)lerp(Color(0xFF10121B),brand,.40f) else fg
  val title=if(settings==null&&v.id in openCodeIds)"OpenCode" else v.name
  val tile=modifier.clip(rounded(22)).background(bg)
   .clickable(role=Role.Button,onClickLabel=if(settings==null)"Подключить" else "Выбрать модель",onClick=touch(open))
@@ -81,7 +91,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }
  if(wide){
   Row(tile,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-   Glyph(v.icon,fg,36)
+   Glyph(v.icon,logo,36)
    Labels(Modifier.weight(1f))
    if(settings==null)Glyph(R.drawable.ic_plus,fg,22)
    else Round(R.drawable.ic_pencil,"Настроить "+v.name,Color.Transparent,fg,48,21,settings)
@@ -89,7 +99,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }else{
   Column(tile){
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-    Glyph(v.icon,fg,35)
+    Glyph(v.icon,logo,35)
     Spacer(Modifier.weight(1f))
     Glyph(R.drawable.ic_plus,fg,22)
    }

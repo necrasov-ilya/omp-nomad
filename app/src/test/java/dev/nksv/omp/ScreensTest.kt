@@ -125,30 +125,22 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
   ui.runOnIdle{check(vm.panel==PocketPanel.None&&Appearance(vm.prefs).look==saved)}
  }
- @Test fun themesChangeTheSceneButKeepReadingAndMotionPreferences(){
+ @Test fun manualStylingPreservesSavedChoicesWithoutPresets(){
   val vm=Pocket(ui.activity)
   vm.tab=Tabs.Settings;vm.panel=PocketPanel.Appearance
-  vm.appearance.update{copy(scale=110,motion=Motion.OFF,font=Lettering.SERIF)}
+  vm.appearance.update{styled(Finish.GLASS).copy(scale=110,motion=Motion.OFF,font=Lettering.SERIF,backdrop=Backdrop.CURRENT)}
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithText("Стиль").performClick()
-  for((name,finish,backdrop) in listOf(
-   Triple("Лагуна",Finish.GLASS,Backdrop.CURRENT),
-   Triple("Опал",Finish.NACRE,Backdrop.MESH),
-   Triple("Киото",Finish.PAPER,Backdrop.DUSK)
-  )){
-   ui.onNodeWithText(name).performScrollTo().performClick().assertIsSelected()
-   ui.runOnIdle{
-    val saved=Appearance(vm.prefs).look
-    check(saved.finish==finish&&saved.backdrop==backdrop)
-    check(saved.scale==110&&saved.font==Lettering.SERIF&&saved.motion==Motion.OFF)
-   }
-  }
-  ui.onNodeWithText("Лагуна").performScrollTo().performClick()
+  listOf("Готовые темы","Опал","Киото","Лагуна").forEach{ui.onNodeWithText(it).assertDoesNotExist()}
   ui.onNodeWithText("Прозрачное").performScrollTo().performClick()
-  ui.onNodeWithText("Лагуна").performScrollTo().assertIsNotSelected()
-  ui.onNodeWithText("Линза").performScrollTo().performClick()
-  ui.onNodeWithText("Лагуна").performScrollTo().assertIsSelected()
+  ui.runOnIdle{
+   val saved=Appearance(vm.prefs).look
+   check(saved.glass==Glass.CLEAR&&saved.finish==Finish.GLASS&&saved.backdrop==Backdrop.CURRENT)
+   check(saved.scale==110&&saved.font==Lettering.SERIF&&saved.motion==Motion.OFF)
+  }
+  ui.onNodeWithText("Линза").performScrollTo().performClick().assertIsSelected()
  }
+
  @Test fun legacyAppearanceAndReset(){
   val prefs=ui.activity.getSharedPreferences("previousAppearance",0)
   prefs.edit().putString("appearance.accent","ORANGE").putString("appearance.finish","TONAL")
@@ -576,6 +568,9 @@ class ScreensTest {
   ui.onNodeWithText("Авто").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Automatic)}
   ui.onNodeWithText("Полный").performClick()
+  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.LIGHT)}}
+  save("ProvidersLight")
+  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.OLED)}}
   ui.onNodeWithText("Отмена").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Automatic)}
   ui.onNodeWithText("Полный").performClick()

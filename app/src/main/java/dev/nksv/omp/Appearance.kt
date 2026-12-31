@@ -267,34 +267,10 @@ private val tileShape=RoundedCornerShape(14.dp)
  }
 }
 
-@Composable private fun Scenes(a:Appearance){
- val look=a.look
- val selected=remember(look){Scene.entries.find{it.applyTo(look)==look}}
- Label("Готовые темы")
- Swatches(Scene.entries,selected,{it.title},{scene->a.update{scene.applyTo(this)}},78.dp,92.dp,8.dp){scene->
-  val dark=scene.mode==ThemeMode.DARK
-  val pack=scene.pack.swatch(dark)
-  val sample=remember(scene){scene.applyTo(DefaultLook)}
-  val scheme=remember(pack,sample){palette(pack,dark,sample)}
-  MaterialTheme(colorScheme=scheme){
-   Box(Modifier.matchParentSize().background(Ground)){
-    BackdropArt(scene.art,Blue,pack.partner,dark,1.35f,false,Modifier.matchParentSize())
-    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(.83f).padding(bottom=9.dp)
-     .height(21.dp).clip(RoundedCornerShape(11.dp)).background(Surface2.copy(alpha=if(scene.finish==Finish.GLASS).63f else 1f))
-     .materialCoat(scene.finish).padding(horizontal=5.dp)){
-     Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(.48f).height(3.dp).background(Muted, CircleShape))
-     Box(Modifier.align(Alignment.CenterEnd).size(12.dp).background(Blue,CircleShape))
-    }
-   }
-  }
- }
-}
-
 @Composable private fun Materials(a:Appearance){
  val look=a.look
  val dark=Ground.luminance()<.5f
  val pack=look.pack.swatch(dark)
- Scenes(a)
  Label("Материал")
  Swatches(Finish.entries,look.finish,{it.title},{if(it!=look.finish)a.update{styled(it)}},60.dp,92.dp,8.dp){style->
   val scheme=remember(pack,dark,look.accent,style,look.contrast,look.theme){palette(pack,dark,look.styled(style))}

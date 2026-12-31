@@ -112,23 +112,25 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
   stage = VoiceStage.Ready
  }
  Sheet(vm, stringResource(R.string.voice_title), close) {
-  Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical=6.dp),
-   verticalArrangement=Arrangement.spacedBy(12.dp)) {
-   Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-    Box(Modifier.size(46.dp).pane(Surface2,23), contentAlignment=Alignment.Center) {
-     Glyph(R.drawable.ic_audio_lines, Sky, 24)
+  Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical=2.dp),
+   verticalArrangement=Arrangement.spacedBy(10.dp)) {
+   Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=4.dp), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+    Box(Modifier.size(36.dp).pane(Surface2,13), contentAlignment=Alignment.Center) {
+     Glyph(R.drawable.ic_audio_lines, Sky, 20)
     }
     Column(Modifier.weight(1f)) {
-     Text(stringResource(R.string.voice_local), color=Ink, fontWeight=Medium, fontSize=17.sp)
+     Text(stringResource(R.string.voice_local), color=Ink, fontWeight=Medium, fontSize=15.sp)
      if (installed) Text(stringResource(R.string.voice_installed), color=Mint, fontSize=13.sp)
-     else if (legacy) Text(stringResource(R.string.voice_upgrade), color=Muted, fontSize=13.sp)
+     else Text(stringResource(if(legacy)R.string.voice_upgrade else R.string.voice_description), color=Muted, fontSize=12.5.sp)
+    }
+    if(!inChat&&(installed||legacy)&&stage==VoiceStage.Ready){
+     Round(R.drawable.ic_trash_2,stringResource(R.string.voice_delete),androidx.compose.ui.graphics.Color.Transparent,Alarm,36,17){confirmRemove=true}
     }
    }
    when (stage) {
     VoiceStage.Ready -> {
-     Text(stringResource(R.string.voice_description), color=Muted, fontSize=14.sp, lineHeight=20.sp)
-     Text(stringResource(R.string.voice_language), color=Ink, fontSize=14.sp, fontWeight=Medium)
-     ChoiceBar(names, selected, chooseLanguage)
+     val languages=stringResource(R.string.voice_language)
+     Box(Modifier.semantics{contentDescription=languages}){ChoiceBar(names,selected,chooseLanguage)}
      error?.let { Text(it, Modifier.semantics{liveRegion=LiveRegionMode.Polite}, color=Alarm, fontSize=14.sp) }
      if (denied) {
       Text(stringResource(R.string.voice_permission), color=Alarm)
@@ -147,7 +149,6 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
      }
      if (inChat) Item(R.drawable.ic_mic, stringResource(R.string.voice_system),
       stringResource(R.string.voice_system_hint), arrow=false, action=systemVoice)
-     else if (installed || legacy) Item(R.drawable.ic_trash_2, stringResource(R.string.voice_delete), tint=Alarm, arrow=false) { confirmRemove=true }
     }
     VoiceStage.Downloading -> {
      Text(stringResource(R.string.voice_downloading, progress), color=Ink)

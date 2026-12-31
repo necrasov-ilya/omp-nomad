@@ -33,7 +33,7 @@ private enum class AgentPage(val title:String){
      AgentPage.Context->ContextSettings(vm)
      AgentPage.Main->{
       val prefs=vm.features.prefs
-      Group{
+      SettingGroup{
        Item(R.drawable.ic_book_marked,AgentPage.Notes.title){page=AgentPage.Notes}
        Rule()
        Item(R.drawable.ic_zap,AgentPage.Words.title,extra=if(prefs.magic)"Вкл." else "Выкл."){page=AgentPage.Words}
@@ -43,7 +43,7 @@ private enum class AgentPage(val title:String){
       RuntimeOptions(vm)
       if(!vm.busy){
        Section("Данные папки")
-       Group{
+       SettingGroup{
         Item(R.drawable.ic_trash_2,"Очистить память OMP",vm.project?.name?:vm.active.pretty,
          tint=Alarm,arrow=false){vm.sheet=PocketSheet.ForgetMemory}
        }
@@ -81,12 +81,12 @@ private enum class AgentPage(val title:String){
   shared->"Модель получит эти записи во всех ветках с общей папкой."
   else->"Модель получит эти записи только в чате «${vm.active.pretty}»."
  })
- Group{
+ SettingGroup{
   if(book.notes.isNotEmpty()){
    Item(R.drawable.ic_book_marked,"Добавлять заметки","${book.notes.size} из $NoteLimit",toggle=book.useNotes){save(book.copy(useNotes=!book.useNotes))}
    book.notes.forEachIndexed{i,note->
     Rule()
-    Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel="Изменить заметку",onClick=touch{editor=i})
+    Row(Modifier.fillMaxWidth().settingTile().clickable(role=Role.Button,onClickLabel="Изменить заметку",onClick=touch{editor=i})
      .heightIn(min=56.dp).padding(horizontal=16.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      Text(note,Modifier.weight(1f),fontSize=15.sp,lineHeight=21.sp,color=if(book.useNotes)Ink else Muted,
       maxLines=3,overflow=TextOverflow.Ellipsis)
@@ -99,7 +99,7 @@ private enum class AgentPage(val title:String){
    if(book.notes.isEmpty())"Факты и решения, о которых не хочется напоминать" else "",tint=Sky,arrow=false){editor=book.notes.size}
  }
  Spacer(Modifier.height(12.dp))
- Group{
+ SettingGroup{
   if(book.rules.isNotBlank()){
    Item(R.drawable.ic_list_checks,"Применять правила",toggle=book.useRules){save(book.copy(useRules=!book.useRules))}
    Rule()
@@ -156,7 +156,7 @@ private enum class AgentPage(val title:String){
 @Composable private fun WordSettings(vm:Pocket){
  val f=vm.features
  val p=f.prefs
- Group{
+ SettingGroup{
   Item(R.drawable.ic_sparkles,"Учитывать слова в запросах","OMP добавит скрытую подсказку к запросу.",toggle=p.magic){
    f.update(p.copy(magic=!p.magic))
   }
@@ -164,7 +164,7 @@ private enum class AgentPage(val title:String){
  Hint(if(p.magic)"Пишите строчными буквами как отдельное слово. В коде, путях и разметке слова не срабатывают."
   else "При включении восстановится ваш выбор.")
  if(!p.magic)return
- Group{
+ SettingGroup{
   MagicWord.entries.forEachIndexed{i,word->
    if(i!=0)Rule()
    val enabled=word.key !in p.disabled
@@ -181,14 +181,14 @@ private enum class AgentPage(val title:String){
 @Composable private fun ContextSettings(vm:Pocket){
  val f=vm.features
  val p=f.prefs
- Group{
+ SettingGroup{
   Item(R.drawable.ic_list_tree,"Дерево проекта","Передавать модели структуру папок и имена файлов.",toggle=p.tree){f.update(p.copy(tree=!p.tree))}
   Rule()
   Item(R.drawable.ic_layers,"Расширенный контекст","Если модель поддерживает длинные запросы. Они могут стоить дороже.",
    toggle=p.extended){f.update(p.copy(extended=!p.extended))}
  }
  Section("Сжатие истории")
- Group{
+ SettingGroup{
   Item(R.drawable.ic_archive,"Автосжатие","Освобождать место до заполнения окна контекста.",toggle=p.autoCompact){f.update(p.copy(autoCompact=!p.autoCompact))}
   if(p.autoCompact&&!(p.notebook&&vm.editing)){
    Rule()
@@ -232,9 +232,9 @@ private enum class AgentPage(val title:String){
        !prefs.magic->Item(R.drawable.ic_sparkles,"Магические слова","Включите, чтобы вставлять их в запросы.",toggle=false){vm.features.update(prefs.copy(magic=true))}
        words.isEmpty()->Hint("Нет доступных слов. Выберите слова в настройках агента.")
        else->{
-        Hint(if(slash)"Вставляйте слова в обычный запрос, а не в команду." else "Нажмите на слово, чтобы добавить его в начало черновика.")
+        if(slash)Hint("Слова доступны для обычных сообщений.")
         words.forEach{word->Shortcut(word.word,word.detail,!slash){insert(word.insert(vm.draft))}}
-        if(!advanced)Hint("Для orchestrate, workflowz и jevify нужны правки и расширенные инструменты.")
+        if(!advanced)Hint("Для остальных слов включите субагентов и команды.")
        }
       }
      }

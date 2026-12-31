@@ -162,7 +162,7 @@ import kotlin.math.*
   !s.ready&&s.percent>0->"${s.label} · ${s.percent}%"
   else->s.label
  }
- Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
+ Row(Modifier.fillMaxWidth().settingTile().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
   .padding(horizontal=14.dp,vertical=10.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   Glyph(R.drawable.ic_terminal,Ink,18)
@@ -232,7 +232,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
      Item(R.drawable.ic_mic,stringResource(R.string.voice_title)){vm.sheet=PocketSheet.Voice}
     },
     Setting("Рассуждения пояснения модели"){
-     Item(R.drawable.ic_brain,"Рассуждения","Сохранять пояснения к новым ответам",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
+     Item(R.drawable.ic_brain,"Рассуждения",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
     },
     Setting("Ход решения действия агента"){
      Item(R.drawable.ic_list_tree,"Раскрывать ход решения",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
@@ -271,17 +271,17 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   val results=rememberScrollState()
   LaunchedEffect(query){results.scrollTo(0)}
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(if(searching)results else normal).padding(15.dp,5.dp),
-   verticalArrangement=Arrangement.spacedBy(10.dp+RowGap)){
+   verticalArrangement=Arrangement.spacedBy(16.dp+RowGap)){
    if(filtered.isEmpty())Message("Ничего не найдено")
    filtered.forEach{section->
-    Group{
+    SettingGroup{
      section.forEachIndexed{i,setting->key(setting){
       if(i>0)Rule()
       setting.draw()
      }}
     }
    }
-   if(query.isBlank())Text("Ключи хранятся на телефоне. Облачная модель получает сообщения и результаты вызванных ею инструментов. Разрешайте команды только в доверенных проектах.",
+   if(query.isBlank())Text("Облачная модель получает сообщения и результаты команд. Ключи хранятся на телефоне.",
     fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp,vertical=6.dp))
   }
  }

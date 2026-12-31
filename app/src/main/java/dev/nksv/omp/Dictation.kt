@@ -184,7 +184,7 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
 }
 
 // Fixed pitch dots in quiet passages. Interpolate the most recent peak to avoid
-// jumping a whole column on each 80 ms read. Only the canvas redraws on frames.
+// jumping a whole column on each meter read. Only the canvas redraws on frames.
 @Composable internal fun Waveform(levels:List<Float>,modifier:Modifier){
  val ink=Ink
  val motion=LocalMotion.current
@@ -192,7 +192,7 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  LaunchedEffect(levels,motion){
   if(motion&&levels.isNotEmpty()){
    shift.snapTo(0f)
-   shift.animateTo(1f,tween(80,easing=LinearEasing))
+   shift.animateTo(1f,tween(MeterPeriodMs,easing=LinearEasing))
   }else shift.snapTo(1f)
  }
  Canvas(modifier){
@@ -205,7 +205,7 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
    val previous=levels.getOrNull(n-1)?:0f
    val next=levels.getOrNull(n)?:0f
    val level=(previous+(next-previous)*shift.value).coerceIn(0f,1f)
-   val span=(level-.045f).coerceAtLeast(0f)*(size.height-width)*.48f
+   val span=level*(size.height-width)*.5f
    val x=origin+i*pitch
    val color=ink.copy(alpha=if(n<0).23f else (.4f+.52f*level))
    if(span<.3f)drawCircle(color,width/2,Offset(x,center.y))

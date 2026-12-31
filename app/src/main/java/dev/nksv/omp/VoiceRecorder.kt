@@ -10,11 +10,25 @@ import android.os.SystemClock
 import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
-import kotlin.math.sqrt
+import kotlin.math.ln
 
 internal const val VoiceSeconds = 90
 
 internal data class VoiceMeter(val seconds: Int = 0, val level: Float = 0f)
+
+internal const val MeterPeriodMs=50
+
+// Display envelope only. Map quiet speech to usable screen height, keep the noise
+// floor flat and give the last syllable a short release. Never scale the PCM.
+internal class SpeechEnvelope{
+ private var level=0f
+ fun sample(peak:Int):Float{
+  val signal=(peak.coerceIn(0,32768)-80).coerceAtLeast(0)
+  val target=(ln(1f+signal/180f)/ln(1f+14000f/180f)).coerceAtMost(1f)
+  level=if(target>=level)target else maxOf(target,level*.60f-.018f)
+  return level
+ }
+}
 
 // Never send audio to the agent or create a temporary recording on disk.
 internal class VoiceRecorder(private val context: Context) : AudioInput {
@@ -41,6 +55,7 @@ internal class VoiceRecorder(private val context: Context) : AudioInput {
    val start = SystemClock.elapsedRealtime()
    var lastRead = start
    var lastMeter = 0L
+   val envelope=SpeechEnvelope()
    var peak = 0
    while (!finished.get() && used < samples.size) {
     ensureActive()
@@ -57,8 +72,8 @@ internal class VoiceRecorder(private val context: Context) : AudioInput {
     lastRead = now
     for (i in used until used + count) peak = maxOf(peak, abs(samples[i].toInt()))
     used += count
-    if (now - lastMeter >= 80) {
-     onLevel(VoiceMeter(used / rate, sqrt(peak / 32768f)))
+    if (now - lastMeter >= MeterPeriodMs) {
+     onLevel(VoiceMeter(used / rate, envelope.sample(peak)))
      peak = 0
      lastMeter = now
     }

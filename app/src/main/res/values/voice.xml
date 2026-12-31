@@ -3,10 +3,10 @@
     <string name="voice_mic">Диктовать</string>
     <string name="voice_local">TinyASR RU-IT</string>
     <string name="voice_upgrade">Скачайте RU-IT для замены прежней модели</string>
-    <string name="voice_description">Модель alesha-pro для русской речи с английскими терминами. Запись обрабатывается в памяти телефона и не сохраняется.</string>
+    <string name="voice_description">Локальная диктовка без сохранения аудио</string>
     <string name="voice_size">Скачать с Hugging Face · %1$d МБ</string>
     <string name="voice_downloading">Загрузка модели · %1$d %%</string>
-    <string name="voice_installed">Модель на устройстве</string>
+    <string name="voice_installed">На устройстве</string>
     <string name="voice_language">Язык диктовки</string>
     <string name="voice_recording">Идёт запись · %1$s из %2$s</string>
     <string name="voice_finish">Вставить в черновик</string>

@@ -227,15 +227,17 @@ private fun typography(family:FontFamily):Typography{
 }
 
 @Composable fun ChoiceBar(options:List<String>,selected:Int,onSelect:(Int)->Unit){
- val style=LocalTextStyle.current.copy(fontWeight=Medium,fontSize=14.sp,lineHeight=19.sp,letterSpacing=0.sp)
+ val compact=LocalCompactUi.current
+ val style=LocalTextStyle.current.copy(fontWeight=Medium,fontSize=if(compact)13.5.sp else 14.sp,lineHeight=19.sp,letterSpacing=0.sp)
  val measurer=rememberTextMeasurer()
  val density=LocalDensity.current
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
- val color=Blue
+ val color=if(compact)Ink.copy(alpha=.105f).compositeOver(Surface2) else Blue
  val radius=LocalRadius.current
  val motion=LocalMotion.current
  val latestSelect by rememberUpdatedState(onSelect)
- BoxWithConstraints(Modifier.fillMaxWidth().pane(Surface2,24).padding(4.dp).selectableGroup()){
+  BoxWithConstraints(Modifier.fillMaxWidth().pane(Surface2,if(compact)18 else 24)
+  .padding(if(compact)0.dp else 4.dp).selectableGroup()){
   val width=constraints.maxWidth
   val (stacked,cellHeight)=remember(width,options,style,measurer,density){
    with(density){
@@ -257,7 +259,9 @@ private fun typography(family:FontFamily):Typography{
    val h=if(stacked)size.height/options.size else size.height
    val index=if(rtl&&!stacked)options.lastIndex-position.value else position.value
    val origin=if(stacked)Offset(0f,index*h) else Offset(index*w,0f)
-   drawRoundRect(color,origin,Size(w,h),CornerRadius(min(20.dp.toPx()*radius,min(w,h)/2f)))
+   val inset=if(compact)4.dp.toPx() else 0f
+   val r=min((if(compact)14.dp else 20.dp).toPx()*radius,min(w,h)/2f)
+   drawRoundRect(color,origin+Offset(inset,inset),Size((w-2*inset).coerceAtLeast(0f),h-2*inset),CornerRadius(r))
   }.pointerInput(options,stacked,rtl){
    fun slide(point:Offset){
     val fraction=when{stacked->point.y/size.height;rtl->1f-point.x/size.width;else->point.x/size.width}
@@ -277,7 +281,7 @@ private fun typography(family:FontFamily):Typography{
    Box(mod.height(cellHeight).clip(rounded(20))
     .selectable(index==selected,role=Role.RadioButton,onClick=touch{onSelect(index)})
     .padding(horizontal=5.dp),contentAlignment=Alignment.Center){
-    Text(options[index],style=style,color=if(active==index)OnBlue else Ink,textAlign=TextAlign.Center)
+    Text(options[index],style=style,color=if(compact){if(active==index)Ink else Muted}else if(active==index)OnBlue else Ink,textAlign=TextAlign.Center)
    }
   }
   if(stacked)Column(track){options.indices.forEach{choice(it,Modifier.fillMaxWidth())}}
@@ -291,7 +295,37 @@ private fun typography(family:FontFamily):Typography{
 @Composable fun Group(bg:Color=Panel,items:@Composable ColumnScope.()->Unit){
  Column(Modifier.fillMaxWidth().pane(bg,if(LocalCompactUi.current)19 else 24),content=items)
 }
-@Composable fun Rule(){HorizontalDivider(color=LineColor,modifier=Modifier.padding(start=48.dp))}
+// The outer clip rounds only the exposed ends, even when search leaves a single row.
+private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
+@Composable internal fun SettingGroup(bg:Color=Panel,items:@Composable ColumnScope.()->Unit){
+ CompositionLocalProvider(LocalTile provides bg){
+  Column(Modifier.fillMaxWidth().clip(rounded(17)),content=items)
+ }
+}
+@Composable internal fun Modifier.settingTile():Modifier{
+ val tile=LocalTile.current
+ return if(tile==Color.Unspecified)this else pane(tile,4)
+}
+@Composable fun Rule(){
+ if(LocalTile.current!=Color.Unspecified)Spacer(Modifier.height(2.dp))
+ else HorizontalDivider(color=LineColor,modifier=Modifier.padding(start=48.dp))
+}
+
+@Composable private fun PreferenceSwitch(checked:Boolean){
+ val fraction=animateFloatAsState(if(checked)1f else 0f,
+  if(LocalMotion.current)tween(160,easing=FastOutSlowInEasing) else snap(),label="switch")
+ val off=Ink.copy(alpha=.26f).compositeOver(Surface2)
+ val on=Blue
+ val thumb=if(on.luminance()>.52f)Color(0xFF16181B) else Color.White
+ Canvas(Modifier.size(39.dp,22.dp)){
+  val f=fraction.value
+  val track=lerp(off,on,f)
+  val r=size.height/2f
+  val x=r+(size.width-2*r)*(if(layoutDirection==LayoutDirection.Rtl)1f-f else f)
+  drawRoundRect(track,cornerRadius=CornerRadius(r))
+  drawCircle(lerp(Color.White,thumb,f),r-2.dp.toPx(),Offset(x,r))
+ }
+}
 @Composable fun Item(icon:Int,title:String,detail:String="",tint:Color=Ink,extra:String="",arrow:Boolean=true,toggle:Boolean?=null,action:()->Unit){
  val pulse=rememberPulse()
  val compact=LocalCompactUi.current
@@ -300,7 +334,7 @@ private fun typography(family:FontFamily):Typography{
  val stackExtra=extra.isNotEmpty()&&(LocalDensity.current.fontScale>1.25f||LocalConfiguration.current.screenWidthDp<360)
  val height=if(compact)maxOf(48.dp,48.dp+RowGap*2) else 56.dp+RowGap*2
  val padding=if(compact)maxOf(4.dp,8.dp+RowGap) else (if(toggle==null)13.dp else 5.dp)+RowGap
- Row(Modifier.fillMaxWidth().then(hit).heightIn(min=height).padding(horizontal=if(compact)14.dp else 15.dp,vertical=padding),
+ Row(Modifier.fillMaxWidth().settingTile().then(hit).heightIn(min=height).padding(horizontal=if(compact)14.dp else 15.dp,vertical=padding),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(compact)11.dp else 13.dp)){
   Glyph(icon,tint,if(compact)18 else 21)
   Column(Modifier.weight(1f)){
@@ -309,7 +343,8 @@ private fun typography(family:FontFamily):Typography{
    if(stackExtra)Text(extra,fontSize=13.sp,lineHeight=18.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
   }
   if(extra.isNotEmpty()&&!stackExtra)Text(extra,fontSize=13.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.widthIn(max=125.dp))
-  if(toggle!=null)Switch(toggle,null,modifier=if(compact)Modifier.scale(.83f) else Modifier,colors=SwitchDefaults.colors(
+  if(toggle!=null&&compact)PreferenceSwitch(toggle)
+  else if(toggle!=null)Switch(toggle,null,colors=SwitchDefaults.colors(
    checkedThumbColor=OnBlue,checkedTrackColor=Blue,checkedBorderColor=Color.Transparent,
    uncheckedThumbColor=Ink,uncheckedTrackColor=Ink.copy(alpha=.19f).compositeOver(Surface2),uncheckedBorderColor=Color.Transparent))
   else if(arrow)Glyph(R.drawable.ic_chevron_right,Quiet,17)
@@ -331,32 +366,38 @@ private fun typography(family:FontFamily):Typography{
 }
 @Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},content:@Composable ColumnScope.()->Unit){
  val state=rememberModalBottomSheetState(skipPartiallyExpanded=true)
- val corner=(30*LocalRadius.current).dp
+ val floating=LocalCompactUi.current
+ val corner=((if(floating)26 else 30)*LocalRadius.current).dp
+ val shape=if(floating)RoundedCornerShape(corner) else RoundedCornerShape(topStart=corner,topEnd=corner)
  val gap=if(LocalConfiguration.current.screenHeightDp<600)16.dp else 20.dp
  // Outside both the surface and Material's drag anchors. The dialog already removes the IME.
  val bounds=Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=gap)
- ModalBottomSheet(onDismissRequest=close,modifier=bounds,sheetState=state,containerColor=Panel,contentColor=Ink,
-  scrimColor=Color.Black.copy(.58f),shape=RoundedCornerShape(topStart=corner,topEnd=corner),dragHandle=null,
+ ModalBottomSheet(onDismissRequest=close,modifier=bounds,sheetState=state,containerColor=if(floating)Color.Transparent else Panel,contentColor=Ink,
+  scrimColor=Color.Black.copy(if(floating).50f else .58f),shape=shape,dragHandle=null,
   contentWindowInsets={WindowInsets(0,0,0,0)}){
   CompositionLocalProvider(LocalFrost provides null){
    val insets=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom)
-   BoxWithConstraints(Modifier.fillMaxWidth().materialCoat(strength=.65f).windowInsetsPadding(insets).padding(horizontal=18.dp)){
+   val face=if(floating)Modifier.windowInsetsPadding(insets).padding(horizontal=10.dp).padding(bottom=8.dp)
+    .clip(shape).background(Panel).border(1.dp,Ink.copy(.065f),shape).materialCoat(strength=.45f).padding(horizontal=14.dp)
+   else Modifier.materialCoat(strength=.65f).windowInsetsPadding(insets).padding(horizontal=18.dp)
+   BoxWithConstraints(Modifier.fillMaxWidth().then(face)){
     val compact=maxHeight<520.dp
     // Keep the header fixed. Short windows need room for forms and footers; lists must
     // still receive finite constraints, even inside the overflow scroller.
     val bodyHeight=(260+200*LocalDensity.current.fontScale).dp
     val overflow=if(maxHeight<bodyHeight+100.dp)Modifier.verticalScroll(rememberScrollState()).heightIn(max=bodyHeight) else Modifier
-    Column(Modifier.fillMaxWidth().padding(bottom=if(compact)8.dp else 15.dp)){
-     Box(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 10.dp),contentAlignment=Alignment.Center){
-      Box(Modifier.size(39.dp,4.dp).background(Ink.copy(.28f),CircleShape))
+    Column(Modifier.fillMaxWidth().padding(bottom=if(compact)8.dp else 14.dp)){
+     Box(Modifier.fillMaxWidth().padding(vertical=if(floating)6.dp else if(compact)6.dp else 10.dp),contentAlignment=Alignment.Center){
+      Box(Modifier.size(if(floating)30.dp else 39.dp,if(floating)3.dp else 4.dp).background(Ink.copy(.28f),CircleShape))
      }
-     if(title.isNotEmpty())Box(Modifier.fillMaxWidth().heightIn(min=48.dp),contentAlignment=Alignment.Center){
-      Text(title,fontSize=17.sp,lineHeight=22.sp,fontWeight=Bold,color=Ink,textAlign=TextAlign.Center,
-       modifier=Modifier.padding(horizontal=45.dp,vertical=4.dp).semantics{heading()},
+     if(title.isNotEmpty())Box(Modifier.fillMaxWidth().heightIn(min=48.dp),contentAlignment=if(floating)Alignment.CenterStart else Alignment.Center){
+      Text(title,fontSize=if(floating)16.sp else 17.sp,lineHeight=22.sp,fontWeight=Bold,color=Ink,
+       textAlign=if(floating)TextAlign.Start else TextAlign.Center,
+       modifier=Modifier.padding(start=if(floating)7.dp else 45.dp,end=45.dp,top=4.dp,bottom=4.dp).semantics{heading()},
        maxLines=if(compact)1 else 2,overflow=TextOverflow.Ellipsis)
-      Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,"Закрыть",Surface2,Ink,40,18,close)}
+      Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,"Закрыть",Surface2,Ink,if(floating)32 else 40,if(floating)16 else 18,close)}
      }
-     Spacer(Modifier.height(if(compact)4.dp else 9.dp))
+     Spacer(Modifier.height(if(compact||floating)4.dp else 9.dp))
      Column(Modifier.fillMaxWidth().then(overflow),content=content)
     }
    }
