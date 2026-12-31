@@ -621,7 +621,7 @@ class Pocket(val ctx:Context){
      val item=try{withContext(Dispatchers.IO){importFile(workspaceId,uri,source)}}
      catch(e:CancellationException){throw e}
      catch(e:Exception){
-      errors+=if(e is IllegalArgumentException||e is IllegalStateException)e.message.orEmpty() else ctx.getString(R.string.draft_file_denied)
+      errors+=importError(e)
       continue
      }
      added+=item
@@ -642,30 +642,73 @@ class Pocket(val ctx:Context){
    }finally{importing=false}
   }
  }
+ internal fun saveProjectNote(id:String,title:String,text:String,onSaved:()->Unit){
+  if(text.isBlank()||projects.none{it.id==id})return
+  if(importing||workspaceBusy(id)){toast(ctx.getString(R.string.import_busy));return}
+  importing=true
+  scope.launch{
+   try{
+    withContext(Dispatchers.IO){
+     val name=safeFile(title.trim().ifBlank{"Заметка"}).let{
+      if(it.endsWith(".md",true)||it.endsWith(".txt",true))it else "$it.md"
+     }
+     val bytes=text.toByteArray(Charsets.UTF_8)
+     storeImport(id,true,safeFile(name),bytes.size.toLong()){bytes.inputStream()}
+    }
+    filesKey++
+    onSaved()
+   }catch(e:CancellationException){throw e}
+   catch(e:Exception){toast(importError(e))}
+   finally{importing=false}
+  }
+ }
+ private fun importError(e:Exception)=when(e){
+  is IllegalStateException,is IllegalArgumentException->e.message?:ctx.getString(R.string.draft_file_open_error)
+  is SecurityException->ctx.getString(R.string.draft_file_denied)
+  is FileNotFoundException->"Файл недоступен. Выберите его заново."
+  is java.nio.file.FileSystemException->"Не удалось записать файл. Проверьте свободное место."
+  else->"Не удалось скопировать файл. Проверьте, что он доступен на устройстве."
+ }
  private suspend fun importFile(workspaceId:String,uri:Uri,source:Boolean):Attachment{
   val resolver=ctx.contentResolver
   var expected:Long?=null
-  val display=runCatching{
-   val columns=if(source)arrayOf(OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE) else arrayOf(OpenableColumns.DISPLAY_NAME)
+  fun query(vararg columns:String)=runCatching{
    resolver.query(uri,columns,null,null,null)?.use{cursor->
     if(!cursor.moveToFirst())return@use null
     val size=cursor.getColumnIndex(OpenableColumns.SIZE)
     if(size>=0&&!cursor.isNull(size))expected=cursor.getLong(size)
-    cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+    cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))?.takeIf{it.isNotBlank()}
    }
   }.getOrNull()
-  val space=if(source)SourceSpace(expected){ctx.cacheDir.usableSpace} else null
-  val name=safeFile(display?:uri.lastPathSegment?.substringAfterLast('/')?:"file.txt")
-  val mime=runCatching{resolver.getType(uri)}.getOrNull()
+  // Some document providers reject a projection containing SIZE or omit DISPLAY_NAME.
+  val display=if(source)query(OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE) else null
+  val raw=display?:query(OpenableColumns.DISPLAY_NAME)?:uri.lastPathSegment?.substringAfterLast('/')?:"file"
+  val mime=runCatching{resolver.getType(uri)}.getOrNull()?.substringBefore(';')?.lowercase()
+  val ext=when(mime){
+   "text/markdown","text/x-markdown"->"md"
+   null,"application/octet-stream"->null
+   else->android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+  }
+  val name=safeFile(if(!ext.isNullOrBlank()&&File(raw).extension.isBlank())"$raw.$ext" else raw)
   val image=mime?.startsWith("image/")==true||((mime==null||mime=="application/octet-stream")&&name.substringAfterLast('.',"").lowercase() in imageExtensions)
+  val stored=storeImport(workspaceId,source,name,expected){
+   requireNotNull(resolver.openInputStream(uri)){ctx.getString(R.string.draft_file_open_error)}
+  }
+  return Attachment(stored,image)
+ }
+ private suspend fun storeImport(workspaceId:String,source:Boolean,name:String,expected:Long?,open:()->InputStream):String{
   val root=engine.folder(workspaceId)
   val dir=if(source)sourceDirectory(root,create=true) else root
   check(dir!=null&&!Files.isSymbolicLink(root.toPath())){ctx.getString(R.string.draft_folder_missing)}
-  // Only expose a fully copied file to a running agent. Hard links never replace a target.
-  val file=File.createTempFile("import-",".tmp",ctx.cacheDir)
+  val space=if(source)SourceSpace(expected){dir.usableSpace} else null
+  // Android can assign separate filesystem project IDs to cacheDir and filesDir.
+  // Stage outside the guest workspace, on the same volume and quota as the project.
+  // Imports are serialized by importing. Discard a partial copy after a process death.
+  val file=File(ctx.filesDir,".pocket-import.part").toPath()
+  Files.deleteIfExists(file)
   try{
-   requireNotNull(resolver.openInputStream(uri)){ctx.getString(R.string.draft_file_open_error)}.use{src->
-    Files.newOutputStream(file.toPath(),java.nio.file.StandardOpenOption.WRITE,java.nio.file.LinkOption.NOFOLLOW_LINKS).use{out->
+   open().use{src->
+    Files.newOutputStream(file,java.nio.file.StandardOpenOption.CREATE_NEW).use{out->
      val buffer=ByteArray(64*1024)
      var size=0L
      while(true){
@@ -685,11 +728,12 @@ class Pocket(val ctx:Context){
     val target=File(dir,if(index==0)name else "$index-$name")
     check(!Files.isSymbolicLink(root.toPath())&&!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
     try{
-     Files.createLink(target.toPath(),file.toPath())
-     return Attachment(target.name,image)
+     // Never replace an existing source, including a dangling symbolic link.
+     Files.move(file,target.toPath())
+     return target.name
     }catch(_:java.nio.file.FileAlreadyExistsException){index++}
    }
-  }finally{file.delete()}
+  }finally{Files.deleteIfExists(file)}
  }
  internal fun sendTo(run:LiveRun?,mode:Delivery){
   if(run!==activeRun||run?.stopping==true){

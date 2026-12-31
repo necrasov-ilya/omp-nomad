@@ -78,14 +78,45 @@ internal fun removeSource(root:File,source:ProjectSource):Boolean{
   owner=null
   if(id!=null)vm.importSources(id,files)
  }
+ var adding by rememberSaveable{mutableStateOf<String?>(null)}
+ adding?.let{id->
+  if(id==vm.projectPage&&vm.tab==Tabs.Projects&&vm.panel==PocketPanel.None&&vm.projects.any{it.id==id}){
+   SourceMenu(vm,id,{adding=null}){
+    adding=null
+    try{
+     owner=id
+     picker.launch(arrayOf("*/*"))
+    }catch(_:ActivityNotFoundException){
+     owner=null
+     vm.toast(vm.ctx.getString(R.string.import_unavailable))
+    }
+   }
+  }else SideEffect{adding=null}
+ }
  return {id->
   if(vm.importing||vm.workspaceBusy(id))vm.toast(vm.ctx.getString(R.string.import_busy))
-  else try{
-   owner=id
-   picker.launch(arrayOf("*/*"))
-  }catch(_:ActivityNotFoundException){
-   owner=null
-   vm.toast(vm.ctx.getString(R.string.import_unavailable))
+  else adding=id
+ }
+}
+
+@Composable private fun SourceMenu(vm:Pocket,id:String,close:()->Unit,pick:()->Unit){
+ var note by rememberSaveable(id){mutableStateOf(false)}
+ Sheet(vm,if(note)"Новая заметка" else "Добавить источник",close){
+  if(note){
+   var title by rememberSaveable(id){mutableStateOf("")}
+   var body by rememberSaveable(id){mutableStateOf("")}
+   Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Field(title,"Название (необязательно)"){if(!vm.importing)title=it.take(80)}
+    Field(body,"Текст заметки",lines=8){if(!vm.importing){
+     if(it.length>DraftLimit)vm.toast("В заметке до $DraftLimit символов") else body=it
+    }}
+    Primary(if(vm.importing)"Сохраняю…" else "Сохранить",body.isNotBlank()&&!vm.importing){
+     vm.saveProjectNote(id,title,body,close)
+    }
+   }
+  }else Group(bg=Surface2){
+   Item(R.drawable.ic_paperclip,"Выбрать файлы",arrow=false,action=pick)
+   Item(R.drawable.ic_pencil,"Текстовая заметка",arrow=false){note=true}
   }
  }
 }
@@ -112,32 +143,35 @@ internal fun removeSource(root:File,source:ProjectSource):Boolean{
      }
      Box(Modifier.size(40.dp).pane(Panel,13),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_paperclip,Ink,21)}
     }
-    Message("Источники проекта","Фото, видео и документы будут доступны во всех чатах проекта."){
+    Message("Источники проекта","Фото, видео, документы и заметки доступны во всех чатах проекта."){
      Box(Modifier.padding(top=6.dp).background(Ink,CircleShape).clickable(role=Role.Button,onClick=touch(add))
-      .padding(horizontal=22.dp,vertical=13.dp)){
+      .heightIn(min=48.dp).padding(horizontal=22.dp,vertical=12.dp),contentAlignment=Alignment.Center){
       Text("Добавить",fontSize=15.sp,color=Ground,fontWeight=Medium)
      }
     }
    }
-   else->LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(14.dp,8.dp)){
-    items(files,key={it.file.name}){source->
-     val file=source.file
-     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-      ProjectRow(file.name,fileSize(source.size),modifier=Modifier.weight(1f),onClick={
-       vm.openFile(file.relativeTo(root).path,project)
-      },leading={
-       Box(Modifier.size(42.dp).pane(Surface2,13),contentAlignment=Alignment.Center){
-        Glyph(binarySourceIcon(file.extension)?:fileIcon(file.extension),Ink,19)
-       }
-      })
-      Round(R.drawable.ic_trash_2,"Удалить источник ${file.name}",Color.Transparent,Muted,48,17){remove=source}
+   else->Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
+    Group(bg=Surface2){Item(R.drawable.ic_plus,"Добавить источник",arrow=false,action=add)}
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(vertical=8.dp)){
+     items(files,key={it.file.name}){source->
+      val file=source.file
+      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+       ProjectRow(file.name,fileSize(source.size),modifier=Modifier.weight(1f),onClick={
+        vm.openFile(file.relativeTo(root).path,project)
+       },leading={
+        Box(Modifier.size(42.dp).pane(Surface2,13),contentAlignment=Alignment.Center){
+         Glyph(binarySourceIcon(file.extension)?:fileIcon(file.extension),Ink,19)
+        }
+       })
+       Round(R.drawable.ic_trash_2,"Удалить источник ${file.name}",Color.Transparent,Muted,48,17){remove=source}
+      }
      }
     }
    }
   }
  }
  remove?.let{source->
-  Confirm("Удалить источник?","Копия «${source.file.name}» исчезнет из всех чатов проекта. Оригинал останется на устройстве.",
+  Confirm("Удалить источник?","«${source.file.name}» исчезнет из всех чатов проекта. Отменить удаление нельзя.",
    "Удалить",{remove=null}){
    remove=null
    if(vm.importing||vm.workspaceBusy(project.id))vm.toast(vm.ctx.getString(R.string.import_busy))

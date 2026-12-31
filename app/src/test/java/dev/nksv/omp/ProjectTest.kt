@@ -1,6 +1,13 @@
 package dev.nksv.omp
 
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.database.MatrixCursor
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
@@ -16,6 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowContentResolver
 
 class ProjectDataTest{
  @Test fun sourceImportChecksSpaceBeforeCopyAndAgainForUnknownOrIncorrectSizes(){
@@ -68,6 +76,14 @@ class ProjectDataTest{
 class ProjectTest{
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
+ private fun waitForImport(vm:Pocket){
+  // Some tests have no Compose root to drain the main looper after each file.
+  ui.waitUntil(10000){
+   shadowOf(Looper.getMainLooper()).idle()
+   !vm.importing
+  }
+ }
+
  @Test fun sourcesStayInTheirOwnProjectAcrossChatsAndNeverBecomeDraftFiles(){
   val vm=Pocket(ui.activity)
   val draft=vm.active
@@ -81,12 +97,7 @@ class ProjectTest{
   val missing=File(vm.ctx.cacheDir,"missing.txt")
   fun load(vararg files:File){
    ui.runOnIdle{vm.importSources(project.id,files.map(Uri::fromFile))}
-   // There is no Compose root in this test to drain the main looper
-   // when the copy resumes on Main after each file.
-   ui.waitUntil(10000){
-    shadowOf(Looper.getMainLooper()).idle()
-    !vm.importing
-   }
+   waitForImport(vm)
   }
   load(video,missing,doc,video)
   doc.writeText("Другая")
@@ -116,6 +127,78 @@ class ProjectTest{
   }
   ui.waitUntil(10000){!root.exists()}
   check(video.exists()&&doc.exists())
+ }
+
+ @Test fun contentUrisKeepProviderNamesAndFilesWhenMetadataIsIncomplete(){
+  val vm=Pocket(ui.activity)
+  vm.saveProject("Исследование")
+  val project=vm.projects.single()
+  val root=vm.engine.folder(project.id)
+  val originals=File(vm.ctx.cacheDir,"fixtures").apply{mkdirs()}
+  val md=File(originals,"заметки.md").apply{writeText("# Результат\nПроверка")}
+  val csv=File(originals,"данные.csv").apply{writeText("Номер,Время\n2,17")}
+  val pdf=File(originals,"план.pdf").apply{writeText("%PDF-1.6")}
+  val photo=File(originals,"снимок.png")
+  photo.outputStream().use{out->Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG,100,out)}
+  val video=File(originals,"ролик.mp4").apply{writeBytes(ByteArray(140000){it.toByte()})}
+  val files=listOf(md,csv,pdf,photo,video)
+  val authority="dev.nksv.fixture"
+  val provider=object:ContentProvider(){
+   private fun file(uri:Uri)=files[uri.lastPathSegment!!.toInt()]
+   override fun onCreate()=true
+   override fun openFile(uri:Uri,mode:String)=ParcelFileDescriptor.open(file(uri),ParcelFileDescriptor.MODE_READ_ONLY)
+   override fun getType(uri:Uri)=if(file(uri)==md)"text/markdown" else "application/octet-stream"
+   override fun query(uri:Uri,projection:Array<out String>?,selection:String?,args:Array<out String>?,sort:String?):MatrixCursor{
+    val file=file(uri)
+    if(file==md&&projection?.contains(OpenableColumns.SIZE)==true)error("Unknown column")
+    return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE)).apply{
+     addRow(arrayOf<Any?>(if(file==md)file.nameWithoutExtension else file.name,null))
+    }
+   }
+   override fun insert(uri:Uri,values:ContentValues?):Uri?=null
+   override fun delete(uri:Uri,selection:String?,args:Array<out String>?)=0
+   override fun update(uri:Uri,values:ContentValues?,selection:String?,args:Array<out String>?)=0
+  }
+  provider.attachInfo(vm.ctx,ProviderInfo().apply{this.authority=authority})
+  ShadowContentResolver.registerProviderInternal(authority,provider)
+  val uris=files.indices.map{Uri.parse("content://$authority/document/$it")}
+  ui.runOnIdle{vm.importSources(project.id,uris)}
+  waitForImport(vm)
+  val copied=projectSources(root).associate{it.file.name to it.file}
+  check(copied.keys==files.map{it.name}.toSet()){copied.keys.toString()}
+  files.forEach{check(copied.getValue(it.name).readBytes().contentEquals(it.readBytes()))}
+  check(readDocument(root,copied.getValue(md.name))==ProjectDocument.Source(md.readText(),"markdown"))
+  check(readDocument(root,copied.getValue(csv.name)) is ProjectDocument.Book)
+  check(readDocument(root,copied.getValue(photo.name)) is ProjectDocument.Picture)
+  check(readDocument(root,copied.getValue(pdf.name))==ProjectDocument.Pdf)
+  check(binarySourceIcon(video.extension)!=null)
+  check(!File(vm.ctx.filesDir,".pocket-import.part").exists())
+ }
+
+ @Test fun manuallyAddedSourceBelongsToTheProjectAndNeverOverwritesAnExistingFile(){
+  val vm=Pocket(ui.activity)
+  vm.saveProject("Парк")
+  val p=vm.projects.single()
+  val root=vm.engine.folder(p.id)
+  val text="Дорожки\n\n# Смета"
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Источники").performClick()
+  ui.waitUntil(5000){ui.onAllNodesWithText("Добавить").fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("Добавить").performClick()
+  ui.onNodeWithText("Выбрать файлы").assertIsDisplayed()
+  ui.onNodeWithText("Текстовая заметка").performClick()
+  ui.onNodeWithText("Сохранить").assertIsNotEnabled()
+  ui.onNodeWithText("Название (необязательно)").performTextInput("План")
+  ui.onNodeWithText("Текст заметки").performTextInput(text)
+  ui.onNodeWithText("Сохранить").performClick()
+  ui.waitUntil(10000){ui.onAllNodesWithText("План.md").fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("Добавить источник").assertIsDisplayed()
+  check(readDocument(root,projectSources(root).single().file)==ProjectDocument.Source(text,"markdown"))
+  ui.runOnIdle{vm.saveProjectNote(p.id,"План.md","Новая версия"){}}
+  waitForImport(vm)
+  check(projectSources(root).associate{it.file.name to it.file.readText()}==mapOf("План.md" to text,"1-План.md" to "Новая версия"))
+  check(vm.features.optionsFor(p.id,false,root)(vm.ctx.cacheDir).args.any{it.contains("./$SourceFolder/")})
+  check(vm.chats.isEmpty()&&vm.draft.isEmpty()&&vm.attachments.isEmpty())
  }
 
  @Test fun projectChatBackSourcesPinAndSearch(){
