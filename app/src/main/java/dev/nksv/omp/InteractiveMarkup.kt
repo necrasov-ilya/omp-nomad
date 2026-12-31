@@ -163,6 +163,8 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
  :where(canvas,svg,img,button,input,textarea,select){max-width:100%;box-sizing:border-box}
  :where(button,select,input,textarea){font:inherit}
  :where(button,input[type=range],select){min-height:44px}
+ :where(input[type=range],[role=slider],[role=switch]){touch-action:none}
+ :where(canvas,[draggable=true]){touch-action:pan-y pinch-zoom}
  :where(button){color:var(--accent);background:transparent;border:1px solid currentColor;border-radius:12px;padding:6px 14px}
  :where(:focus-visible){outline-color:var(--accent)}
  $fit

@@ -1,6 +1,8 @@
 package dev.nksv.omp
 
 import android.webkit.WebView
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -9,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -21,6 +25,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 @Composable internal fun Figure(title:String,source:String,expandLabel:String,full:Boolean,expand:(Boolean)->Unit,
  inline:@Composable ()->Unit,viewer:@Composable ColumnScope.()->Unit){
@@ -52,7 +57,37 @@ import kotlinx.coroutines.withContext
  if(show)FigureSource(source){show=false}
 }
 
+internal val LocalWebContentReady=compositionLocalOf{true}
 internal val LocalFiguresVisible=compositionLocalOf{true}
+
+// AndroidView normally receives MOVE in the final pass, after the drawer
+// and LazyColumn may have intercepted it. Ask for the initial pass before
+// the slop-crossing move. Never consume events here: WebView needs them.
+private fun Modifier.figureGestures(session:FigureSession,full:Boolean)=pointerInput(session,full){
+ awaitEachGesture{
+  val down=awaitFirstDown(pass=PointerEventPass.Initial)
+  val host=session.touchHost?:return@awaitEachGesture
+  val slop=viewConfiguration.touchSlop
+  var captured=false
+  try{
+   while(true){
+    val changes=awaitPointerEvent(PointerEventPass.Initial).changes
+    if(changes.none{it.pressed})break
+    if(captured)continue
+    if(!full&&changes.size==1){
+     val delta=changes.first().position-down.position
+     if(maxOf(abs(delta.x),abs(delta.y))<slop)continue
+     // A vertical swipe on an inline card still scrolls the conversation.
+     if(abs(delta.y)>abs(delta.x))break
+    }
+    host.requestDisallowInterceptTouchEvent(true)
+    captured=true
+   }
+  }finally{
+   if(captured)host.requestDisallowInterceptTouchEvent(false)
+  }
+ }
+}
 
 @Composable internal fun InteractiveFigure(source:String,kind:FigureKind){
  key(source,kind){
@@ -64,8 +99,9 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
   val lifecycle=LocalLifecycleOwner.current.lifecycle
   var foreground by remember(lifecycle){mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))}
   var generation by remember{mutableIntStateOf(0)}
-  val installed=remember{runCatching{WebView.getCurrentWebViewPackage()!=null}.getOrDefault(false)}
-  val supported=remember{installed&&runCatching{supportsFigures()}.getOrDefault(false)}
+  val ready=LocalWebContentReady.current||full
+  val installed=remember(ready){ready&&runCatching{WebView.getCurrentWebViewPackage()!=null}.getOrDefault(false)}
+  val supported=remember(installed){installed&&runCatching{supportsFigures()}.getOrDefault(false)}
   val panel=Panel;val ink=Ink;val accent=Sky
   // Keep the effect and remember slots stable while the first layout and the
   // asynchronous parser transition the card from placeholder to a live WebView.
@@ -97,6 +133,7 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
    onDispose{lifecycle.removeObserver(observer)}
   }
   val problem=when{
+   !ready->null
    !installed->"Установите Android System WebView."
    page is FigurePage.Invalid->page.reason
    page==FigurePage.DrawOnStart->"Для запуска JavaScript обновите Android System WebView."
@@ -108,7 +145,8 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
     when{
      problem!=null->Text(problem,Modifier.padding(14.dp),fontSize=14.sp,color=Muted)
      canMount&&session!=null->key(session,generation){
-      AndroidView(factory={session.mount(it)},modifier=Modifier.fillMaxSize(),onRelease={it.removeAllViews()})
+      AndroidView(factory={session.mount(it)},modifier=Modifier.fillMaxSize().figureGestures(session,full),
+       onRelease={it.removeAllViews()})
      }
      else->CircularProgressIndicator(Modifier.size(24.dp),color=Sky,strokeWidth=2.dp)
     }

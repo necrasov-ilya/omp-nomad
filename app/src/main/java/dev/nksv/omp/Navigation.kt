@@ -150,7 +150,8 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
   val covered=(ime.getBottom(density)-bars.getBottom(density)).coerceAtLeast(0)
   if(dockSpace==0.dp)0f else (1f-covered/with(density){dockSpace.toPx()}).coerceIn(0f,1f)
  }}
- val shown=dockFraction>0f
+ // During an IME animation only the dock layers need the fractional value.
+ val shown by remember(ime,bars,density,dockSpace){derivedStateOf{dockFraction>0f}}
  val scrub=remember(shown){TabScrub()}
  var pageSequence by remember{mutableIntStateOf(0)}
  var recent by remember(shown,vm.tab,vm.sheet){mutableStateOf(false)}

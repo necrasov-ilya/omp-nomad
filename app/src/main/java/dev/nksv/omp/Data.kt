@@ -81,7 +81,7 @@ val connectionVendors=vendors+loginRoutes.map{route->
 fun vendor(id:String)=connectionVendors.firstOrNull{it.id==id}?:customVendor
 val levels=linkedMapOf("inherit" to "Авто","off" to "Выкл.","minimal" to "Минимум","low" to "Низкий","medium" to "Средний","high" to "Высокий","xhigh" to "Очень высокий","max" to "Максимум","persistent" to "Постоянный")
 data class Model(val source:String,val id:String,val name:String,val context:Int=0,val thinking:List<String> = emptyList(),val vision:Boolean=false){
- val key get()="$source/$id"
+ val key="$source/$id"
  val runtimeKey get()="${loginBySource[source]?.providerId?:source}/$id"
  val efforts get()=if(thinking.isEmpty()) listOf("inherit") else (listOf("inherit","off")+thinking.filter{it in levels}).distinct()
  val contextLabel get()=when{

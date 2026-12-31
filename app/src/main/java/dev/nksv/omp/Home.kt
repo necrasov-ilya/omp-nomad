@@ -111,7 +111,13 @@ import kotlin.math.*
      tab==Tabs.Providers->CompositionLocalProvider(LocalCompactUi provides false){Providers(vm,open)}
      tab==Tabs.Settings->Settings(vm,open)
      tab==Tabs.Projects->Projects(vm,open,addSources,project,dictate,settled)
-     else->Chat(vm,open,dictate)
+     else->{
+      // Don't start Chromium on the first frame of a page transition. Keep
+      // already-running widgets alive throughout the reverse transition.
+      var entered by remember{mutableStateOf(settled)}
+      if(settled&&!entered)SideEffect{entered=true}
+      CompositionLocalProvider(LocalWebContentReady provides (entered||settled)){Chat(vm,open,dictate)}
+     }
     }
     }
    }
@@ -272,14 +278,14 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   }else Head("Настройки",R.drawable.ic_panel_left,drawer){
    Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
   }
-  val normal=rememberScrollState()
-  val results=rememberScrollState()
-  LaunchedEffect(query){results.scrollTo(0)}
-  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().dockFade().verticalScroll(if(searching)results else normal)
-   .padding(horizontal=15.dp).padding(bottom=DockFadeHeight),
+  val normal=rememberLazyListState()
+  val results=rememberLazyListState()
+  LaunchedEffect(query){if(searching)results.requestScrollToItem(0)}
+  LazyColumn(Modifier.widthIn(max=640.dp).fillMaxWidth().dockFade(),state=if(searching)results else normal,
+   contentPadding=PaddingValues(start=15.dp,end=15.dp,bottom=DockFadeHeight),
    verticalArrangement=Arrangement.spacedBy(13.dp+RowGap)){
-   if(filtered.isEmpty())Message("Ничего не найдено")
-   filtered.forEach{section->
+   if(filtered.isEmpty())item{Message("Ничего не найдено")}
+   items(filtered,key={it.first().keywords}){section->
     SettingGroup{
      section.forEachIndexed{i,setting->key(setting){
       if(i>0)Rule()
@@ -287,8 +293,10 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
      }}
     }
    }
-   if(query.isBlank())Text("Облачная модель получает сообщения и результаты команд. Ключи хранятся на телефоне.",
-    fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp,vertical=6.dp))
+   if(query.isBlank())item{
+    Text("Облачная модель получает сообщения и результаты команд. Ключи хранятся на телефоне.",
+     fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp,vertical=6.dp))
+   }
   }
  }
 }

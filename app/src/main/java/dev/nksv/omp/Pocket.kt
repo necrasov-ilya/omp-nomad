@@ -199,7 +199,10 @@ class Pocket(val ctx:Context){
   private set
  var pickerSource by mutableStateOf("")
  private var setupJob:Job?=null
- val current get()=models.find{it.key==chosen}
+ val current by derivedStateOf{
+  val key=chosen
+  models.find{it.key==key}
+ }
  val home get()=engine.folder(active.workspaceId)
  val server get()=prefs.getString("server","").orEmpty()
  val customIds get()=prefs.getString("ids","").orEmpty().lines().filter{it.isNotBlank()}
@@ -945,7 +948,8 @@ class Pocket(val ctx:Context){
    toast("Android запретил запуск службы OMP. Проверьте ограничения приложения.")
    return
   }
-  if(composingInProject){
+  val projectSend=composingInProject
+  if(projectSend){
    previousChat=null
    fromProject=true
    prefs.edit().remove("projectDraft."+chat.projectId).apply()
@@ -954,6 +958,7 @@ class Pocket(val ctx:Context){
   val fast=fastFor==model.key
   fastFor=null
   val run=LiveRun(chat,slot,model)
+  if(projectSend)run.enteringReply=row.id
   filtering=false;filter=""
   runs[chat.id]=run
   draftExpanded=false;orchestration=false

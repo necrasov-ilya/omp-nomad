@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.*
@@ -74,13 +75,64 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  }
 }
 
+private enum class DraftAction{Open,Close,Send}
+
+private class DraftTransition{
+ val visible=Animatable(1f)
+ var action by mutableStateOf<DraftAction?>(null)
+ var compactHeight=0
+}
+private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error("No chat layout")}
+
+// Cover the layout change with a surface rising from the composer. Only the
+// drawing and layer transforms read the clock, so the text wraps just once.
+@Composable private fun BoxScope.DraftVeil(vm:Pocket,draft:DraftTransition){
+ val action=draft.action?:return
+ val motion=LocalLook.current.motion
+ val ground=Ground
+ val id=vm.active.id
+ LaunchedEffect(draft,action,motion){
+  val open=action==DraftAction.Open
+  val full=motion==Motion.FULL
+  val sending=action==DraftAction.Send
+  if(sending)draft.visible.snapTo(0f)
+  else if(open!=vm.draftExpanded){
+   if(motion!=Motion.OFF)draft.visible.animateTo(0f,tween(if(!full)65 else if(open)130 else 98,easing=FastOutLinearInEasing))
+   if(vm.active.id!=id||draft.action!=action)return@LaunchedEffect
+   vm.draftExpanded=open
+  }
+  val duration=when{!full->95;sending->145;open->195;else->170}
+  if(motion==Motion.OFF)draft.visible.snapTo(1f)
+  else draft.visible.animateTo(1f,tween(duration,easing=LinearOutSlowInEasing))
+  draft.action=null
+ }
+ if(motion==Motion.OFF)return
+ // Isolate redraws from the conversation, including inline WebViews.
+ Spacer(Modifier.matchParentSize().graphicsLayer{clip=true}.drawBehind{
+  val visible=draft.visible.value
+  if(visible>=1f)return@drawBehind
+  val mask=1f-visible
+  if(vm.draftExpanded||motion==Motion.CALM)drawRect(ground,alpha=mask)
+  else{
+   val y=(size.height-draft.compactHeight).coerceAtLeast(0f)*visible*visible
+   val radius=24.dp.toPx()*visible
+   drawRect(ground,alpha=mask*.52f)
+   drawRoundRect(ground,Offset(0f,y),Size(size.width,size.height-y+radius),CornerRadius(radius),alpha=mask)
+  }
+ })
+}
+
 @Composable internal fun ChatLayout(vm:Pocket,body:@Composable ColumnScope.()->Unit){
  val picker=LocalEffortPicker.current
  if(picker==null){EffortHost(vm){ChatLayout(vm,body)};return}
  val delivery=remember(picker){SendPicker()}
+ val draft=remember(vm.active.id){DraftTransition()}
  val back=if(delivery.menu!=null)effortBack(delivery::clear) else Modifier
  Box(Modifier.fillMaxSize().onGloballyPositioned{delivery.origin=it.positionInWindow()}.then(back),contentAlignment=Alignment.BottomCenter){
-  CompositionLocalProvider(LocalSendPicker provides delivery){Column(Modifier.fillMaxSize(),content=body)}
+  CompositionLocalProvider(LocalSendPicker provides delivery,LocalDraftTransition provides draft){
+   Column(Modifier.fillMaxSize(),content=body)
+  }
+  DraftVeil(vm,draft)
   SendOverlay(delivery)
  }
 }
@@ -122,6 +174,8 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  val run=vm.activeRun
  var focused by remember{mutableStateOf(false)}
  val expanded=vm.draftExpanded
+ val draft=LocalDraftTransition.current
+ val fullMotion=LocalLook.current.motion==Motion.FULL
  val input=remember{FocusRequester()}
  var editing by remember{mutableStateOf(TextFieldValue(vm.draft,TextRange(vm.draft.length)))}
  val value=if(editing.text==vm.draft)editing else TextFieldValue(vm.draft,TextRange(vm.draft.length))
@@ -139,16 +193,22 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  val motion=LocalMotion.current
  val pulse=rememberPulse()
  val openAiPicker=LocalLook.current.openAiPicker
+ fun expandDraft(open:Boolean){
+  if(!motion&&draft.action==null)vm.draftExpanded=open
+  else draft.action=if(open)DraftAction.Open else DraftAction.Close
+ }
  val back=when{
   picker.open||delivery.menu!=null||vm.sheet!=PocketSheet.None->Modifier
   voice.active->effortBack{pulse(Pulse.Cancel);voice.cancel()}
-  expanded->effortBack{vm.draftExpanded=false}
+  expanded||draft.action==DraftAction.Open->effortBack{expandDraft(false)}
   else->Modifier
  }
  fun send(mode:Delivery){
   if(!hasContent||vm.importing||vm.sheet==PocketSheet.Add||picker.open||voice.active||run?.submitting!=null)return
   keyboard?.hide()
   focus.clearFocus()
+  // Sending never waits for the editor transition, even mid-expansion.
+  if((motion&&vm.draftExpanded)||draft.action!=null)draft.action=DraftAction.Send
   vm.draftExpanded=false
   vm.sendTo(run,mode)
  }
@@ -185,7 +245,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
    if(brief)Spacer(Modifier.weight(1f))
    else ModelControls(picker.model,level,Modifier.weight(1f),run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{if(openAiPicker)picker.open=true else vm.pickModels(efforts=true)})
    if(long&&!brief&&!expanded){
-    InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){vm.draftExpanded=true}
+    InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){expandDraft(true)}
    }
    InputButton(R.drawable.ic_mic,stringResource(R.string.voice_mic),19,feedback=null,onClick=begin)
    when{
@@ -206,7 +266,11 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  val editor=if(expanded)Modifier.fillMaxSize().background(Ground).padding(6.dp,0.dp,6.dp,bottom)
   .semantics{paneTitle="Черновик"} else
   Modifier.widthIn(max=720.dp).fillMaxWidth().padding(start=11.dp,end=11.dp,top=3.dp,bottom=bottom)
- BoxWithConstraints(editor.then(back).alpha(if(picker.open)0f else 1f)){
+ val shift=if(expanded)32.dp else (-12).dp
+ BoxWithConstraints(editor.then(back).onSizeChanged{if(!expanded)draft.compactHeight=it.height}.graphicsLayer{
+  alpha=if(picker.open)0f else 1f
+  translationY=if(fullMotion)shift.toPx()*(1f-draft.visible.value) else 0f
+ }){
   val short=maxHeight<210.dp
   val roomForFiles=maxHeight>=140.dp
   val margin=if(brief)0.dp else 2.dp
@@ -270,7 +334,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
    }
    if(brief)controls()
    if(expanded)Box(Modifier.align(Alignment.TopEnd)){
-    InputButton(R.drawable.ic_contract,"Свернуть поле ввода",18){vm.draftExpanded=false}
+    InputButton(R.drawable.ic_contract,"Свернуть поле ввода",18){expandDraft(false)}
    }
    }
   }

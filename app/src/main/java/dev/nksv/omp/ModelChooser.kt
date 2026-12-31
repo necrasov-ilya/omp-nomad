@@ -72,14 +72,21 @@ private enum class PickerPage(val title:String){
  var delegate by remember(choice){mutableStateOf(choice==current&&vm.orchestration)}
  var fast by remember(choice){mutableStateOf(choice?.key!=null&&choice?.key==vm.fastFor)}
  var confirm by remember(choice){mutableStateOf(false)}
- var explicit by remember(current){mutableStateOf(false)}
+ var fromLibrary by remember(current,vm.models,vm.accounts,vm.pickerSource){mutableStateOf<Model?>(null)}
  val selected=choice
  val options=remember(selected){sendChoices(false,selected)}
  val issue=vm.orchestrationIssue
- val quick=remember(shelf,pins,vm.pinnedOnly,selected,explicit,current){
-  if(vm.pinnedOnly&&pins.isNotEmpty())(pins+listOfNotNull(selected?.takeIf{explicit})).distinct() else
-   (pins+listOfNotNull(selected)+shelf).distinctBy{it.key}.take(maxOf(4,pins.size+1))
+ // Rank by the committed model. A tap only changes the checkmark until Done
+ // closes this sheet. An extra library choice gets its own trailing slot.
+ val suggestions=remember(shelf,pins,vm.pinnedOnly,current){
+  if(vm.pinnedOnly&&pins.isNotEmpty())pins else
+   (pins+listOfNotNull(current)+shelf).distinctBy{it.key}.take(maxOf(4,pins.size+1))
  }
+ val quick=remember(suggestions,fromLibrary){
+  val extra=fromLibrary
+  if(extra!=null&&extra !in suggestions)suggestions+extra else suggestions
+ }
+ val quickList=rememberLazyListState()
  val found=remember(shelf,source,query){
   if(source.isEmpty()&&query.isBlank())shelf else modelShelf(shelf,vm.accounts,vm.favourites,vm.recent,source,query)
  }
@@ -148,7 +155,7 @@ private enum class PickerPage(val title:String){
    when(screen){
     PickerPage.Main->{
      Column{
-      LazyColumn(Modifier.fillMaxWidth().weight(1f,false).selectableGroup(),verticalArrangement=Arrangement.spacedBy(2.dp)){
+      LazyColumn(Modifier.fillMaxWidth().weight(1f,false).selectableGroup(),state=quickList,verticalArrangement=Arrangement.spacedBy(2.dp)){
        itemsIndexed(quick,key={_,m->m.key}){i,m->
         ModelTile(m,m==selected,i,quick.size,{choice=m}){
          if(m.key in vm.favourites)Glyph(R.drawable.ic_pin,Muted,15,mod=Modifier.padding(end=14.dp))
@@ -189,8 +196,13 @@ private enum class PickerPage(val title:String){
        if(subset.isEmpty())item{Message("Модели не найдены")}
        itemsIndexed(subset,key={_,m->m.key}){i,m->
         ModelTile(m,m==selected,i,subset.size,{
-         explicit=true;choice=m
-         if(!legacy&&start==PickerPage.Main)page=PickerPage.Main
+         choice=m
+         if(!legacy&&start==PickerPage.Main){
+          fromLibrary=m
+          val index=suggestions.indexOf(m).takeIf{it>=0}?:suggestions.size
+          if(quickList.layoutInfo.visibleItemsInfo.none{it.index==index})quickList.requestScrollToItem(index)
+          page=PickerPage.Main
+         }
         }){
          val pin=m.key in vm.favourites
          Round(if(pin)R.drawable.ic_pin_off else R.drawable.ic_pin,(if(pin)"Открепить " else "Закрепить ")+m.name,
@@ -282,7 +294,8 @@ private enum class PickerPage(val title:String){
    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)){
    Box(Modifier.size(33.dp).background(vendor.tint.copy(.13f),rounded(12)),contentAlignment=Alignment.Center){Brand(vendor,19)}
    ModelLabel(m,checked,Modifier.weight(1f))
-   if(checked)Glyph(R.drawable.ic_check,Sky,21)
+   // Reserve the checkmark width so long names do not reflow on selection.
+   if(checked)Glyph(R.drawable.ic_check,Sky,21) else Spacer(Modifier.size(21.dp))
   }
   end()
  }

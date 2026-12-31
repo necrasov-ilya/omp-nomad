@@ -2,6 +2,13 @@ package dev.nksv.omp
 
 import kotlin.math.*
 
+// Soft gain for the light only. Silence stays dark, a quiet syllable at
+// 10% reaches 28%, and peaks retain headroom. Once per meter sample.
+internal fun speechLight(sample:Float):Float{
+ val v=sample.coerceIn(0f,1f)
+ return v*3.5f/(1f+2.5f*v)
+}
+
 // The equalizer reads the same history unmodified. Keep these envelopes separate
 // from the microphone and the end-of-phrase detector.
 internal class SpeechMotion{
@@ -20,7 +27,7 @@ internal class SpeechMotion{
  // Reduced motion keeps the silhouette fixed and only follows loudness.
  fun still(samples:VoiceWave?,activity:AmbientActivity){
   val active=samples!=null&&(activity==AmbientActivity.Recording||activity==AmbientActivity.Decoding)
-  level=if(active)samples.level(samples.count.toFloat()) else 0f
+  level=if(active)speechLight(samples.level(samples.count.toFloat())) else 0f
   opacity=if(active).48f+.52f*level else 0f
  }
 
@@ -46,14 +53,14 @@ internal class SpeechMotion{
   val count=source.count
   if(latest!=count){
    latest=count
-   for(i in history.indices)history[i]=source.level((count-i).toFloat())
+   for(i in history.indices)history[i]=speechLight(source.level((count-i).toFloat()))
   }
   val end=count.toFloat()
   // Smooth a 50 ms meter step, but never play back a backlog on resume.
   cursor=max(cursor,end-2f)
   cursor+=(end-cursor)*(1f-exp(-dt*23f))
   val value=if(speaking)history[0] else 0f
-  level+=(value-level)*(1f-exp(-dt*if(value>level)28f else 10f))
+  level+=(value-level)*(1f-exp(-dt*if(value>level)39f else 8f))
   processing+=((if(processingNow)1f else 0f)-processing)*(1f-exp(-dt*9f))
   opacity=min(1f,opacity+dt*7f)
   turn=(turn+dt*(.48f+level*.95f+processing*.42f))%1f

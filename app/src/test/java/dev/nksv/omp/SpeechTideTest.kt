@@ -14,6 +14,21 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk=[35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SpeechTideTest{
+ @Test fun softSyllablesDriveTheLightWithoutChangingTheMicrophoneHistory(){
+  val wave=VoiceWave()
+  val speech=SpeechMotion()
+  check(speechLight(0f)==0f&&speechLight(1f)==1f)
+  check((0 until 100).all{speechLight(it/100f)<speechLight((it+1)/100f)})
+  wave.append(.1f)
+  speech.step(.05f,wave,AmbientActivity.Recording)
+  check(speech.level in 0.22f..0.28f&&wave.level(1f)==.1f)
+  wave.append(0f)
+  speech.step(.05f,wave,AmbientActivity.Recording)
+  check(speech.level in 0.12f..0.2f)
+  repeat(10){speech.step(.05f,wave,AmbientActivity.Recording)}
+  check(speech.level<.01f)
+ }
+
  @Test fun syllableTravelsOutwardsAndSettlesInSilence(){
   val wave=VoiceWave()
   val speech=SpeechMotion()

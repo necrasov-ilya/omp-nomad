@@ -22,6 +22,7 @@ internal fun supportsFigures()=WebViewFeature.isFeatureSupported(WebViewFeature.
 // and the user's inputs continue rather than evaluating the generated code twice.
 internal class FigureSession(private val page:FigurePage.Document,private val active:Boolean,private val resize:(Int)->Unit){
  private var web:WebView?=null
+ val touchHost get()=web?.parent
  var error by mutableStateOf<String?>(null)
   private set
 

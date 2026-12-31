@@ -6,13 +6,23 @@ import android.graphics.Insets
 import android.view.View
 import android.view.WindowInsets
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +39,44 @@ import kotlin.math.roundToInt
 @LooperMode(LooperMode.Mode.PAUSED)
 class AmbientTest {
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+
+ @Test fun animationChangesPixelsWithoutRecomposingNeighboursOrRemeasuring(){
+  var compositions=0
+  var measures=0
+  val probe=Modifier.layout{child,limits->
+   measures++
+   val p=child.measure(limits)
+   layout(p.width,p.height){p.place(0,0)}
+  }
+  @Composable fun sibling(){
+   SideEffect{compositions++}
+   Spacer(probe)
+  }
+  val focused=object:WindowInfo{override val isWindowFocused=true}
+  lateinit var root:View
+  ui.mainClock.autoAdvance=false
+  ui.setContent{PocketTheme{
+   CompositionLocalProvider(LocalWindowInfo provides focused,LocalLook provides DefaultLook.copy(motion=Motion.FULL)){
+    root=LocalView.current
+    SideEffect{compositions++}
+    Box(probe){
+     Ambient(Modifier.fillMaxWidth().then(probe),80.dp)
+     sibling()
+    }
+   }
+  }}
+  fun frame()=ui.runOnIdle{
+   Bitmap.createBitmap(root.width,root.height,Bitmap.Config.ARGB_8888).also{root.draw(Canvas(it))}
+  }
+  ui.mainClock.advanceTimeBy(160)
+  val before=frame()
+  val baseline=compositions to measures
+  ui.mainClock.advanceTimeBy(640)
+  val after=frame()
+  check(!before.sameAs(after)){"The field did not animate"}
+  check(compositions>=2&&measures>=3&&baseline==(compositions to measures))
+  before.recycle();after.recycle()
+ }
 
  @Test fun activityBelongsToTheVisibleWorkspace(){
   val vm=Pocket(ui.activity)

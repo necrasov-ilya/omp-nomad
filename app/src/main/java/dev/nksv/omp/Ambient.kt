@@ -120,7 +120,7 @@ internal class LightMotion(initialFocus:Float){
   }
   flash*=exp(-dt*3.4f)
   val amount=when(activity){
-   AmbientActivity.Recording->.12f+.88f*sqrt(level.coerceIn(0f,1f))
+   AmbientActivity.Recording->.12f+.88f*sqrt(speechLight(level))
    AmbientActivity.Decoding->.85f
    AmbientActivity.Attention->.68f
    AmbientActivity.Working->.48f

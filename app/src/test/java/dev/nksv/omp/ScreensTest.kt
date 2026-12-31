@@ -261,6 +261,41 @@ class ScreensTest {
    check(vm.current==code&&vm.searchRoute()==null&&Pocket(ui.activity).search==SearchChoice())
   }
  }
+ @Test fun listPickerKeepsSuggestionRowsUntilReopened(){
+  val vm=Pocket(ui.activity)
+  val (a,pin,c,d,other)=listOf("A","B","C","D","E").map{
+   Model(if(it=="E")"openrouter" else "openai",it,"Model $it",thinking=listOf("high"))
+  }
+  vm.models=listOf(a,pin,c,d,other)
+  vm.accounts=setOf(a.source,other.source)
+  vm.favorite(pin)
+  vm.select(d,"inherit")
+  vm.pickModels()
+  ui.setContent{PocketTheme(vm.appearance){if(vm.sheet==PocketSheet.Models)Models(vm)}}
+  fun row(m:Model)=ui.onNodeWithText(m.name)
+  fun order(vararg models:Model)=models.map{row(it).assertIsDisplayed().fetchSemanticsNode().boundsInWindow.top}
+   .also{tops->check(tops.zipWithNext().all{(x,y)->x<y}){"Unexpected picker order: $tops"}}
+  val positions=order(pin,d,a,c)
+  row(c).performClick().assertIsSelected()
+  check(order(pin,d,a,c)==positions)
+  ui.onNodeWithText("Уровень усилий").performClick()
+  ui.onNodeWithText("Высокий").performClick()
+  check(order(pin,d,a,c)==positions)
+  ui.runOnIdle{check(vm.current==d)}
+  ui.onNodeWithText("Готово").performClick()
+  ui.runOnIdle{check(vm.current==c&&vm.effort=="high");vm.pickModels()}
+  order(pin,c,d,a)
+  ui.onNodeWithText("Другие модели").performClick()
+  row(other).performClick()
+  row(other).assertIsSelected()
+  val extended=order(pin,c,d,a,other)
+  row(d).performClick().assertIsSelected()
+  check(order(pin,c,d,a,other)==extended)
+  ui.runOnIdle{vm.accounts=setOf(a.source)}
+  row(other).assertDoesNotExist()
+  order(pin,c,d,a)
+ }
+
  @Test fun listPickerFiltersPinsAndCommitsOnlyOnDone(){
   val vm=Pocket(ui.activity)
   val direct=Model("openai","gpt-6.3-astra","GPT 6.3 Astra",272000,listOf("medium","high"))
