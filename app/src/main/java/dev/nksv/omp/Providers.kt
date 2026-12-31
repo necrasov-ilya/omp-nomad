@@ -162,6 +162,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
         v.id==ZenId->"Кредиты API"
         v==customVendor->v.sub
         v.id=="openai"->"API и ChatGPT"
+        v.id=="nanogpt"->"API и Pro"
         v.id=="moonshot"->"API и Kimi Code"
         v.id in routesByVendor->"API и OAuth"
         else->nameFor(groups[v.id].orEmpty().size)
@@ -188,6 +189,11 @@ private fun Vendor.keyHint()=when(id){
  "zai"->"Это подключение для GLM Coding Plan. Используйте ключ API из кабинета Z.ai."
  "xai"->"Нужен ключ API из xAI Console. Подписка SuperGrok подключается отдельно от API."
  "openrouter"->"Введите ключ OpenRouter, а не ключ разработчика модели."
+ "nanogpt"->"Без подписки токены оплачиваются с баланса. Чтобы тратить только лимит Pro, выберите Subscription only в настройках ключа. Фильтр меняет лишь список моделей."
+ "chutes"->"Создайте ключ в Account → Access и разрешите вызов моделей."
+ "venice"->"Создайте ключ для генерации в настройках API Venice. Проверьте лимит расходов ключа."
+ "deepinfra"->"Вставьте ключ из раздела API Keys в панели DeepInfra."
+ "together"->"Используйте ключ проекта Together AI, с которого будут списываться средства."
  customVendor.id->"Если сервер не требует ключа, оставьте поле пустым."
  else->"Вставьте ключ из кабинета $name без префикса Bearer."
 }
@@ -249,6 +255,7 @@ private fun Vendor.keyHint()=when(id){
    // Меняем вместе с провайдером и черновик ключа, и состояние показа пароля внутри Field.
    key(v.id){
     var secret by remember{mutableStateOf("")}
+    var proOnly by remember{mutableStateOf(v.id=="nanogpt"&&vm.nanoProOnly)}
     var url by remember{mutableStateOf(if(custom&&has)vm.server else "")}
     var ids by remember{mutableStateOf(if(custom&&has)vm.customIds.joinToString("\n") else "")}
     val initial=remember{if(custom&&has)vm.customLimits else ServerLimits()}
@@ -263,9 +270,10 @@ private fun Vendor.keyHint()=when(id){
      if(saving||vm.busy||vm.picked!=v)return
      if(custom&&!forget&&limits==null)return
      saving=true
+     error=""
      keyboard?.hide()
      val models=if(custom&&!forget)ids.lines().flatMap{it.split(",")}.map{it.trim()}.filter{it.isNotBlank()}.distinct() else emptyList()
-     vm.saveProvider(v,if(forget)"" else secret.trim(),base,models,forget,limits?:initial){
+     vm.saveProvider(v,if(forget)"" else secret.trim(),base,models,forget,limits?:initial,proOnly){
       saving=false
       error=it.orEmpty()
      }
@@ -287,18 +295,39 @@ private fun Vendor.keyHint()=when(id){
       window=defaults.contextWindow.toString();reply=defaults.maxTokens.toString()
      }){Text(stringResource(R.string.server_limits_reset),color=Sky)}
     }
+    if(v.id=="nanogpt"){
+     Section("Модели NanoGPT")
+     ChoiceBar(listOf("Все модели","Только Pro"),if(proOnly)1 else 0){
+      if(!saving){proOnly=it==1;error=""}
+     }
+    }
     if(methods.isEmpty())Section(if(custom)"Ключ API, если требуется" else "Ключ API")
     else Spacer(Modifier.height(16.dp))
-    Field(secret,if(keep)"••••••••  Сохранён" else if(custom)"Без ключа" else "Введите ключ API",R.drawable.ic_key_round,true){secret=it}
+    Field(secret,if(keep)"••••••••  Сохранён" else if(custom)"Без ключа" else "Введите ключ API",R.drawable.ic_key_round,true){if(!saving)secret=it}
     val hint=if(custom&&base.startsWith("http://"))"HTTP без шифрования. Используйте только свою доверенную локальную сеть." else v.keyHint()
-    Text(hint,Modifier.padding(5.dp,12.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
+    v.keyPage?.let{address->
+     val uri=LocalUriHandler.current
+     TextButton(onClick=touch{
+      runCatching{uri.openUri(address)}.onFailure{vm.toast("Не удалось открыть браузер")}
+     },enabled=!saving){
+      Glyph(R.drawable.ic_external_link,Sky,17)
+      Spacer(Modifier.width(8.dp))
+      Text("Получить ключ",color=Sky)
+     }
+    }
+    Text(hint,Modifier.padding(start=5.dp,end=5.dp,top=if(v.keyPage==null)12.dp else 0.dp,bottom=12.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
     Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(start=5.dp,bottom=18.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
      Glyph(R.drawable.ic_lock_keyhole,Mint,15)
      Text("Ключ шифруется на устройстве",color=Muted,fontSize=13.sp)
     }
     if(error.isNotBlank())Text(error,color=Alarm,modifier=Modifier.padding(bottom=12.dp),fontSize=14.sp)
     val enabled=!saving&&!vm.busy
-    val action=if(saving)"Сохранение…" else if(LocalDensity.current.fontScale>1.3f)"Сохранить" else "Сохранить и выбрать модель"
+    val action=when{
+     saving->"Сохранение…"
+     proOnly&&keep&&secret.isBlank()->"Обновить список Pro"
+     LocalDensity.current.fontScale>1.3f->"Сохранить"
+     else->"Сохранить и выбрать модель"
+    }
     Primary(action,enabled&&(if(custom)limits!=null else secret.isNotBlank()||keep)){submit(false)}
     if(has) TextButton({remove=true},Modifier.fillMaxWidth(),enabled=enabled){Text("Отключить провайдера",color=if(enabled)Alarm else Quiet)}
     if(vm.busy)Text("Дождитесь завершения задания",color=Muted)

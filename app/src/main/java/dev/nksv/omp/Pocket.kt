@@ -89,6 +89,8 @@ class Pocket(val ctx:Context){
  }
  val engine=PocketRuntime(ctx)
  val oauth=OAuthController(this)
+ private val bundledModels by lazy{catalog(ctx)}
+ internal val nanoProOnly get()=prefs.contains(NanoProKey)
  private val archive=Archive(File(ctx.filesDir,"messages"))
  private var finishingRuns=0
  var setup by mutableStateOf(Setup());private set
@@ -218,7 +220,7 @@ class Pocket(val ctx:Context){
     val stored=loginRoutes.flatMap{route->
      savedModels(prefs.getString("models.${route.id}",null),route.id)
     }
-    (catalog(ctx)+stored) to archive.read()
+    (bundledModels.withNanoFilter(prefs.getStringSet(NanoProKey,null))+stored) to archive.read()
    }
    models=m
    accounts=accounts+m.mapNotNull{loginBySource[it.source]?.id}
@@ -290,7 +292,7 @@ class Pocket(val ctx:Context){
    else if(connected)pickModels(route.id) else sheet=PocketSheet.None
   }
  }
- fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,limits:ServerLimits=customLimits,after:(String?)->Unit){
+ fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,limits:ServerLimits=customLimits,proOnly:Boolean=false,after:(String?)->Unit){
   scope.launch{
    try{
     if(v==customVendor&&!forget) {
@@ -300,9 +302,19 @@ class Pocket(val ctx:Context){
     val replacing=v==customVendor&&server!=base
     if(!forget&&v!=customVendor&&secret.isBlank()&&!vault.has(v.id))error("Введите ключ API")
     require(secret.none{it.isISOControl()}){"Проверьте ключ"}
+    // Fetch before writing anything. A failed refresh must keep the previous key,
+    // model selection and Pro list, without blocking chat persistence on disk.
+    val usePro=v.id=="nanogpt"&&!forget&&proOnly
+    val proIds=if(usePro)withContext(Dispatchers.IO){loadNanoProIds(bundledModels)} else null
+    if(busy)error("Дождитесь окончания задачи")
     if((forget||secret.isNotBlank())&&fastFor?.substringBefore('/')==v.id)fastFor=null
     withContext(disk){
      if(forget||secret.isNotBlank()||replacing)vault.write(v.id,if(forget)"" else secret)
+     if(v.id=="nanogpt"){
+      val edit=prefs.edit()
+      if(proIds!=null)edit.putStringSet(NanoProKey,proIds) else edit.remove(NanoProKey)
+      check(edit.commit())
+     }
      if(v==customVendor){
       val edit=prefs.edit()
       if(forget)edit.remove("server").remove("ids").remove(ServerContextKey).remove(ServerReplyKey)
@@ -310,6 +322,10 @@ class Pocket(val ctx:Context){
        .putString(ServerContextKey,limits.contextWindow.toString()).putString(ServerReplyKey,limits.maxTokens.toString())
       check(edit.commit())
      }
+    }
+    if(v.id=="nanogpt"){
+     val extra=models.filter{it.source in loginBySource||it.source==customVendor.id}
+     models=bundledModels.withNanoFilter(proIds)+extra
     }
     if(v==customVendor)reloadCustom()
     accounts=if(forget)accounts-v.id else accounts+v.id

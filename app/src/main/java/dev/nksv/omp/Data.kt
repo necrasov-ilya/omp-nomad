@@ -47,7 +47,7 @@ internal fun Line.requestParts():Pair<String,List<Attachment>>{
  return (if(body==suffix)"" else body.removeSuffix("\n"+suffix)) to files
 }
 
-data class Vendor(val id:String,val name:String,val env:String,val icon:Int,val tint:Color,val sub:String)
+data class Vendor(val id:String,val name:String,val env:String,val icon:Int,val tint:Color,val sub:String,val keyPage:String?=null)
 val customVendor=Vendor("pocket-local","Свой сервер","POCKET_API_KEY",R.drawable.ic_server,Color(0xFF80E4C0),"OpenAI API")
 val vendors=listOf(
  Vendor("opencode-go","OpenCode Go","OPENCODE_API_KEY",R.drawable.logo_opencode,Color(0xFF9AB8FF),"Go"),
@@ -60,6 +60,12 @@ val vendors=listOf(
  Vendor("zai","Z.ai","ZAI_API_KEY",R.drawable.logo_zai,Color(0xFFE2E3FF),"GLM"),
  Vendor("mistral","Mistral","MISTRAL_API_KEY",R.drawable.logo_mistral,Color(0xFFFFB258),"Mistral"),
  Vendor("xai","xAI","XAI_API_KEY",R.drawable.logo_xai,Color(0xFFE6E2F8),"Grok"),
+ // Use OMP's native provider IDs and environment names, including its spelling of NANO_GPT.
+ Vendor("nanogpt","NanoGPT","NANO_GPT_API_KEY",R.drawable.logo_nanogpt,Color(0xFF54CFFC),"Nano-GPT Pro","https://nano-gpt.com/api"),
+ Vendor("chutes","Chutes","CHUTES_API_KEY",R.drawable.logo_chutes,Color(0xFF99EE85),"Chutes AI","https://chutes.ai/account/access/"),
+ Vendor("venice","Venice","VENICE_API_KEY",R.drawable.logo_venice,Color(0xFFFFA18C),"Venice AI","https://venice.ai/settings/api"),
+ Vendor("deepinfra","DeepInfra","DEEPINFRA_API_KEY",R.drawable.logo_deepinfra,Color(0xFF899BFF),"Deep Infra","https://deepinfra.com/dash/keys"),
+ Vendor("together","Together AI","TOGETHER_API_KEY",R.drawable.logo_together,Color(0xFFFFB966),"Together","https://api.together.ai/settings/projects/~current/api-keys"),
  Vendor("opencode-zen","OpenCode Zen","OPENCODE_API_KEY",R.drawable.logo_opencode,Color(0xFFBFA6FF),"Zen"),
  customVendor)
 // API keys and OMP logins can address the same provider. Keep their saved choices distinct.
@@ -108,9 +114,13 @@ internal fun savedModels(raw:String?,source:String)=savedRows(raw){rows,i->rows.
 internal fun savedProjects(raw:String?)=savedRows(raw){rows,i->Project.read(rows.getJSONObject(i))}.distinctBy{it.id}
 fun catalog(ctx:Context):List<Model>{
  val all=JSONArray(ctx.assets.open("catalog.json").bufferedReader().use{it.readText()})
- val preferred=listOf("kimi-k3.1-pro","deepseek-v4-pro","glm-5.3","qwen4-max","deepseek-v4.1-flash","gpt-6.3-astra","gpt-6.2-sol")
+ val preferred=listOf("kimi-k3.1-pro","deepseek-v4-pro","glm-5.3","qwen4-max","deepseek-v4.1-flash","gpt-6.3-astra","gpt-6.2-sol",
+  "nanogpt/z-ai/glm-5.3","nanogpt/deepseek/deepseek-v4.1-flash","nanogpt/minimax/minimax-m3.1-flash",
+  "chutes/zai-org/GLM-5.3","venice/z-ai-glm-5-3","deepinfra/deepseek-ai/DeepSeek-V4-Pro","together/MiniMaxAI/MiniMax-M3.1-Flash")
+  .withIndex().associate{it.value to it.index}
+ val order=vendors.withIndex().associate{it.value.id to it.index}
  return all.readModels()
-  .distinctBy{it.key}.sortedWith(compareBy<Model>{m->vendors.indexOfFirst{it.id==m.source}}.thenBy{preferred.indexOf(it.id).let{n->if(n<0)100 else n}}.thenByDescending{it.name})
+  .distinctBy{it.key}.sortedWith(compareBy<Model>{order[it.source]}.thenBy{preferred[it.id]?:preferred[it.key]?:Int.MAX_VALUE}.thenByDescending{it.name})
 }
 
 class Vault(ctx:Context){
