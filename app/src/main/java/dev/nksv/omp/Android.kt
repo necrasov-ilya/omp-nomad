@@ -51,7 +51,12 @@ class MainActivity:ComponentActivity(){
  override fun onStop(){vm.background();super.onStop()}
  override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);receive(intent)}
  private fun receive(data:Intent){
-  if(data.action==OPEN_TASK){
+  if(data.action==OpenProjectAction){
+   val uri=data.data
+   data.action=null
+   data.data=null
+   if(data.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY==0)vm.openProjectShortcut(uri)
+  }else if(data.action==OPEN_TASK){
    data.data?.schemeSpecificPart?.let(vm::showChat)
    data.action=null
   }else if(data.action==Intent.ACTION_SEND&&data.type=="text/plain"){

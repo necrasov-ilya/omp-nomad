@@ -43,19 +43,21 @@ private val tints=listOf(
  Tint("blue","Синий",Color(0xFF79AEFF),Color(0xFF255FBA)),
  Tint("purple","Фиолетовый",Color(0xFFBF90FF),Color(0xFF733AB8))
 )
+internal val Project.badgeIcon get()=(marks.find{it.key==icon}?:marks.first()).icon
+internal val Project.badgeTint get()=(tints.find{it.key==color}?:tints.first()).dark
+
 @Composable private fun Tint.ink()=when{
  dark==Color.Unspecified->Ink
  Ground.luminance()<.5f->dark
  else->light
 }
 @Composable internal fun ProjectBadge(p:Project,small:Boolean=false){
- val mark=marks.find{it.key==p.icon}?:marks.first()
  val tint=tints.find{it.key==p.color}?:tints.first()
  val ink=tint.ink()
- if(small)Glyph(mark.icon,ink,18)
+ if(small)Glyph(p.badgeIcon,ink,18)
  else Box(Modifier.size(44.dp).clip(rounded(13))
   .background(if(tint==tints.first())Surface2 else ink.copy(.15f).compositeOver(Ground)),
-  contentAlignment=Alignment.Center){Glyph(mark.icon,ink,21)}
+  contentAlignment=Alignment.Center){Glyph(p.badgeIcon,ink,21)}
 }
 
 private fun Pocket.editProject(p:Project?){
@@ -104,14 +106,24 @@ private fun Pocket.editProject(p:Project?){
  }
 }
 
-@Composable internal fun ProjectActions(vm:Pocket,p:Project,visible:Boolean,end:Boolean=false,close:()->Unit){
+@Composable internal fun ProjectActions(vm:Pocket,p:Project,visible:Boolean,inProject:Boolean=false,close:()->Unit){
  var remove by remember(p.id){mutableStateOf(false)}
- ActionBubble("Действия проекта",end=end,visible=visible,close=close){
+ var instructions by rememberSaveable(p.id){mutableStateOf(false)}
+ ActionBubble("Действия проекта",end=inProject,visible=visible,close=close){
+  if(inProject)BubbleAction(R.drawable.ic_square_pen,"Новый чат в проекте"){
+   close()
+   vm.newProjectMessage()
+  }
   BubbleAction(if(p.pinned)R.drawable.ic_pin_off else R.drawable.ic_pin,
    if(p.pinned)"Открепить проект" else "Закрепить проект"){close();vm.toggleProjectPin(p.id)}
   BubbleAction(R.drawable.ic_pencil,"Редактировать проект"){close();vm.editProject(p)}
+  if(inProject){
+   BubbleAction(R.drawable.ic_file_text,"Редактировать инструкции"){close();instructions=true}
+   BubbleAction(R.drawable.ic_house,"Добавить на главный экран"){close();vm.pinProjectShortcut(p)}
+  }
   BubbleAction(R.drawable.ic_trash_2,"Удалить проект",Alarm){close();remove=true}
  }
+ if(instructions)ProjectInstructions(vm,p){instructions=false}
  if(remove)Confirm("Удалить проект?",
   "Чаты, источники и файлы проекта «${p.name}» будут удалены с телефона. Отменить это действие нельзя.",
   "Удалить",{remove=false}){remove=false;vm.removeProject(p)}
@@ -149,101 +161,108 @@ private fun Pocket.editProject(p:Project?){
  }
 }
 
-@Composable fun Projects(vm:Pocket,drawer:()->Unit,addSources:(String)->Unit){
- val selected=vm.projects.find{it.id==vm.projectPage}
+@Composable fun Projects(vm:Pocket,drawer:()->Unit,addSources:(String)->Unit,projectId:String?,dictate:()->Unit,settled:Boolean){
+ if(projectId!=null){
+  val p=vm.projects.find{it.id==projectId}?:return
+  // The outgoing conversation still uses active until both layers have settled.
+  LaunchedEffect(p.id,settled,vm.composingInProject){
+   if(settled&&!vm.composingInProject)vm.prepareProjectInput(p.id)
+  }
+  ChatLayout(vm){ProjectDetail(vm,p,dictate){addSources(p.id)}}
+  return
+ }
  var query by rememberSaveable{mutableStateOf("")}
  var pinned by rememberSaveable{mutableStateOf(false)}
  val list=rememberLazyListState()
  val focus=LocalFocusManager.current
  Column(Modifier.fillMaxSize()){
-  if(selected==null){
-   Head(stringResource(R.string.nav_projects),R.drawable.ic_panel_left,drawer){
-    Round(R.drawable.ic_plus,"Новый проект"){focus.clearFocus();vm.editProject(null)}
-   }
-   if(vm.projects.isEmpty()){
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
-     horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-     Message("Пока нет проектов"){EmptyAction("Новый проект"){vm.editProject(null)}}
-    }
-    return@Column
-   }
-   val dates=remember(vm.chats){vm.chats.groupBy{it.projectId}.mapValues{(_,rows)->rows.maxOf{it.time}}}
-   val rows=remember(vm.projects,query,pinned,dates){
-    vm.projects.filter{(!pinned||it.pinned)&&it.name.contains(query.trim(),ignoreCase=true)}
-     .sortedWith(compareByDescending<Project>{it.pinned}.thenByDescending{dates[it.id]?:it.created})
-   }
-   val format=remember{SimpleDateFormat("d MMMM",Locale.forLanguageTag("ru"))}
-   TabsRow(listOf("Все","Закреплённые"),if(pinned)1 else 0){pinned=it==1}
-   LaunchedEffect(query,pinned){list.scrollToItem(0)}
-   LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,contentPadding=PaddingValues(10.dp,10.dp)){
-    if(rows.isEmpty())item{Message(if(query.isBlank())"Нет закреплённых проектов" else "Ничего не найдено")}
-    items(rows,key={it.id}){p->
-     var menu by remember{mutableStateOf(false)}
-     val date=dates[p.id]?:p.created
-     Box{
-      ProjectRow(p.name,if(date>0)format.format(Date(date)) else "",onClick={focus.clearFocus();vm.openProject(p.id)},
-       onHold={menu=true},leading={ProjectBadge(p)},trailing={
-        if(p.pinned)Glyph(R.drawable.ic_pin,Muted,16,"Закреплено",Modifier.padding(end=7.dp))
-       })
-      ProjectActions(vm,p,menu){menu=false}
-     }
-    }
-   }
-   Box(Modifier.padding(14.dp,5.dp)){Field(query,"Поиск проектов",R.drawable.ic_search){query=it}}
-  }else key(selected.id){
-   ProjectDetail(vm,selected){addSources(selected.id)}
+  Head(stringResource(R.string.nav_projects),R.drawable.ic_panel_left,drawer){
+   Round(R.drawable.ic_plus,"Новый проект"){focus.clearFocus();vm.editProject(null)}
   }
+  if(vm.projects.isEmpty()){
+   Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+    Message("Пока нет проектов"){EmptyAction("Новый проект"){vm.editProject(null)}}
+   }
+   return@Column
+  }
+  val dates=remember(vm.chats){vm.chats.groupBy{it.projectId}.mapValues{(_,rows)->rows.maxOf{it.time}}}
+  val rows=remember(vm.projects,query,pinned,dates){
+   vm.projects.filter{(!pinned||it.pinned)&&it.name.contains(query.trim(),ignoreCase=true)}
+    .sortedWith(compareByDescending<Project>{it.pinned}.thenByDescending{dates[it.id]?:it.created})
+  }
+  val format=remember{SimpleDateFormat("d MMMM",Locale.forLanguageTag("ru"))}
+  TabsRow(listOf("Все","Закреплённые"),if(pinned)1 else 0){pinned=it==1;list.requestScrollToItem(0)}
+  LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,contentPadding=PaddingValues(10.dp,10.dp)){
+   if(rows.isEmpty())item{Message(if(query.isBlank())"Нет закреплённых проектов" else "Ничего не найдено")}
+   items(rows,key={it.id}){p->
+    var menu by remember{mutableStateOf(false)}
+    val date=dates[p.id]?:p.created
+    Box{
+     ProjectRow(p.name,if(date>0)format.format(Date(date)) else "",onClick={focus.clearFocus();vm.openProject(p.id)},
+      onHold={menu=true},leading={ProjectBadge(p)},trailing={
+       if(p.pinned)Glyph(R.drawable.ic_pin,Muted,16,"Закреплено",Modifier.padding(end=7.dp))
+      })
+     ProjectActions(vm,p,menu){menu=false}
+    }
+   }
+  }
+  Box(Modifier.padding(14.dp,5.dp)){Field(query,"Поиск проектов",R.drawable.ic_search){query=it;list.requestScrollToItem(0)}}
  }
 }
 
-@Composable private fun ColumnScope.ProjectDetail(vm:Pocket,p:Project,addSources:()->Unit){
- var sources by rememberSaveable{mutableStateOf(false)}
- Head(p.name,onBack={vm.projectPage=null}){
-  var menu by remember{mutableStateOf(false)}
-  Box{
-   Round(R.drawable.ic_ellipsis_vertical,"Действия проекта"){menu=true}
-   ProjectActions(vm,p,menu,end=true){menu=false}
+@Composable private fun ColumnScope.ProjectDetail(vm:Pocket,p:Project,dictate:()->Unit,addSources:()->Unit){
+ var sources by rememberSaveable(p.id,vm.focusRequest){mutableStateOf(false)}
+ val focus=LocalFocusManager.current
+ val editing=vm.composingInProject&&vm.active.projectId==p.id
+ if(!editing||!vm.draftExpanded){
+  Head(p.name,onBack={focus.clearFocus();if(vm.leaveProject())vm.projectPage=null}){
+   var menu by remember{mutableStateOf(false)}
+   Box{
+    Round(R.drawable.ic_ellipsis_vertical,"Действия проекта"){focus.clearFocus();menu=true}
+    ProjectActions(vm,p,menu,inProject=true){menu=false}
+   }
   }
- }
- TabsRow(listOf("Чаты","Источники"),if(sources)1 else 0){sources=it==1}
- val history=remember(vm.chats,p.id){
-  vm.chats.filter{it.projectId==p.id}.sortedWith(compareByDescending<ThreadData>{it.pinned}.thenByDescending{it.time})
- }
- Box(Modifier.weight(1f)){
-  when{
-   sources->ProjectSources(vm,p,addSources)
-   history.isEmpty()->Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Message("В проекте пока нет чатов")}
-   else->LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(14.dp,9.dp)){
-    items(history,key={it.id}){chat->
-     var menu by remember{mutableStateOf(false)}
-     var rename by remember{mutableStateOf(false)}
-     val preview=remember(chat){
-      chat.lines.lastOrNull{it.body.isNotBlank()}?.body?.take(200)?.replace('\n',' ')?.trim().orEmpty()
-     }
-     Box{
-      ProjectRow(chat.pretty,preview,onClick={vm.openProjectChat(p.id,chat)},onHold={menu=true},trailing={
-       val run=vm.runs[chat.id]
-       if(run!=null)RunIndicator(run) else if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,15,"Закреплено")
-      })
-      ActionBubble("Действия чата",visible=menu,close={menu=false}){
-       ManageChat(vm,chat,{menu=false},{rename=true})
+  TabsRow(listOf("Чаты","Источники"),if(sources)1 else 0){focus.clearFocus();sources=it==1}
+  val composing=if(editing)vm.active.id else null
+  val history=remember(vm.chats,p.id,composing){
+   vm.chats.filter{it.projectId==p.id&&it.id!=composing}.sortedWith(compareByDescending<ThreadData>{it.pinned}.thenByDescending{it.time})
+  }
+  Box(Modifier.weight(1f)){
+   when{
+    sources->ProjectSources(vm,p,addSources)
+    history.isEmpty()->Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Message("В проекте пока нет чатов")}
+    else->LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(14.dp,9.dp)){
+     items(history,key={it.id}){chat->
+      var menu by remember{mutableStateOf(false)}
+      var rename by remember{mutableStateOf(false)}
+      val preview=remember(chat){
+       chat.lines.lastOrNull{it.body.isNotBlank()}?.body?.take(200)?.replace('\n',' ')?.trim().orEmpty()
       }
-      if(rename)Rename(vm,chat){rename=false}
+      Box{
+       ProjectRow(chat.pretty,preview,onClick={vm.openProjectChat(p.id,chat)},onHold={menu=true},trailing={
+        val run=vm.runs[chat.id]
+        if(run!=null)RunIndicator(run) else if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,15,"Закреплено")
+       })
+       ActionBubble("Действия чата",visible=menu,close={menu=false}){
+        ManageChat(vm,chat,{menu=false},{rename=true})
+       }
+       if(rename)Rename(vm,chat){rename=false}
+      }
      }
     }
    }
   }
  }
- Row(Modifier.padding(14.dp,5.dp).fillMaxWidth().pane(Surface2,26),verticalAlignment=Alignment.CenterVertically){
-  Round(R.drawable.ic_plus,if(sources)"Добавить источник" else "Вложить в новый чат",Color.Transparent){
-   if(sources)addSources() else if(vm.openProjectChat(p.id))vm.sheet=PocketSheet.Add
-  }
-  Box(Modifier.weight(1f).heightIn(min=50.dp).clickable(role=Role.Button,onClick=touch{vm.openProjectChat(p.id)}),
-   contentAlignment=Alignment.Center){
-   Text("Новый чат",fontSize=15.sp,color=Muted)
-  }
-  Round(R.drawable.ic_mic,"Диктовать в новом чате",Color.Transparent){
-   if(vm.openProjectChat(p.id))vm.projectMic=vm.active.id
+ if(editing)Composer(vm,dictate,compact=true,project=true)
+ else{
+  // Preserve the collapsed shape on both sides of the slide without attaching
+  // a second text editor to the conversation that is still leaving the screen.
+  Row(Modifier.padding(11.dp,4.dp).fillMaxWidth().pane(Surface2,24).height(48.dp)
+   .padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically){
+   Glyph(R.drawable.ic_plus,Ink,20)
+   Text("Новый чат",Modifier.weight(1f),fontSize=15.sp,color=Muted,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+   Glyph(R.drawable.ic_mic,Ink,19)
   }
  }
 }

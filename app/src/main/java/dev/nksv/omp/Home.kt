@@ -71,9 +71,12 @@ import kotlin.math.*
 }
 @Composable fun Root(vm:Pocket){
  val pick=rememberImport(vm)
- val addSources=rememberSourcePicker(vm)
  CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick){
+ val addSources=rememberSourcePicker(vm)
  val drawer=rememberDrawerState(DrawerValue.Closed)
+ LaunchedEffect(vm.tab,vm.projectPage){
+  if(vm.tab==Tabs.Projects&&vm.projectPage!=null&&drawer.isOpen)drawer.close()
+ }
  val scope=rememberCoroutineScope()
  val keyboard=LocalSoftwareKeyboardController.current
  val focus=LocalFocusManager.current
@@ -82,12 +85,12 @@ import kotlin.math.*
  val systemVoice=rememberSystemVoice(vm)
  val dictate:()->Unit={keyboard?.hide();focus.clearFocus();vm.sheet=PocketSheet.Dictate}
  val importer:()->Unit={pick("*/*")}
- val expanded=vm.tab==Tabs.Chat&&vm.draftExpanded
+ val expanded=(vm.tab==Tabs.Chat||vm.composingInProject)&&vm.draftExpanded
  BackHandler(vm.panel!=PocketPanel.None||vm.tab!=Tabs.Chat||vm.fromProject){
   when{
    vm.panel!=PocketPanel.None->vm.panel=PocketPanel.None
-   vm.tab==Tabs.Projects&&vm.projectPage!=null->vm.projectPage=null
-   vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId?.let(vm::openProject)
+   vm.tab==Tabs.Projects&&vm.projectPage!=null->if(vm.leaveProject())vm.projectPage=null
+   vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId?.let{vm.openProject(it,focusInput=false)}
    else->vm.tab=Tabs.Chat
   }
  }
@@ -102,17 +105,16 @@ import kotlin.math.*
     PocketPanel.None->sides.union(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
     else->safe
    }
-   if(vm.panel==PocketPanel.None&&vm.tab==Tabs.Chat&&!expanded)ChatBackground(vm)
    val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
    Box(Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
-    PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab->
+    PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)
      panel==PocketPanel.Files->FilesPage(vm,importer)
      tab==Tabs.Providers->CompositionLocalProvider(LocalCompactUi provides false){Providers(vm,open)}
      tab==Tabs.Settings->Settings(vm,open)
-     tab==Tabs.Projects->Projects(vm,open,addSources)
+     tab==Tabs.Projects->Projects(vm,open,addSources,project,dictate,settled)
      else->Chat(vm,open,dictate)
     }
     }
@@ -262,18 +264,16 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   if(word.isEmpty())sections else sections.mapNotNull{group->group.filter{settingMatches(it.keywords,word)}.ifEmpty{null}}
  }
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
-  Row(Modifier.fillMaxWidth().padding(13.dp,5.dp),verticalAlignment=Alignment.CenterVertically){
-   if(searching){
+  if(searching){
+   HeaderRow{
     val focus=remember{FocusRequester()}
     Round(R.drawable.ic_arrow_left,"Закрыть поиск",onTap=close)
     Spacer(Modifier.width(10.dp))
     Box(Modifier.weight(1f).focusRequester(focus)){Field(query,"Поиск в настройках"){query=it}}
     LaunchedEffect(Unit){focus.requestFocus()}
-   }else{
-    Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
-    Text("Настройки",Modifier.weight(1f).semantics{heading()},textAlign=TextAlign.Center,fontSize=16.sp,fontWeight=Medium,color=Ink)
-    Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
    }
+  }else Head("Настройки",R.drawable.ic_panel_left,drawer){
+   Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
   }
   val normal=rememberScrollState()
   val results=rememberScrollState()

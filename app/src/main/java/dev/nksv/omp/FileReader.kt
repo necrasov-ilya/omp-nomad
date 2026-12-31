@@ -88,9 +88,13 @@ internal fun Pocket.openFile(relative:String,project:Project?=null){
    Text((f.extension.uppercase().ifEmpty{"Файл"})+info,Modifier.weight(1f),fontSize=13.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
    val attached=projectId==null&&vm.attachments.any{it.name==path}
    TextButton(onClick=touch{
-    if(projectId!=null&&!vm.openProjectChat(projectId))return@touch
+    if(projectId!=null&&!vm.composingInProject&&!vm.openProjectChat(projectId))return@touch
     if(!attached)vm.updateDraft(vm.draft+if(vm.draft.isEmpty())"Изучи файл $path " else " $path ")
-    close();vm.panel=PocketPanel.None;vm.tab=Tabs.Chat
+    close();vm.panel=PocketPanel.None
+    if(vm.composingInProject){
+     vm.focusProjectInput=true
+     vm.focusRequest++
+    }else vm.tab=Tabs.Chat
    }){Text(if(projectId!=null)"Новый чат с файлом" else if(attached)"К сообщению" else "Упомянуть в чате",color=Sky)}
   }
  }

@@ -83,7 +83,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
      LaunchedEffect(Unit){focus.requestFocus()}
     }else{
      Row(Modifier.weight(1f).pane(Surface2,25).clickable(role=Role.Button,onClick=touch{searching=true})
-      .heightIn(min=42.dp).padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically,
+      .heightIn(min=48.dp).padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically,
       horizontalArrangement=Arrangement.spacedBy(10.dp)){
       Glyph(R.drawable.ic_search,Muted,17)
       Text(stringResource(R.string.nav_search_chat),color=Muted,fontSize=14.sp)
@@ -141,7 +141,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
   Box(Modifier.fillMaxWidth().clip(CircleShape).semantics{selected=active}
    .combinedClickable(role=Role.Button,onClick=touch{vm.openProject(p.id);close()},
     onLongClickLabel="Действия проекта",onLongClick={pulse(Pulse.Open);menu=true})
-   .heightIn(min=44.dp),contentAlignment=Alignment.Center){
+   .heightIn(min=48.dp),contentAlignment=Alignment.Center){
    Row(Modifier.fillMaxWidth().background(selection(menu||active),CircleShape).heightIn(min=38.dp)
     .padding(horizontal=12.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
     horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -160,7 +160,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
     (dest.tab!=Tabs.Projects||vm.projects.none{it.id==vm.projectPage&&it.pinned})
    // Leave the full row tappable, with a shallower highlight around the label.
    Box(Modifier.fillMaxWidth().semantics{selected=active}.clip(CircleShape)
-    .clickable(role=Role.Button,onClick=touch{vm.tab=dest.tab;vm.projectPage=null;vm.panel=PocketPanel.None;close()})
+    .clickable(role=Role.Button,onClick=touch{if(!vm.leaveProject())return@touch;vm.tab=dest.tab;vm.projectPage=null;vm.panel=PocketPanel.None;close()})
     .heightIn(min=48.dp),contentAlignment=Alignment.Center){
     Row(Modifier.fillMaxWidth().background(selection(active),CircleShape).heightIn(min=40.dp)
      .padding(horizontal=13.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
@@ -193,7 +193,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
      if(match.excerpt!=null){vm.filter=term;vm.filtering=true}
     }
    },onLongClickLabel=actions,onLongClick=::show)
-   .heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
+   .heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
    Row(Modifier.fillMaxWidth().background(selection(if(menuId==null)active else menu),CircleShape)
     .heightIn(min=38.dp).padding(horizontal=12.dp,vertical=5.dp),
     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){

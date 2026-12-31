@@ -133,7 +133,10 @@ class Pocket(val ctx:Context){
  var projects by mutableStateOf(savedProjects(prefs.getString("projects",null)));private set
  var projectPage by mutableStateOf<String?>(null)
  var editingProject by mutableStateOf<Project?>(null)
- internal var projectMic by mutableStateOf<String?>(null)
+ private var previousChat:ThreadData? by mutableStateOf(null)
+ internal val composingInProject get()=previousChat!=null
+ internal var focusProjectInput=false
+ internal var focusRequest by mutableIntStateOf(0)
  internal var fromProject by mutableStateOf(false)
   private set
  val project get()=projects.find{it.id==active.projectId}
@@ -294,14 +297,15 @@ class Pocket(val ctx:Context){
   recent=(listOf(m.key)+recent).distinct().take(12)
   prefs.edit().putString("chosen",chosen).putString("effort",lvl).putString("recent",recent.joinToString("\n")).apply()
   if(active.lines.isNotEmpty()||chats.any{it.id==active.id})replace(active.copy(model=chosen,level=effort))
-  sheet=PocketSheet.None;panel=PocketPanel.None;tab=Tabs.Chat
+  sheet=PocketSheet.None;panel=PocketPanel.None
+  if(!composingInProject)tab=Tabs.Chat
  }
  fun prefsFor(v:Vendor){
   if(v.id!=picked.id)oauth.cancel()
   picked=v;sheet=PocketSheet.Connection
  }
  fun pickModels(source:String=""){
-  if(accounts.isEmpty()){panel=PocketPanel.None;sheet=PocketSheet.None;tab=Tabs.Providers;return}
+  if(accounts.isEmpty()){if(!leaveProject())return;panel=PocketPanel.None;sheet=PocketSheet.None;tab=Tabs.Providers;return}
   pickerSource=source;sheet=PocketSheet.Models
  }
  fun updateDraft(text:String){
@@ -349,7 +353,8 @@ class Pocket(val ctx:Context){
     if(merged.length>DraftLimit)toast(ctx.getString(R.string.draft_limit_share))
     else {updateDraft(merged);flushDraft()}
    }
-   tab=Tabs.Chat;panel=PocketPanel.None;sheet=PocketSheet.None
+   if(!composingInProject)tab=Tabs.Chat
+   panel=PocketPanel.None;sheet=PocketSheet.None
   }
  }
  // Android can reclaim this process while its document or voice picker is open.
@@ -425,15 +430,8 @@ class Pocket(val ctx:Context){
  }
  fun open(t:ThreadData){
   if(importing&&active.id!=t.id){toast(ctx.getString(R.string.import_wait));return}
-  fromProject=false;projectMic=null
-  if(active.id!=t.id){
-   pendingFork=null
-   archiveDraft()
-   val chat=chats.firstOrNull{it.id==t.id}?:t
-   active=runs[t.id]?.reply?.let(chat::withReply)?:chat
-   readDraft()
-   restoreSelection(chat)
-  }
+  fromProject=false;previousChat=null
+  switchThread(t)
   activeRun?.deferred=false
   filtering=false;filter="";sheet=PocketSheet.None;tab=Tabs.Chat;panel=PocketPanel.None;goBottom++
   prefs.edit().putString("last",t.id).putString("lastProject",t.projectId).apply()
@@ -495,11 +493,53 @@ class Pocket(val ctx:Context){
   projects=list
   prefs.edit().putString("projects",JSONArray(list.map{it.asJson()}).toString()).apply()
  }
- internal fun openProject(id:String){
+ private fun switchThread(t:ThreadData){
+  if(active.id==t.id)return
+  pendingFork=null
+  archiveDraft()
+  val chat=chats.firstOrNull{it.id==t.id}?:t
+  active=runs[t.id]?.reply?.let(chat::withReply)?:chat
+  readDraft()
+  restoreSelection(chat)
+ }
+ internal fun openProject(id:String,focusInput:Boolean=true){
   if(projects.none{it.id==id})return
-  if(active.projectId==id)archiveDraft()
+  if(importing){toast(ctx.getString(R.string.import_wait));return}
+  if(projectPage!=id)leaveProject()
   projectPage=id;tab=Tabs.Projects;panel=PocketPanel.None;sheet=PocketSheet.None
-  fromProject=false;projectMic=null
+  fromProject=false
+  focusProjectInput=focusInput
+ }
+ // A project has one pending first message. Keep its file picker, model, voice
+ // input and persisted text bound to the same ID until a request really starts.
+ internal suspend fun prepareProjectInput(id:String){
+  load?.join()
+  if(tab!=Tabs.Projects||projectPage!=id||composingInProject||projects.none{it.id==id})return
+  val savedId=prefs.getString("projectDraft.$id",null)
+  val saved=chats.find{it.id==savedId}?:active.takeIf{it.id==savedId}
+  val draftThread=saved?.takeIf{it.projectId==id&&it.lines.isEmpty()}?:ThreadData(projectId=id)
+  previousChat=active
+  switchThread(draftThread)
+  prefs.edit().putString("projectDraft.$id",draftThread.id).apply()
+ }
+ internal fun newProjectMessage(){
+  val id=projectPage?:return
+  if(importing){toast(ctx.getString(R.string.import_wait));return}
+  if(!composingInProject)return
+  if(draft.isNotBlank()||attachments.isNotEmpty()){
+   switchThread(ThreadData(projectId=id))
+   prefs.edit().putString("projectDraft.$id",active.id).apply()
+  }
+  focusProjectInput=true
+  focusRequest++
+ }
+ internal fun leaveProject():Boolean{
+  val previous=previousChat?:return true
+  if(importing){toast(ctx.getString(R.string.import_wait));return false}
+  previousChat=null
+  switchThread(previous)
+  prefs.edit().putString("last",active.id).putString("lastProject",active.projectId).apply()
+  return true
  }
  internal fun openProjectChat(id:String,chat:ThreadData=ThreadData(projectId=id)):Boolean{
   if(projects.none{it.id==id}||chat.projectId!=id)return false
@@ -523,16 +563,23 @@ class Pocket(val ctx:Context){
    if(!engine.folder(p.id).isDirectory){toast("Не удалось создать папку");return}
    saveProjects(listOf(p)+projects)
    openProject(p.id)
-  }else saveProjects(projects.map{if(it.id==p.id)p else it})
+  }else{
+   saveProjects(projects.map{if(it.id==p.id)p else it})
+   syncProjectShortcut(p)
+  }
   sheet=PocketSheet.None
  }
  fun removeProject(project:Project){
   if(projects.none{it.id==project.id})return
   if(workspaceBusy(project.id)||importing||forking||load?.isActive==true){toast("Дождитесь завершения задания");return}
+  if(active.projectId==project.id)leaveProject()
+  if(previousChat?.projectId==project.id)previousChat=ThreadData()
+  prefs.edit().remove("projectDraft."+project.id).apply()
   val owned=chats.filter{it.projectId==project.id}
   if(active.projectId==project.id)resetActive(null)
   chats=chats.filterNot{it.projectId==project.id}
   saveProjects(projects.filterNot{it.id==project.id})
+  syncProjectShortcut(project,removed=true)
   if(projectPage==project.id)projectPage=null
   if(editingProject?.id==project.id)editingProject=null
   if(pendingFork?.source?.projectId==project.id)pendingFork=null
@@ -540,7 +587,7 @@ class Pocket(val ctx:Context){
   deleteWorkspace(project.id)
  }
  private fun resetActive(projectId:String?){
-  fromProject=false;projectMic=null
+  fromProject=false;previousChat=null
   draftExpanded=false;orchestration=false
   draftJob?.cancel();draftJob=null
   prefs.edit().storeDraft(active.id,"",emptyList()).apply()
@@ -552,6 +599,7 @@ class Pocket(val ctx:Context){
  fun remove(t:ThreadData){
   if(importing){toast(ctx.getString(R.string.import_wait));return}
   if(t.id in runs)return
+  if(previousChat?.id==t.id)previousChat=ThreadData()
   if(active.id==t.id)resetActive(t.projectId)
   chats=chats.filter{it.id!=t.id}
   deleteSession(t)
@@ -825,7 +873,7 @@ class Pocket(val ctx:Context){
   if(slot==null){sheet=PocketSheet.Runs;return}
   val model=current
   if(model==null || model.source !in accounts){
-   if(accounts.isEmpty()){tab=Tabs.Providers;panel=PocketPanel.None;toast("Подключите провайдера. Черновик сохранён.")}else pickModels()
+   if(accounts.isEmpty()){leaveProject();tab=Tabs.Providers;panel=PocketPanel.None;toast("Подключите провайдера. Черновик сохранён.")}else pickModels()
    return
   }
   if(!setup.ready){if(setup.error.isNotBlank())sheet=PocketSheet.Runtime else toast("Подождите, пока среда запустится");return}
@@ -848,6 +896,12 @@ class Pocket(val ctx:Context){
   }catch(e:SecurityException){
    toast("Android запретил запуск службы OMP. Проверьте ограничения приложения.")
    return
+  }
+  if(composingInProject){
+   previousChat=null
+   fromProject=true
+   prefs.edit().remove("projectDraft."+chat.projectId).apply()
+   tab=Tabs.Chat
   }
   val run=LiveRun(chat,slot,model)
   filtering=false;filter=""

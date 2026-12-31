@@ -542,6 +542,12 @@ class ScreensTest {
   pinned.performClick()
   ui.onNodeWithText("Маршрут на выходные").assertIsDisplayed()
   save("Project")
+  ui.onNodeWithContentDescription("Действия проекта").performClick()
+  save("ProjectMenu",true)
+  ui.onNodeWithText("Редактировать инструкции").performClick()
+  ui.onNodeWithText("Что учитывать в этом проекте?").performTextInput("Для каждого маршрута укажи время в пути и последнюю электричку обратно.")
+  save("ProjectInstructions",true)
+  ui.onNodeWithText("Сохранить").performClick()
   ui.onNodeWithText("Источники").performClick()
   ui.waitUntil(10000){ui.onAllNodesWithText("Добавить").fetchSemanticsNodes().isNotEmpty()}
   save("Sources")

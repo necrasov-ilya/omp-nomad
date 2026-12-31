@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.key.*
@@ -84,20 +86,14 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  return Modifier
 }
 
-@Composable internal fun Composer(vm:Pocket,dictate:()->Unit,compact:Boolean=false){
+@Composable internal fun Composer(vm:Pocket,dictate:()->Unit,compact:Boolean=false,project:Boolean=false){
  val (voice,begin)=rememberDictation(vm,dictate)
- LaunchedEffect(vm.active.id,vm.projectMic){
-  if(vm.projectMic==vm.active.id&&vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None){
-   vm.projectMic=null
-   begin()
-  }
- }
  // The constraints subcomposition captures both the draft and the send state.
  // Replace them together when a saved conversation arrives after the first frame.
- key(vm.active.id){ComposerBody(vm,voice,begin,compact)}
+ key(vm.active.id){ComposerBody(vm,voice,begin,compact,project)}
 }
 
-@Composable internal fun ComposerBody(vm:Pocket,voice:Dictation,begin:()->Unit,compact:Boolean=false){
+@Composable internal fun ComposerBody(vm:Pocket,voice:Dictation,begin:()->Unit,compact:Boolean=false,project:Boolean=false){
  val keyboard=LocalSoftwareKeyboardController.current
  val focus=LocalFocusManager.current
  val picker=LocalEffortPicker.current
@@ -105,13 +101,14 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  val run=vm.activeRun
  var focused by remember{mutableStateOf(false)}
  val expanded=vm.draftExpanded
+ val input=remember{FocusRequester()}
  var editing by remember{mutableStateOf(TextFieldValue(vm.draft,TextRange(vm.draft.length)))}
  val value=if(editing.text==vm.draft)editing else TextFieldValue(vm.draft,TextRange(vm.draft.length))
  SideEffect{if(editing!=value)editing=value}
  var layout by remember{mutableStateOf<TextLayoutResult?>(null)}
  val scroll=rememberScrollState()
  val long=(layout?.lineCount?:0)>5||scroll.canScrollForward||scroll.canScrollBackward
- val brief=compact&&run==null&&!vm.importing&&!focused&&!picker.open&&!voice.active&&!expanded&&
+ val brief=compact&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!voice.active&&!expanded&&
   vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
  val level=picker.values.firstOrNull{
   if(vm.orchestration)it.orchestration else it.effort==vm.effort
@@ -220,20 +217,27 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
     Box(Modifier.fillMaxWidth().weight(1f,fill=expanded).padding(start=side,end=if(expanded&&!showFiles)44.dp else side)
      .padding(top=if(brief)0.dp else 11.dp,bottom=if(brief)0.dp else 5.dp)
      .then(if(expanded)Modifier.fillMaxHeight() else Modifier.height(if(brief)48.dp else height))
-     .scrollFade(scroll,if(expanded)Ground else Surface2),contentAlignment=if(brief)Alignment.CenterStart else Alignment.TopStart){
-     if(value.text.isEmpty())Text(stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
+     .scrollFade(scroll,if(expanded)Ground else Surface2),contentAlignment=when{brief&&project->Alignment.Center;brief->Alignment.CenterStart;else->Alignment.TopStart}){
+     if(value.text.isEmpty())Text(if(project&&vm.attachments.isEmpty())"Новый чат" else stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
       color=Muted,fontSize=15.sp,lineHeight=21.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     if(project)LaunchedEffect(vm.focusRequest){
+      if(vm.focusProjectInput){
+       vm.focusProjectInput=false
+       input.requestFocus()
+       keyboard?.show()
+      }
+     }
      BasicTextField(value,{next->
       picker.open=false
       editing=next
       if(next.text!=vm.draft)vm.updateDraft(next.text)
-     },Modifier.fillMaxSize().verticalScroll(scroll).onPreviewKeyEvent{
+     },Modifier.fillMaxSize().focusRequester(input).verticalScroll(scroll).onPreviewKeyEvent{
       if(it.key==Key.Enter&&(it.isCtrlPressed||it.isMetaPressed)){
        if(it.type==KeyEventType.KeyDown&&it.nativeKeyEvent.repeatCount==0)send(if(it.isShiftPressed)Delivery.Queue else Delivery.Steer)
        true
       }else false
      }.onFocusChanged{focused=it.isFocused},onTextLayout={layout=it},
-      textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.sp,lineHeight=21.sp),cursorBrush=SolidColor(Sky),
+      textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.sp,lineHeight=21.sp),cursorBrush=SolidColor(if(project&&brief)Color.Transparent else Sky),
       decorationBox={inner->Box(Modifier.fillMaxWidth().then(if(brief)Modifier.heightIn(min=48.dp) else Modifier),
        contentAlignment=if(brief)Alignment.CenterStart else Alignment.TopStart){inner()}})
     }

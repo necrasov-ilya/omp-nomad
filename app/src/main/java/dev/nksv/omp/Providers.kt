@@ -387,7 +387,7 @@ private fun LoginRoute.description()=when(providerId){
  Sheet(vm,"Выбрать модель"){
   if(accountList.isEmpty()){
    Message("Нет подключений"){
-    EmptyAction("Подключить провайдера"){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}
+    EmptyAction("Подключить провайдера"){if(vm.leaveProject()){vm.sheet=PocketSheet.None;vm.tab=Tabs.Providers}}
    }
   }else{
    Field(search,"Поиск среди моделей",R.drawable.ic_search){search=it}

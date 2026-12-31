@@ -44,7 +44,6 @@ import java.nio.file.Files
 import java.util.Locale
 import kotlin.math.*
 
-private val chatHeaderHeight=60.dp
 
 @Composable private fun searchOnly(vm:Pocket)=
  vm.filtering&&LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
@@ -56,13 +55,13 @@ private val chatHeaderHeight=60.dp
  if(hideHeader(vm))return
  val dark=Ground.luminance()<.5f
  val look=LocalLook.current
- val top=if(dark)Color.Black else Ground
+ val top=Ground
  val surface=when{
   look.theme==ThemeMode.SAVER||look.highContrast->Ground
   dark->lerp(Ground,Panel,.86f)
   else->Panel
  }
- val start=WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()+chatHeaderHeight
+ val start=HeaderHeight
  val radius=(29*look.corners.factor).dp
  val shape=RoundedCornerShape(topStart=radius,topEnd=radius)
  // The wallpaper continues through the chat. Only the corners reveal the header behind it.
@@ -94,25 +93,24 @@ private val chatHeaderHeight=60.dp
  val radius=if(!header)0.dp else (29*LocalLook.current.corners.factor).dp
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  ChatLayout(vm){
-  if(header)Row(Modifier.fillMaxWidth().height(chatHeaderHeight).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.background(Surface2,CircleShape)){
-    Round(R.drawable.ic_panel_left,"Меню",Color.Transparent,onTap=drawer)
-   }
+  if(header)HeaderRow{
+   val parent=vm.active.projectId
+   if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,"Назад в проект"){vm.openProject(parent,focusInput=false)}
+   else Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
    RunningChats(vm,Modifier.weight(1f))
-   Row(horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
-    Box(Modifier.background(Surface2,RoundedCornerShape(24.dp,6.dp,6.dp,24.dp))){
-     Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,48,20){vm.newChat()}
-    }
-    Box(Modifier.background(Surface2,RoundedCornerShape(6.dp,24.dp,24.dp,6.dp))){
-     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,48,19){vm.sheet=PocketSheet.Menu}
+   Row(Modifier.pane(Surface2,24),verticalAlignment=Alignment.CenterVertically){
+    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent){vm.newChat()}
+    Spacer(Modifier.size(1.dp,22.dp).background(LineColor))
+    Box{
+     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent){vm.sheet=PocketSheet.Menu}
      ChatMenu(vm)
     }
    }
   }
   Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=radius,topEnd=radius))){
    if(header)vm.project?.let{project->
-    Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.openProject(project.id)})
-     .padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+    Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.openProject(project.id,focusInput=false)})
+     .heightIn(min=48.dp).padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
      ProjectBadge(project,small=true)
      Text(project.name,color=Sky,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
      Glyph(R.drawable.ic_chevron_right,Muted,15)
@@ -125,7 +123,7 @@ private val chatHeaderHeight=60.dp
    Conversation(vm,Modifier.weight(1f)){compact->
     if(header&&!vm.setup.ready){
      val s=vm.setup
-     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
+     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
       if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
       else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
       Spacer(Modifier.width(9.dp))

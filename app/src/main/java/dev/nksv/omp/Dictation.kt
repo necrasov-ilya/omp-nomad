@@ -137,7 +137,7 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
   onDispose{lifecycle.removeObserver(observer);voice.cancel()}
  }
  LaunchedEffect(vm.sheet,vm.tab,vm.panel){
-  if(vm.sheet!=PocketSheet.None||vm.tab!=Tabs.Chat||vm.panel!=PocketPanel.None)voice.cancel()
+  if(vm.sheet!=PocketSheet.None||(vm.tab!=Tabs.Chat&&!vm.composingInProject)||vm.panel!=PocketPanel.None)voice.cancel()
  }
  val begin:()->Unit={
   if(!waiting&&!voice.active){
