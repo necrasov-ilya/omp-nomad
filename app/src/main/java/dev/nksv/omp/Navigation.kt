@@ -260,14 +260,15 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
  Column(Modifier.widthIn(max=300.dp).fillMaxWidth().shadow(10.dp,rounded(24)).background(Panel)
   .verticalScroll(rememberScrollState()).padding(10.dp)){
   Text(stringResource(R.string.nav_recent),fontSize=13.sp,color=Muted,modifier=Modifier.padding(12.dp,7.dp).semantics{heading()})
-  if(vm.chats.isEmpty())Message(stringResource(R.string.nav_history_empty))
-  for(chat in vm.chats.take(4))Row(Modifier.fillMaxWidth().clip(rounded(14)).clickable(onClick=touch{close();vm.open(chat)})
+  val recent=remember(vm.chats){vm.chats.standaloneChats().take(4).toList()}
+  if(recent.isEmpty())Message(stringResource(R.string.nav_history_empty))
+  for(chat in recent)Row(Modifier.fillMaxWidth().clip(rounded(14)).clickable(onClick=touch{close();vm.open(chat)})
    .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-    Glyph(if(chat.projectId==null)R.drawable.ic_message_square else R.drawable.ic_folder,Muted,18)
+    Glyph(R.drawable.ic_message_square,Muted,18)
     Text(chat.pretty,Modifier.weight(1f),fontSize=15.sp,color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
     vm.runs[chat.id]?.let{RunIndicator(it)}
    }
-  if(vm.chats.isNotEmpty())Item(R.drawable.ic_history,stringResource(R.string.nav_history)){close();openHistory()}
+  if(recent.isNotEmpty())Item(R.drawable.ic_history,stringResource(R.string.nav_history)){close();openHistory()}
   Item(R.drawable.ic_square_pen,stringResource(R.string.nav_new_chat),arrow=false){close();vm.newChat(null)}
  }
 }
