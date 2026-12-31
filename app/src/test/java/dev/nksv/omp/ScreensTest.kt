@@ -739,7 +739,7 @@ class ScreensTest {
   check(first.bottom<=second.top)
   ui.onNodeWithText("Провайдеры").assertDoesNotExist()
   ui.onNodeWithText("Поиск в интернете").assertDoesNotExist()
-  save("Attachments",true)
+  save("Attachments")
   ui.onNodeWithText("Из проекта").assertDoesNotExist()
   ui.onNodeWithText("Камера").assertIsDisplayed()
   ui.onNodeWithText("Быстрые действия").assertIsDisplayed()

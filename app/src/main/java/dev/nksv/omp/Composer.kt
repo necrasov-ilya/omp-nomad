@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.*
 import kotlin.math.roundToInt
@@ -39,17 +40,23 @@ private class EffortPicker(val model:Model?){
  var open by mutableStateOf(false)
 }
 private val LocalEffortPicker=compositionLocalOf<EffortPicker?>{null}
+private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No composer host")}
 
 // The effort panel owns the window edge. Put it above the dock, without
 // moving the draft, changing the IME connection or animating the chat again.
 @Composable internal fun EffortHost(vm:Pocket,modifier:Modifier=Modifier,body:@Composable ()->Unit){
  val model=remember(vm.models,vm.chosen,vm.accounts){vm.current?.takeIf{it.source in vm.accounts}}
  val picker=remember(vm.active.id,model,vm.activeBusy,vm.sheet,vm.tab,vm.panel,vm.projectPage){EffortPicker(model)}
- val dismiss:()->Unit={picker.open=false}
- Box(modifier.then(if(picker.open)effortBack(dismiss) else Modifier),contentAlignment=Alignment.BottomCenter){
-  CompositionLocalProvider(LocalEffortPicker provides picker){
-   Box(Modifier.fillMaxSize().then(if(picker.open)Modifier.clearAndSetSemantics{} else Modifier)){body()}
+ val add=remember{AddAnchor()}
+ val adding=vm.sheet==PocketSheet.Add
+ val dismiss:()->Unit={if(adding)vm.sheet=PocketSheet.None else picker.open=false}
+ val overlay=picker.open||adding
+ Box(modifier.onGloballyPositioned{add.origin=it.positionInRoot().round()}
+  .then(if(overlay)effortBack(dismiss) else Modifier),contentAlignment=Alignment.BottomCenter){
+  CompositionLocalProvider(LocalEffortPicker provides picker,LocalAddAnchor provides add){
+   Box(Modifier.fillMaxSize().then(if(overlay)Modifier.clearAndSetSemantics{} else Modifier)){body()}
   }
+  AddBubble(vm,add)
   if(model!=null)key(picker){
    val motion=LocalLook.current.motion
    androidx.compose.animation.AnimatedVisibility(picker.open,modifier=Modifier.matchParentSize(),
@@ -138,7 +145,7 @@ private val LocalEffortPicker=compositionLocalOf<EffortPicker?>{null}
   else->Modifier
  }
  fun send(mode:Delivery){
-  if(!hasContent||vm.importing||picker.open||voice.active||run?.submitting!=null)return
+  if(!hasContent||vm.importing||vm.sheet==PocketSheet.Add||picker.open||voice.active||run?.submitting!=null)return
   keyboard?.hide()
   focus.clearFocus()
   vm.draftExpanded=false
@@ -169,11 +176,11 @@ private val LocalEffortPicker=compositionLocalOf<EffortPicker?>{null}
   if(recording){Box(transition){VoiceBar(voice,run,vm)};return}
   Row(transition,verticalAlignment=Alignment.CenterVertically){
    val full=vm.editing&&vm.approval==Approval.Full
-   Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
+   val anchor=LocalAddAnchor.current
+   Box(Modifier.size(48.dp).onGloballyPositioned{anchor.button=IntRect(it.positionInRoot().round(),it.size)},contentAlignment=Alignment.Center){
     InputButton(R.drawable.ic_plus,stringResource(if(full)R.string.add_full_access else R.string.add_action),
      20,tint=if(full)Alarm else Ink,feedback=Pulse.Open){vm.sheet=PocketSheet.Add}
     if(full)Glyph(R.drawable.ic_alert_triangle,Alarm,11,mod=Modifier.offset(x=8.dp,y=(-8).dp))
-    AddBubble(vm)
    }
    if(brief)Spacer(Modifier.weight(1f))
    else ModelControls(picker.model,level,Modifier.weight(1f),run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{picker.open=true})

@@ -44,6 +44,17 @@ internal class ActionPosition(private val end:Boolean, private val gap:Int,priva
  }
 }
 
+internal fun actionEnter(motion:Motion,pivot:TransformOrigin)=when(motion){
+   Motion.FULL->fadeIn(tween(110))+scaleIn(spring(.84f,640f),.78f,pivot)
+   Motion.CALM->fadeIn(tween(100))
+   Motion.OFF->EnterTransition.None
+  }
+internal fun actionExit(motion:Motion,pivot:TransformOrigin)=when(motion){
+   Motion.FULL->fadeOut(tween(125))+scaleOut(tween(130),.88f,pivot)
+   Motion.CALM->fadeOut(tween(80))
+   Motion.OFF->ExitTransition.None
+  }
+
 @Composable internal fun ActionBubble(title:String,end:Boolean=false,anchorGap:Dp=8.dp,close:()->Unit,
  visible:Boolean=true,content:@Composable ColumnScope.()->Unit){
  val motion=LocalLook.current.motion
@@ -62,17 +73,7 @@ internal class ActionPosition(private val end:Boolean, private val gap:Int,priva
  // Keep the popup measured at its final size. Only the drawn surface moves.
  Popup(position,onDismissRequest={if(visible)close()},
   properties=PopupProperties(focusable=visible,dismissOnBackPress=true,dismissOnClickOutside=true)){
-  val enter=when(motion){
-   Motion.FULL->fadeIn(tween(110))+scaleIn(spring(.84f,640f),.78f,pivot)
-   Motion.CALM->fadeIn(tween(100))
-   Motion.OFF->EnterTransition.None
-  }
-  val exit=when(motion){
-   Motion.FULL->fadeOut(tween(125))+scaleOut(tween(130),.88f,pivot)
-   Motion.CALM->fadeOut(tween(80))
-   Motion.OFF->ExitTransition.None
-  }
-  AnimatedVisibility(state,enter=enter,exit=exit){
+  AnimatedVisibility(state,enter=actionEnter(motion,pivot),exit=actionExit(motion,pivot)){
    Surface(Modifier.width(width).heightIn(max=height).then(
     if(visible)Modifier.semantics{paneTitle=title} else Modifier.clearAndSetSemantics{}),
     shape=shape,color=Ink.copy(alpha=.065f).compositeOver(Panel),
