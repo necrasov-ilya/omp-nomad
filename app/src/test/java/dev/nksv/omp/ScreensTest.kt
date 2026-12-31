@@ -517,6 +517,35 @@ class ScreensTest {
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)
   check(vm.models.size>700)
+ @Test fun pinnedProjectsOpenWithSharedSourcesAndSeparateChats(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.OFF)}
+  vm.saveProject("Лабораторные работы","book","purple")
+  vm.saveProject("Клиент для Android","code","blue")
+  vm.saveProject("Путеводитель по Уралу","globe","green")
+  val atlas=vm.projects.first()
+  vm.toggleProjectPin(vm.projects[1].id)
+  vm.chats=listOf(
+   "Маршрут на выходные" to "Успеем вернуться до заката?",
+   "Верхняя Пышма" to "Добавь в маршрут музей техники",
+   "Озёра к северу от города" to "Где лучше остановиться на ночлег?",
+   "Список снаряжения" to "Составь короткий список для похода с ночёвкой"
+  ).mapIndexed{i,(title,preview)->ThreadData(title=title,lines=listOf(Line("user",preview)),projectId=atlas.id,time=atlas.created-i)}
+  vm.projectPage=null
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  save("Projects")
+  ui.onNodeWithContentDescription("Меню").performClick()
+  ui.onNodeWithText("Путеводитель по Уралу").assertIsDisplayed()
+  save("ProjectDrawer")
+  ui.onNodeWithText("Путеводитель по Уралу").performClick()
+  ui.onNodeWithText("Маршрут на выходные").assertIsDisplayed()
+  save("Project")
+  ui.onNodeWithText("Источники").performClick()
+  ui.waitUntil(10000){ui.onAllNodesWithText("Добавить").fetchSemanticsNodes().isNotEmpty()}
+  save("Sources")
+  ui.onNodeWithText("Чаты").performClick()
+  ui.onNodeWithText("Верхняя Пышма").assertIsDisplayed()
+ }
   ui.setContent { PocketTheme(vm.appearance){ Root(vm) } }
   ui.onNodeWithText("Мои проекты").assertIsDisplayed()
   save("Home")
@@ -556,6 +585,7 @@ class ScreensTest {
    vm.updateDraft("Первый")
    vm.newChat()
    check(vm.home==folder && vm.active.id!=first.id && vm.draft.isEmpty())
+  ui.onNodeWithText("Новый чат").performClick()
    vm.remove(first)
    check(vm.home==folder && file.readText()=="one")
    vm.newChat(null)

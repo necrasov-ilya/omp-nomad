@@ -158,7 +158,7 @@ class NavigationTest {
   ui.onNodeWithText("Название проекта").performTextInput("Карта")
   ui.onNodeWithText("Создать проект").performScrollTo().performClick()
   ui.onNodeWithContentDescription("Проекты").performClick()
-  ui.onNodeWithText("Новый проект").performClick()
+  ui.onNodeWithContentDescription("Новый проект").performClick()
   ui.onNodeWithText("Название проекта").performTextInput(" карта ")
   ui.onNodeWithText("Проект с таким названием уже есть").performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Создать проект").assertIsNotEnabled()

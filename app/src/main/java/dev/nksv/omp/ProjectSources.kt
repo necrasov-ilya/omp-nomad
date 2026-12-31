@@ -1,0 +1,136 @@
+package dev.nksv.omp
+
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+
+internal const val SourceFolder="pocket-sources"
+
+internal fun binarySourceIcon(extension:String)=when(extension.lowercase()){
+ "mp4","m4v","mov","mkv","webm","avi","3gp","mpeg"->R.drawable.ic_monitor_smartphone
+ "mp3","wav","aac","flac","m4a","ogg","opus"->R.drawable.ic_audio_lines
+ "zip","7z","rar","tar","gz","bz2","xz"->R.drawable.ic_archive
+ else->null
+}
+
+// This is a working tree. Both the directory and its entries can have been changed by OMP.
+internal fun sourceDirectory(root:File,create:Boolean=false):File?{
+ if(!Files.isDirectory(root.toPath(),NOFOLLOW_LINKS))return null
+ val dir=File(root,SourceFolder)
+ if(create)dir.mkdir()
+ return dir.takeIf{Files.isDirectory(it.toPath(),NOFOLLOW_LINKS)}
+}
+internal data class ProjectSource(val file:File,val size:Long,val modified:Long)
+internal fun projectSources(root:File):List<ProjectSource>{
+ val dir=sourceDirectory(root)?:return emptyList()
+ return dir.listFiles().orEmpty().filter{safeProjectEntry(root,it)}
+  .map{ProjectSource(it,it.length(),it.lastModified())}
+  .sortedWith(compareByDescending<ProjectSource>{it.modified}.thenBy{it.file.name})
+}
+internal fun removeSource(root:File,source:ProjectSource):Boolean{
+ val dir=sourceDirectory(root)?:return false
+ val f=source.file
+ return f.parentFile==dir&&safeProjectEntry(root,f)&&
+  source.modified==f.lastModified()&&source.size==f.length()&&f.delete()
+}
+
+// Keep the launcher at the root across navigation and activity recreation. Never infer
+// the target from the current chat, which can belong to a completely different project.
+@Composable internal fun rememberSourcePicker(vm:Pocket):(String)->Unit{
+ var owner by rememberSaveable{mutableStateOf<String?>(null)}
+ val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){files->
+  val id=owner
+  owner=null
+  if(id!=null)vm.importSources(id,files)
+ }
+ return {id->
+  if(vm.importing||vm.workspaceBusy(id))vm.toast(vm.ctx.getString(R.string.import_busy))
+  else try{
+   owner=id
+   picker.launch(arrayOf("*/*"))
+  }catch(_:ActivityNotFoundException){
+   owner=null
+   vm.toast(vm.ctx.getString(R.string.import_unavailable))
+  }
+ }
+}
+
+@Composable internal fun ProjectSources(vm:Pocket,project:Project,add:()->Unit){
+ val root=remember(project.id){File(vm.engine.workspace,project.id)}
+ var rows by remember(root){mutableStateOf<List<ProjectSource>?>(null)}
+ var remove by remember(root){mutableStateOf<ProjectSource?>(null)}
+ LaunchedEffect(root,vm.filesKey,vm.importing){
+  if(!vm.importing)rows=withContext(Dispatchers.IO){projectSources(root)}
+ }
+ val files=rows
+ Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+  when{
+   files==null||vm.importing->CircularProgressIndicator(color=Sky,strokeWidth=2.dp)
+   files.isEmpty()->Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=20.dp),
+    horizontalAlignment=Alignment.CenterHorizontally){
+    Box(Modifier.width(110.dp).height(51.dp),contentAlignment=Alignment.Center){
+     Box(Modifier.offset((-31).dp,4.dp).rotate(-10f).size(37.dp).pane(Surface2,12),contentAlignment=Alignment.Center){
+      Glyph(R.drawable.ic_image,Mint,19)
+     }
+     Box(Modifier.offset(31.dp,4.dp).rotate(10f).size(37.dp).pane(Surface2,12),contentAlignment=Alignment.Center){
+      Glyph(R.drawable.ic_file_text,Sky,19)
+     }
+     Box(Modifier.size(40.dp).pane(Panel,13),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_paperclip,Ink,21)}
+    }
+    Message("Источники проекта","Фото, видео и документы будут доступны во всех чатах проекта."){
+     Box(Modifier.padding(top=6.dp).background(Ink,CircleShape).clickable(role=Role.Button,onClick=touch(add))
+      .padding(horizontal=22.dp,vertical=13.dp)){
+      Text("Добавить",fontSize=15.sp,color=Ground,fontWeight=Medium)
+     }
+    }
+   }
+   else->LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(14.dp,8.dp)){
+    items(files,key={it.file.name}){source->
+     val file=source.file
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      ProjectRow(file.name,fileSize(source.size),modifier=Modifier.weight(1f),onClick={
+       vm.openFile(file.relativeTo(root).path,project)
+      },leading={
+       Box(Modifier.size(42.dp).pane(Surface2,13),contentAlignment=Alignment.Center){
+        Glyph(binarySourceIcon(file.extension)?:fileIcon(file.extension),Ink,19)
+       }
+      })
+      Round(R.drawable.ic_trash_2,"Удалить источник ${file.name}",Color.Transparent,Muted,48,17){remove=source}
+     }
+    }
+   }
+  }
+ }
+ remove?.let{source->
+  Confirm("Удалить источник?","Копия «${source.file.name}» исчезнет из всех чатов проекта. Оригинал останется на устройстве.",
+   "Удалить",{remove=null}){
+   remove=null
+   if(vm.importing||vm.workspaceBusy(project.id))vm.toast(vm.ctx.getString(R.string.import_busy))
+   else{
+    if(!removeSource(root,source))vm.toast("Источник изменился или недоступен")
+    vm.filesKey++
+   }
+  }
+ }
+}

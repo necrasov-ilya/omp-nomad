@@ -121,7 +121,7 @@ class Pocket(val ctx:Context){
   journalStep=step
   sheet=PocketSheet.Steps
  }
- var file by mutableStateOf<File?>(null)
+ internal var file by mutableStateOf<PreviewFile?>(null)
  var filesKey by mutableIntStateOf(0)
  var filtering by mutableStateOf(false)
  var filter by mutableStateOf("")
@@ -129,6 +129,9 @@ class Pocket(val ctx:Context){
  var projects by mutableStateOf(savedProjects(prefs.getString("projects",null)));private set
  var projectPage by mutableStateOf<String?>(null)
  var editingProject by mutableStateOf<Project?>(null)
+ internal var projectMic by mutableStateOf<String?>(null)
+ internal var fromProject by mutableStateOf(false)
+  private set
  val project get()=projects.find{it.id==active.projectId}
  var active by mutableStateOf(ThreadData())
  var draft by mutableStateOf("");private set
@@ -392,13 +395,17 @@ class Pocket(val ctx:Context){
   chats=(listOf(c)+chats.filter{it.id!=c.id}).sortedByDescending{it.time}
   scope.launch(disk){runCatching{ archive.put(c) }.onFailure{scope.launch{toast("Не удалось сохранить историю")}}}
  }
+ private fun archiveDraft(){
+  flushDraft()
+  if(active.lines.isEmpty()&&(draft.isNotBlank()||attachments.isNotEmpty()))
+   replace(active.copy(title=active.title.ifEmpty{"Черновик"},model=chosen,level=effort))
+ }
  fun open(t:ThreadData){
   if(importing&&active.id!=t.id){toast(ctx.getString(R.string.import_wait));return}
+  fromProject=false;projectMic=null
   if(active.id!=t.id){
    pendingFork=null
-   flushDraft()
-   if(active.lines.isEmpty()&&(draft.isNotBlank()||attachments.isNotEmpty()))
-    replace(active.copy(title=active.title.ifEmpty{"Черновик"},model=chosen,level=effort))
+   archiveDraft()
    val chat=chats.firstOrNull{it.id==t.id}?:t
    active=runs[t.id]?.reply?.let(chat::withReply)?:chat
    readDraft()
@@ -464,31 +471,52 @@ class Pocket(val ctx:Context){
   projects=list
   prefs.edit().putString("projects",JSONArray(list.map{it.asJson()}).toString()).apply()
  }
- fun saveProject(name:String){
+ internal fun openProject(id:String){
+  if(projects.none{it.id==id})return
+  if(active.projectId==id)archiveDraft()
+  projectPage=id;tab=Tabs.Projects;panel=PocketPanel.None;sheet=PocketSheet.None
+  fromProject=false;projectMic=null
+ }
+ internal fun openProjectChat(id:String,chat:ThreadData=ThreadData(projectId=id)):Boolean{
+  if(projects.none{it.id==id}||chat.projectId!=id)return false
+  if(importing){toast(ctx.getString(R.string.import_wait));return false}
+  open(chat)
+  fromProject=true
+  return true
+ }
+ internal fun toggleProjectPin(id:String){
+  saveProjects(projects.map{if(it.id==id)it.copy(pinned=!it.pinned) else it})
+ }
+ fun saveProject(name:String,icon:String=editingProject?.icon?:"folder",color:String=editingProject?.color?:"neutral"){
   val old=editingProject
   val title=name.trim()
   if(title.isEmpty())return
   if(projects.any{it.id!=old?.id&&it.name.equals(title,true)}){toast("Проект с таким названием уже есть");return}
-  val p=old?.copy(name=title)?:Project(title)
+  val p=if(old==null)Project(title,icon=icon,color=color)
+   else projects.find{it.id==old.id}?.copy(name=title,icon=icon,color=color)?:return
   if(old==null){
    if(importing){toast(ctx.getString(R.string.import_wait));return}
    if(!engine.folder(p.id).isDirectory){toast("Не удалось создать папку");return}
    saveProjects(listOf(p)+projects)
-   newChat(p.id)
+   openProject(p.id)
   }else saveProjects(projects.map{if(it.id==p.id)p else it})
   sheet=PocketSheet.None
  }
  fun removeProject(project:Project){
-  if(workspaceBusy(project.id)||importing){toast("Дождитесь завершения задания");return}
+  if(projects.none{it.id==project.id})return
+  if(workspaceBusy(project.id)||importing||forking||load?.isActive==true){toast("Дождитесь завершения задания");return}
   val owned=chats.filter{it.projectId==project.id}
   if(active.projectId==project.id)resetActive(null)
   chats=chats.filterNot{it.projectId==project.id}
-  saveProjects(projects-project)
-  projectPage=null
+  saveProjects(projects.filterNot{it.id==project.id})
+  if(projectPage==project.id)projectPage=null
+  if(editingProject?.id==project.id)editingProject=null
+  if(pendingFork?.source?.projectId==project.id)pendingFork=null
   owned.forEach(::deleteSession)
   deleteWorkspace(project.id)
  }
  private fun resetActive(projectId:String?){
+  fromProject=false;projectMic=null
   draftJob?.cancel();draftJob=null
   prefs.edit().storeDraft(active.id,"",emptyList()).apply()
   draft="";draftFiles=emptyList()
@@ -542,6 +570,19 @@ class Pocket(val ctx:Context){
   val room=AttachmentLimit-attachments.size
   if(room<=0){toast(ctx.getString(R.string.import_full,AttachmentLimit));return null}
   if(importBlocked){toast(ctx.getString(R.string.import_busy));return null}
+  return importDocuments(items,active.workspaceId,source=false)
+ }
+ internal fun importSources(id:String,items:List<Uri>){
+  if(items.isEmpty())return
+  scope.launch{
+   // Android may have restarted while the system picker was open.
+   load?.join()
+   if(projects.none{it.id==id})return@launch
+   if(importing||workspaceBusy(id)){toast(ctx.getString(R.string.import_busy));return@launch}
+   importDocuments(items,id,source=true)
+  }
+ }
+ private fun importDocuments(items:List<Uri>,workspaceId:String,source:Boolean):Job{
   val selected=items.distinct()
   val owner=active
   importing=true
@@ -551,17 +592,19 @@ class Pocket(val ctx:Context){
    try{
     // Copy sequentially. A failed item must not roll back the other files or their chips.
     for(uri in selected){
-     if(attachments.size>=AttachmentLimit)break
-     val item=try{withContext(Dispatchers.IO){importFile(owner.workspaceId,uri)}}
+     if(!source&&attachments.size>=AttachmentLimit)break
+     val item=try{withContext(Dispatchers.IO){importFile(workspaceId,uri,source)}}
      catch(e:CancellationException){throw e}
      catch(e:Exception){
       errors+=if(e is IllegalArgumentException||e is IllegalStateException)e.message.orEmpty() else ctx.getString(R.string.draft_file_denied)
       continue
      }
-     if(owner.id!=active.id)return@launch
      added+=item
-     attachments=attachments+item
      filesKey++
+     // Sources belong to a project, even when the current draft belongs to another workspace.
+     if(source)continue
+     if(owner.id!=active.id)return@launch
+     attachments=attachments+item
      if(added.size==1&&active.lines.isEmpty())replace(active.copy(title=active.title.ifBlank{"Файлы проекта"}))
     }
     val skipped=selected.size-added.size-errors.size
@@ -574,7 +617,7 @@ class Pocket(val ctx:Context){
    }finally{importing=false}
   }
  }
- private fun importFile(workspaceId:String,uri:Uri):Attachment{
+ private fun importFile(workspaceId:String,uri:Uri,source:Boolean):Attachment{
   val resolver=ctx.contentResolver
   val display=runCatching{
    resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}
@@ -582,20 +625,21 @@ class Pocket(val ctx:Context){
   val name=safeFile(display?:uri.lastPathSegment?.substringAfterLast('/')?:"file.txt")
   val mime=runCatching{resolver.getType(uri)}.getOrNull()
   val image=mime?.startsWith("image/")==true||((mime==null||mime=="application/octet-stream")&&name.substringAfterLast('.',"").lowercase() in imageExtensions)
-  val dir=engine.folder(workspaceId)
-  check(!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
+  val root=engine.folder(workspaceId)
+  val dir=if(source)sourceDirectory(root,create=true) else root
+  check(dir!=null&&!Files.isSymbolicLink(root.toPath())){ctx.getString(R.string.draft_folder_missing)}
   // Only expose a fully copied file to a running agent. Hard links never replace a target.
   val file=File.createTempFile("import-",".tmp",ctx.cacheDir)
   try{
    requireNotNull(resolver.openInputStream(uri)){ctx.getString(R.string.draft_file_open_error)}.use{src->
     Files.newOutputStream(file.toPath(),java.nio.file.StandardOpenOption.WRITE,java.nio.file.LinkOption.NOFOLLOW_LINKS).use{out->
      val buffer=ByteArray(64*1024)
-     var size=0
+     var size=0L
      while(true){
       val n=src.read(buffer)
       if(n<0)break
       size+=n
-      require(size<=MaxFileBytes){ctx.getString(R.string.draft_file_too_big,MaxFileMiB)}
+      if(!source)require(size<=MaxFileBytes){ctx.getString(R.string.draft_file_too_big,MaxFileMiB)}
       out.write(buffer,0,n)
      }
     }
@@ -603,7 +647,7 @@ class Pocket(val ctx:Context){
    var index=0
    while(true){
     val target=File(dir,if(index==0)name else "$index-$name")
-    check(!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
+    check(!Files.isSymbolicLink(root.toPath())&&!Files.isSymbolicLink(dir.toPath())){ctx.getString(R.string.draft_folder_missing)}
     try{
      Files.createLink(target.toPath(),file.toPath())
      return Attachment(target.name,image)
@@ -723,7 +767,7 @@ class Pocket(val ctx:Context){
   runs[chat.id]=run
   replace(chat);draft="";draftFiles=emptyList();saveDraft();goBottom++
   val access=Access(editing,approval,advancedTools,nativeMemory,search.resolve(model))
-  val options=features.optionsFor(chat.workspaceId,access.editing)
+  val options=features.optionsFor(chat.workspaceId,access.editing,chat.projectId?.let{File(engine.workspace,it)})
   val thinking=showThinking
   var state=Collector(row,thinking)
   var latest:Input?=null

@@ -71,6 +71,7 @@ import kotlin.math.*
 }
 @Composable fun Root(vm:Pocket){
  val pick=rememberImport(vm)
+ val addSources=rememberSourcePicker(vm)
  CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick){
  val drawer=rememberDrawerState(DrawerValue.Closed)
  val scope=rememberCoroutineScope()
@@ -82,10 +83,11 @@ import kotlin.math.*
  val dictate:()->Unit={keyboard?.hide();focus.clearFocus();vm.sheet=PocketSheet.Dictate}
  val importer:()->Unit={pick("*/*")}
  val visibleIme=WindowInsets.ime.getBottom(LocalDensity.current)>0
- BackHandler(vm.panel!=PocketPanel.None||vm.tab!=Tabs.Chat){
+ BackHandler(vm.panel!=PocketPanel.None||vm.tab!=Tabs.Chat||vm.fromProject){
   when{
    vm.panel!=PocketPanel.None->vm.panel=PocketPanel.None
    vm.tab==Tabs.Projects&&vm.projectPage!=null->vm.projectPage=null
+   vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId?.let(vm::openProject)
    else->vm.tab=Tabs.Chat
   }
  }
@@ -104,7 +106,7 @@ import kotlin.math.*
      panel==PocketPanel.Files->FilesPage(vm,importer)
      tab==Tabs.Providers->CompositionLocalProvider(LocalCompactUi provides false){Providers(vm,open)}
      tab==Tabs.Settings->Settings(vm,open)
-     tab==Tabs.Projects->Projects(vm,open)
+     tab==Tabs.Projects->Projects(vm,open,addSources)
      else->Chat(vm,open,dictate)
     }
     }

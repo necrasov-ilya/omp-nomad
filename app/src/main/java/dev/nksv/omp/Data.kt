@@ -180,10 +180,15 @@ data class Line(val who:String,val body:String="",val steps:List<Step> = emptyLi
   }
  }
 }
-data class Project(val name:String,val id:String=uuid()){
- fun asJson()=json("name" to name,"id" to id)
+data class Project(
+ val name:String,val id:String=uuid(),val pinned:Boolean=true,
+ val icon:String="folder",val color:String="neutral",val created:Long=System.currentTimeMillis()
+){
+ fun asJson()=json("name" to name,"id" to id,"pinned" to pinned,"icon" to icon,"color" to color,"created" to created)
  companion object{
-  fun read(j:JSONObject)=Project(j.getString("name"),UUID.fromString(j.getString("id")).toString())
+  // Existing projects have neither a creation date nor a pin preference.
+  fun read(j:JSONObject)=Project(j.getString("name"),UUID.fromString(j.getString("id")).toString(),
+   j.optBoolean("pinned",false),j.optString("icon","folder"),j.optString("color","neutral"),j.optLong("created",0))
  }
 }
 

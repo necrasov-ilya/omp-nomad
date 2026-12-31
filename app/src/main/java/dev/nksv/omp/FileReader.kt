@@ -19,19 +19,21 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
-internal fun Pocket.openFile(relative:String){
- val dir=home
+internal data class PreviewFile(val root:File,val entry:File,val projectId:String?)
+internal fun Pocket.openFile(relative:String,project:Project?=null){
+ if(project!=null&&projects.none{it.id==project.id})return
+ val dir=if(project!=null)engine.folder(project.id) else home
  if(workspaceBusy(dir.name)){toast("Дождитесь окончания работы с проектом");return}
- file=File(dir,relative)
+ file=PreviewFile(dir,File(dir,relative),project?.id)
  sheet=PocketSheet.File
 }
 
 @Composable fun FilePreview(vm:Pocket){
- val f=vm.file?:return
- val dir=vm.home
+ val (dir,f,projectId)=vm.file?:return
  val ctx=LocalContext.current
  val scope=rememberCoroutineScope()
  val close:()->Unit={vm.sheet=PocketSheet.None;vm.file=null}
+ val binary=if(projectId!=null)binarySourceIcon(f.extension) else null
  var doc by remember(f){mutableStateOf<ProjectDocument?>(null)}
  var error by remember(f){mutableStateOf<String?>(null)}
  var size by remember(f){mutableLongStateOf(0)}
@@ -50,7 +52,12 @@ internal fun Pocket.openFile(relative:String){
   // a fast read can finish, and cancel the read when its window is dismissed.
   LaunchedEffect(dir,f){
    try{
-    val (data,bytes)=withContext(Dispatchers.IO){readDocument(dir,f) to f.length()}
+    val (data,bytes)=withContext(Dispatchers.IO){
+     if(binary!=null){
+      check(safeProjectEntry(dir,f)){"Источник недоступен"}
+      null to f.length()
+     }else readDocument(dir,f) to f.length()
+    }
     doc=data;size=bytes
    }catch(e:CancellationException){throw e}
    catch(e:Exception){
@@ -60,7 +67,14 @@ internal fun Pocket.openFile(relative:String){
   }
   Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
    when(val content=doc){
-    null->if(error!=null)Message("Не удалось открыть файл",error!!) else CircularProgressIndicator(color=Sky)
+    null->when{
+     error!=null->Message("Не удалось открыть файл",error!!)
+     binary!=null->Column(horizontalAlignment=Alignment.CenterHorizontally){
+      Glyph(binary,Muted,36)
+      Message("Источник проекта","Чтобы открыть файл в другом приложении, сохраните копию.")
+     }
+     else->CircularProgressIndicator(color=Sky)
+    }
     ProjectDocument.Pdf->PdfReader(dir,f,Modifier.fillMaxSize())
     is ProjectDocument.Picture->PictureView(remember(content){content.bitmap.asImageBitmap()},f.name)
     is ProjectDocument.Book->BookView(content.blocks)
@@ -72,11 +86,12 @@ internal fun Pocket.openFile(relative:String){
    val path=f.relativeTo(dir).path
    val info=if(size>0)" · ${fileSize(size)}" else ""
    Text((f.extension.uppercase().ifEmpty{"Файл"})+info,Modifier.weight(1f),fontSize=13.sp,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
-   val attached=vm.attachments.any{it.name==path}
+   val attached=projectId==null&&vm.attachments.any{it.name==path}
    TextButton(onClick=touch{
+    if(projectId!=null&&!vm.openProjectChat(projectId))return@touch
     if(!attached)vm.updateDraft(vm.draft+if(vm.draft.isEmpty())"Изучи файл $path " else " $path ")
     close();vm.panel=PocketPanel.None;vm.tab=Tabs.Chat
-   }){Text(if(attached)"К сообщению" else "Упомянуть в чате",color=Sky)}
+   }){Text(if(projectId!=null)"Новый чат с файлом" else if(attached)"К сообщению" else "Упомянуть в чате",color=Sky)}
   }
  }
 }
