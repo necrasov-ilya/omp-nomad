@@ -2,6 +2,10 @@ package dev.nksv.omp
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import java.net.InetAddress
+import org.robolectric.shadows.ShadowNetwork
 import androidx.compose.runtime.snapshots.Snapshot
 import android.os.Looper
 import org.junit.Test
@@ -19,6 +23,42 @@ import org.json.JSONObject
 @Config(sdk=[35],application=PocketApp::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class RunServiceTest {
+ @Test fun networkChangesReachBackgroundTurnsAndCallbacksEndWithTheRun(){
+  val vm=Pocket(org.robolectric.RuntimeEnvironment.getApplication())
+  val manager=shadowOf(vm.ctx.getSystemService(ConnectivityManager::class.java))
+  val existing=manager.networkCallbacks.toSet()
+  val network=ShadowNetwork.newInstance(15)
+  fun link(address:String)=LinkProperties().apply{setDnsServers(listOf(InetAddress.getByName(address)))}
+  lateinit var callback:ConnectivityManager.NetworkCallback
+  lateinit var file:File
+  vm.engine.withRunHome{home->
+   callback=(manager.networkCallbacks-existing).single()
+   file=File(home.parentFile,"etc/resolv.conf")
+   callback.onLinkPropertiesChanged(network,link("192.0.2.1"))
+   check(file.readText()=="nameserver 192.0.2.1\n")
+   vm.background()
+   callback.onLinkPropertiesChanged(network,link("192.0.2.2"))
+   check(file.readText()=="nameserver 192.0.2.2\n")
+  }
+  check(manager.networkCallbacks==existing&&!file.exists())
+  callback.onLinkPropertiesChanged(network,link("192.0.2.3"))
+  check(!file.exists())
+  val failure=runCatching{vm.engine.withRunHome{error("abort")}}
+  check(failure.exceptionOrNull()?.message=="abort"&&manager.networkCallbacks==existing)
+ }
+
+ @Test fun freshInstallUsesNativeRetriesAndKeepsTheOptOut(){
+  val vm=Pocket(org.robolectric.RuntimeEnvironment.getApplication())
+  fun config():JSONObject{
+   AgentFeatures(vm.ctx).optionsFor(vm.active.workspaceId,false)(vm.ctx.cacheDir)
+   return JSONObject(File(vm.ctx.cacheDir,"pocket-features.yml").readText()).getJSONObject("retry")
+  }
+  val enabled=config()
+  check(enabled.getBoolean("enabled")&&enabled.getInt("maxRetries")==10&&!enabled.getBoolean("modelFallback"))
+  vm.features.update(vm.features.prefs.copy(retries=0))
+  check(!config().getBoolean("enabled"))
+ }
+
  @Test fun oneWakeLeaseCoversAllActiveTasksAndReleasesWhileWaiting(){
   val service=Robolectric.buildService(RunService::class.java).create()
   val vm=(service.get().application as PocketApp).vm

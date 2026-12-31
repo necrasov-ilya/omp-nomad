@@ -937,7 +937,7 @@ class Pocket(val ctx:Context){
          val reason=keys.values.fold(frame.optString("error","OMP не принял сообщение").take(300)){msg,key->msg.sanitize(key)}
          scope.launch{
           if(run.submitting===input)run.submitting=null
-          toast(reason)
+          toast(runErrorMessage(reason))
          }
         }
         return@run
@@ -981,7 +981,7 @@ class Pocket(val ctx:Context){
     run.pipe.endInput()
     val stopped=run.pipe.stopped.get()
     val line=state.line
-    val info=when{stopped->"Остановлено";err.isNotBlank()->err;else->state.failure}
+    val info=if(stopped)"Остановлено" else runErrorMessage(err.ifBlank{state.failure},line.steps.isNotEmpty())
     val result=line.copy(note=info,took=System.currentTimeMillis()-run.startedAt,
      steps=line.steps.map{if(it.phase=="run")it.copy(phase="interrupted")else it}).redact(keys.values)
     runs.remove(chat.id)

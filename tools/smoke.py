@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import struct
@@ -63,10 +64,19 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         self.server.requests+=1
         body=json.loads(self.rfile.read(int(self.headers['content-length'])))
+        done=body['messages'][-1].get('role')=='tool'
+        if done and not self.server.reset:
+            # Drop the connection after the approved write. OMP must retry only
+            # this provider call, with the original tool result still in context.
+            self.server.reset=body['messages']
+            self.connection.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack("ii",1,0))
+            self.close_connection=True
+            return
+        if self.server.reset:
+            self.server.recovered=body['messages']==self.server.reset
         self.send_response(200)
         self.send_header('Content-Type','text/event-stream')
         self.end_headers()
-        done=body['messages'][-1].get('role')=='tool'
         fn={'name':'write','arguments':json.dumps({'path':'hello.txt','content':'Hello world'})}
         delta={'role':'assistant','content':'Done'} if done else {
             'role':'assistant','tool_calls':[{'index':0,'id':'call_demo','type':'function','function':fn}]}
@@ -96,6 +106,8 @@ def run(temp,server):
           '--model','pocket-local/pocket-test','--no-tools','--tools','read,grep,glob,ask,write,edit,bash',
           '--approval-mode','always-ask']
     server.requests=0
+    server.reset=None
+    server.recovered=False
     proc=subprocess.Popen([*prefix,str(root/'usr/local/bin/omp'),*args],cwd=work,env=env,
                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     timer=threading.Timer(240,proc.kill)
@@ -104,6 +116,7 @@ def run(temp,server):
         proc.stdin.write(json.dumps(data)+'\n')
         proc.stdin.flush()
     approved=completed=False
+    writes=0
     try:
         for raw in proc.stdout:
             a=json.loads(raw)
@@ -118,6 +131,8 @@ def run(temp,server):
                 assert 'hello.txt' in a['title'] and 'Hello world' in a['title']
                 send({'type':'extension_ui_response','id':a['id'],'value':'Approve'})
                 approved=True
+            elif t=='tool_execution_start' and a['toolName']=='write':
+                writes+=1
             elif t=='prompt_result':
                 assert a['status']=='completed'
                 completed=True
@@ -126,10 +141,10 @@ def run(temp,server):
             elif t=='session_settled' and not proc.stdin.closed:
                 proc.stdin.close()
         assert proc.wait()==0 and approved and completed
-        assert server.requests==2,server.requests
+        assert server.requests==3 and server.recovered and writes==1,(server.requests,server.recovered,writes)
         assert (work/'hello.txt').read_text()=='Hello world'
         assert list(session.rglob('*.jsonl'))
-        print('OK: ARM64 OMP, provider, approval, file, session, exit')
+        print('OK: ARM64 OMP, approval, one write, provider reconnect, session, exit')
     finally:
         timer.cancel()
         if proc.poll() is None:
