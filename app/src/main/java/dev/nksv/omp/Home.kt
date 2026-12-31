@@ -69,14 +69,14 @@ import kotlin.math.*
   confirmButton={TextButton(ok){Text(action,color=Alarm)}},dismissButton={TextButton(cancel){Text("Отмена")}},containerColor=Panel)
 }
 @Composable fun Root(vm:Pocket){
- CompositionLocalProvider(LocalTouch provides vm.tactile){
+ val pick=rememberImport(vm)
+ CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick){
  val drawer=rememberDrawerState(DrawerValue.Closed)
  val scope=rememberCoroutineScope()
  val keyboard=LocalSoftwareKeyboardController.current
  val focus=LocalFocusManager.current
  val open:()->Unit={keyboard?.hide();focus.clearFocus();scope.launch{drawer.open()};Unit}
  val close:()->Unit={keyboard?.hide();focus.clearFocus();scope.launch{drawer.close()};Unit}
- val pick=rememberImport(vm)
  val systemVoice=rememberSystemVoice(vm)
  val dictate:()->Unit={keyboard?.hide();focus.clearFocus();vm.sheet=PocketSheet.Dictate}
  val importer:()->Unit={pick("*/*")}
@@ -125,7 +125,7 @@ import kotlin.math.*
   PocketSheet.ForgetMemory->Confirm("Очистить память OMP?","Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","Очистить",{vm.sheet=PocketSheet.None}){vm.clearMemory()}
   PocketSheet.Connection->ConnectionSheet(vm)
   PocketSheet.Runtime->RuntimeSheet(vm)
-  PocketSheet.Add->AddSheet(vm,pick)
+  PocketSheet.Add->Unit
   PocketSheet.Voice,PocketSheet.Dictate->VoiceSheet(vm,systemVoice)
   PocketSheet.Menu->ChatMenu(vm)
   PocketSheet.Rename->Rename(vm)

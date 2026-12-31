@@ -209,7 +209,7 @@ class ScreensTest {
   ui.onNodeWithText("Авто · Exa").assertIsDisplayed()
   ui.runOnIdle{vm.tab=Tabs.Chat;vm.chosen=account.key}
   ui.onNodeWithContentDescription("Поиск в интернете: Авто · ChatGPT").assertDoesNotExist()
-  ui.onNodeWithContentDescription("Добавить").performClick()
+  ui.onNodeWithContentDescription("Настройки").performClick()
   ui.onNodeWithText("Авто · ChatGPT").assertIsDisplayed()
   tap("Поиск в интернете")
   save("Search",true)
@@ -226,7 +226,6 @@ class ScreensTest {
    check(saved==SearchChoice(SearchService.Exa)&&saved.resolve(account)?.keyless==true)
    check(!vm.vault.has(SearchService.Exa.vaultId))
   }
-  ui.onNodeWithContentDescription("Добавить").performClick()
   tap("Поиск в интернете")
   tap("Выключен")
   ui.runOnIdle{check(vm.search.resolve(account)==null)}
@@ -572,7 +571,9 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Добавить").performClick()
   val first=ui.onNodeWithText("Фото").assertIsDisplayed().getUnclippedBoundsInRoot()
   val second=ui.onNodeWithText("Файлы").assertIsDisplayed().getUnclippedBoundsInRoot()
-  check(first.right<=second.left)
+  check(first.bottom<=second.top)
+  ui.onNodeWithText("Провайдеры").assertDoesNotExist()
+  ui.onNodeWithText("Поиск в интернете").assertDoesNotExist()
   save("Attachments",true)
   ui.onNodeWithText("Из проекта").performClick()
   ui.onNodeWithText("Файлы проекта").assertIsDisplayed()

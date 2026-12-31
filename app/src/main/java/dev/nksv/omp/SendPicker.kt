@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.*
@@ -23,12 +22,15 @@ import androidx.compose.ui.unit.*
 import kotlin.math.*
 
 @Composable internal fun InputButton(icon:Int,label:String,size:Int=20,bg:Color=Color.Transparent,
- tint:Color=Ink,onClick:()->Unit){
+ tint:Color=Ink,feedback:Pulse?=Pulse.Tick,onClick:()->Unit){
  val source=remember{MutableInteractionSource()}
  val pressed by source.collectIsPressedAsState()
  val scale=pressScale(pressed)
- Box(Modifier.size(48.dp).clickable(source,null,role=Role.Button,onClick=touch(onClick)),contentAlignment=Alignment.Center){
-  Box(Modifier.size(32.dp).graphicsLayer{scaleX=scale.value;scaleY=scale.value}.background(bg,CircleShape),
+ val pulse=rememberPulse()
+ Box(Modifier.size(48.dp).clickable(source,null,role=Role.Button){
+  feedback?.let(pulse);onClick()
+ },contentAlignment=Alignment.Center){
+  Box(Modifier.size(30.dp).graphicsLayer{scaleX=scale.value;scaleY=scale.value}.background(bg,CircleShape),
    contentAlignment=Alignment.Center){Glyph(icon,tint,size,label)}
  }
 }
@@ -36,13 +38,17 @@ import kotlin.math.*
 @Composable private fun pressScale(pressed:Boolean)=animateFloatAsState(
  if(pressed).86f else 1f,if(LocalMotion.current)spring(.78f,1050f) else snap(),label="press")
 
-internal class SendPicker {
- var origin=Offset.Zero
- var anchor by mutableStateOf<Offset?>(null)
- var selected by mutableStateOf<Delivery?>(null)
- fun clear(){anchor=null;selected=null}
+internal data class SendChoice(val mode:Delivery=Delivery.Steer,val effort:String?=null){
+ val label get()=effort?.let{levels.getValue(it)}?:mode.label
 }
-internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat layout")}
+
+internal fun sendChoices(running:Boolean,model:Model?):List<SendChoice>{
+ if(running)return Delivery.entries.map{SendChoice(it)}
+ val available=model?.efforts.orEmpty()
+ if(available.size<2)return emptyList()
+ // Some providers enumerate reasoning levels in descending or arbitrary order.
+ return levels.keys.filter{it in available}.map{SendChoice(effort=it)}
+}
 
 internal fun deliveryAt(x:Float,up:Float):Delivery?=when{
  x !in -210f..54f->null
@@ -51,12 +57,49 @@ internal fun deliveryAt(x:Float,up:Float):Delivery?=when{
  else->null
 }
 
-@Composable internal fun SendButton(run:LiveRun?,submit:(Delivery)->Unit){
+// One coordinate system for the drawing and the gesture. Keep both modes
+// reachable above an open keyboard; the origin is always the cancel target.
+internal class SendMenu(val anchor:Offset,roomDp:Float,val choices:List<SendChoice>){
+ val intelligence=choices[0].effort!=null
+ val title=if(intelligence)"Интеллект" else "Отправка"
+ val showTitle=intelligence&&roomDp>=42+32*(choices.size+.5f)
+ private val room=roomDp-if(showTitle)42f else 2f
+ private val firstLift:Float=minOf(if(intelligence)50f else 56f,room/(choices.size+.5f)).coerceAtLeast(32f)
+ val pitch:Float=minOf(firstLift,((room-firstLift)/(choices.size-.5f)).coerceAtLeast(1f))
+ // With a landscape IME the track can be shorter than a column of labels.
+ fun compact(fontScale:Float)=pitch<maxOf(24f,21f*fontScale)
+ fun lift(index:Int)=firstLift+pitch*index
+ fun hit(x:Float,up:Float):Int{
+  if(x !in -210f..54f||up<maxOf(24f,firstLift-pitch*.5f))return -1
+  val shift=(up-firstLift)/pitch
+  if(!intelligence)return deliveryAt(x,56f*(1+shift))?.ordinal?:-1
+  return shift.roundToInt().takeIf{it in choices.indices}?:-1
+ }
+}
+
+internal class SendPicker {
+ var origin=Offset.Zero
+ var menu by mutableStateOf<SendMenu?>(null)
+ var selected by mutableIntStateOf(-1)
+ fun clear(){menu=null;selected=-1}
+}
+internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat layout")}
+
+@Composable internal fun SendButton(run:LiveRun?,vm:Pocket?=null,submit:(Delivery)->Unit){
  val picker=LocalSendPicker.current
- val send by rememberUpdatedState(submit)
- val feedback=LocalHapticFeedback.current
- val haptics=LocalTouch.current
- fun tick(){if(haptics)feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)}
+ val model=vm?.current?.takeIf{it.source in vm.accounts}
+ val options=remember(run,model){sendChoices(run!=null,model)}
+ val pulse=rememberPulse()
+ val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+ val send by rememberUpdatedState<(SendChoice)->Unit>{choice->
+  if(vm!=null&&(vm.activeRun!==run||vm.sheet!=PocketSheet.None))return@rememberUpdatedState
+  if(choice.effort!=null){
+   if(vm==null||model==null||vm.activeBusy||vm.current!=model||choice.effort !in model.efforts)return@rememberUpdatedState
+   if(choice.effort!=vm.effort)vm.select(model,choice.effort)
+  }
+  pulse(Pulse.Send)
+  submit(choice.mode)
+ }
  var center by remember{mutableStateOf(Offset.Zero)}
  var down by remember{mutableStateOf(false)}
  val scale=pressScale(down)
@@ -65,38 +108,40 @@ internal fun deliveryAt(x:Float,up:Float):Delivery?=when{
  val classic=look.pack==ThemePack.GRAPHITE&&look.accent==Accent.AUTO&&!look.highContrast
  val circle=if(classic)Color(0xFF387AF1) else Blue
  val arrow=if(classic)Color.White else OnBlue
- // Pointer ownership stays with this control while the preview is painted above
- // the chat. A consumed tap, multi-touch, cancellation or release at X sends nothing.
- val gesture=Modifier.pointerInput(run,picker,haptics){
+ // The pointer stays captured by the button; a cancelled gesture must neither
+ // submit nor change the saved effort. Only a completed release commits it.
+ val gesture=Modifier.pointerInput(run,picker,options,pulse,rtl){
   awaitEachGesture{
    val first=awaitFirstDown()
    first.consume()
    down=true
    try{
-    if(run==null){
-     val up=waitForUpOrCancellation()?:return@awaitEachGesture
-     up.consume();tick();send(Delivery.Steer)
-     return@awaitEachGesture
-    }
     val tap=withTimeoutOrNull(260L){
-     val up=waitForUpOrCancellation()
-     if(up!=null){up.consume();tick();send(Delivery.Steer)}
+     while(true){
+      val change=awaitPointerEvent().changes.singleOrNull()?:break
+      if(change.id!=first.id||change.isConsumed||
+       change.position.x !in 0f..size.width.toFloat()||change.position.y !in 0f..size.height.toFloat())break
+      change.consume()
+      if(!change.pressed){send(SendChoice());break}
+     }
      true
     }
-    if(tap!=null)return@awaitEachGesture
-    picker.anchor=center-picker.origin
-    tick()
+    if(tap!=null||options.isEmpty())return@awaitEachGesture
+    val at=center-picker.origin
+    val menu=SendMenu(at,at.y/density,options)
+    picker.menu=menu
+    pulse(Pulse.Open)
     while(true){
      val change=awaitPointerEvent().changes.singleOrNull()?:break
-     if(change.id!=first.id||change.isConsumed)break
+     if(picker.menu!==menu||change.id!=first.id||change.isConsumed)break
      val offset=change.position-Offset(size.width/2f,size.height/2f)
-     val mode=deliveryAt(offset.x/density,-offset.y/density)
-     if(mode!=picker.selected){picker.selected=mode;tick()}
+     val index=menu.hit(if(rtl)-offset.x/density else offset.x/density,-offset.y/density)
      change.consume()
      if(!change.pressed){
-      if(mode!=null)send(mode)
+      if(index<0)pulse(Pulse.Cancel) else send(options[index])
       break
      }
+     if(index!=picker.selected){picker.selected=index;pulse(Pulse.Tick)}
     }
    }finally{
     down=false
@@ -108,51 +153,72 @@ internal fun deliveryAt(x:Float,up:Float):Delivery?=when{
   .semantics{
    role=Role.Button
    contentDescription=label
-   onClick(if(run==null)label else Delivery.Steer.label){send(Delivery.Steer);true}
-   if(run!=null)customActions=listOf(CustomAccessibilityAction(Delivery.Queue.label){send(Delivery.Queue);true})
+   onClick(if(run==null)label else Delivery.Steer.label){send(SendChoice());true}
+   customActions=options.filter{it.mode!=Delivery.Steer||it.effort!=null}.map{
+    val action=if(it.effort==null)it.label else "Отправить · "+it.label
+    CustomAccessibilityAction(action){send(it);true}
+   }
   }.onKeyEvent{
    if(it.key!=Key.Enter&&it.key!=Key.Spacebar)false
-   else {if(it.type==KeyEventType.KeyUp)send(if(run!=null&&it.isShiftPressed)Delivery.Queue else Delivery.Steer);true}
+   else {if(it.type==KeyEventType.KeyUp)send(SendChoice(if(run!=null&&it.isShiftPressed)Delivery.Queue else Delivery.Steer));true}
   }.focusable().then(gesture),contentAlignment=Alignment.Center){
-  Box(Modifier.size(32.dp).graphicsLayer{scaleX=scale.value;scaleY=scale.value}.background(circle,CircleShape),
-   contentAlignment=Alignment.Center){Glyph(R.drawable.ic_arrow_up,arrow,19)}
+  Box(Modifier.size(30.dp).graphicsLayer{scaleX=scale.value;scaleY=scale.value}.background(circle,CircleShape),
+   contentAlignment=Alignment.Center){Glyph(R.drawable.ic_arrow_up,arrow,17)}
  }
 }
 
 @Composable internal fun BoxScope.SendOverlay(picker:SendPicker){
- val at=picker.anchor?:return
+ val menu=picker.menu?:return
+ val at=menu.anchor
  val motion=LocalMotion.current
  val reveal=remember{Animatable(if(motion)0f else 1f)}
  LaunchedEffect(Unit){if(motion)reveal.animateTo(1f,spring(.93f,820f))}
  val ink=Ink
  val panel=Surface2
- val bg=Ground
  val accent=Blue
- Box(Modifier.matchParentSize().graphicsLayer{alpha=reveal.value.coerceIn(0f,1f)}
-  .background(bg.copy(alpha=.8f)).semantics{paneTitle="Отправка"}){
+ val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+ val pitch=menu.pitch.dp
+ val condensed=menu.compact(LocalDensity.current.fontScale)
+ val rail=minOf(40.dp,pitch)
+ BoxWithConstraints(Modifier.matchParentSize().graphicsLayer{alpha=reveal.value.coerceIn(0f,1f)}
+  .background(Ground.copy(alpha=.9f)).semantics{paneTitle=menu.title}){
+  val left=with(LocalDensity.current){at.x.toDp()}
+  val width=(if(rtl)maxWidth-left else left)+rail/2
+  val top=with(LocalDensity.current){at.y.toDp()}-menu.lift(menu.choices.lastIndex).dp
+  if(menu.showTitle)Text(menu.title,Modifier.align(Alignment.TopCenter).offset(y=top-rail/2-36.dp),
+   color=ink,fontWeight=Medium,fontSize=17.sp,maxLines=1)
   Canvas(Modifier.matchParentSize()){
-   val rail=44.dp.toPx()
-   val half=rail/2
-   drawRoundRect(panel,Offset(at.x-half,at.y-112.dp.toPx()-half),Size(rail,56.dp.toPx()+rail),CornerRadius(half))
-   drawCircle(panel,17.dp.toPx(),at)
-   val r=6.dp.toPx()
-   drawLine(ink,at-Offset(r,r),at+Offset(r,r),2.dp.toPx(),StrokeCap.Round)
-   drawLine(ink,at-Offset(-r,r),at+Offset(-r,r),2.dp.toPx(),StrokeCap.Round)
+   val half=rail.toPx()/2
+   drawRoundRect(panel,Offset(at.x-half,top.toPx()-half),
+    Size(rail.toPx(),pitch.toPx()*menu.choices.lastIndex+rail.toPx()),CornerRadius(half))
+   drawCircle(panel,15.dp.toPx(),at)
+   val r=5.dp.toPx()
+   drawLine(ink,at-Offset(r,r),at+Offset(r,r),1.7.dp.toPx(),StrokeCap.Round)
+   drawLine(ink,at-Offset(-r,r),at+Offset(-r,r),1.7.dp.toPx(),StrokeCap.Round)
   }
-  for(mode in Delivery.entries){
-   val active=picker.selected==mode
+  if(condensed){
+   val current=menu.choices.getOrNull(picker.selected)?.label?:menu.title
+   Text(current,Modifier.align(Alignment.CenterStart).width((width-rail-12.dp).coerceAtLeast(1.dp))
+    .padding(start=12.dp),fontSize=16.sp,lineHeight=21.sp,fontWeight=Medium,color=Sky,
+    maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.End)
+  }
+  for((i,choice) in menu.choices.withIndex()){
+   val active=picker.selected==i
    val level=animateFloatAsState(if(active)1f else 0f,if(motion)spring(.84f,880f) else snap(),label="selection")
-   val lift=if(mode==Delivery.Steer)56.dp else 112.dp
-   val width=with(LocalDensity.current){at.x.toDp()+22.dp}
-   Row(Modifier.offset{IntOffset(0,(at.y-lift.toPx()-24.dp.toPx()).roundToInt())}
-    .width(width).height(48.dp),verticalAlignment=Alignment.CenterVertically){
-    Text(mode.label,Modifier.weight(1f).padding(end=16.dp).graphicsLayer{
+   val lift=menu.lift(i).dp
+   Row(Modifier.offset{IntOffset(0,(at.y-lift.toPx()-pitch.toPx()/2).roundToInt())}
+    .width(width).height(pitch),verticalAlignment=Alignment.CenterVertically){
+    if(condensed)Spacer(Modifier.weight(1f))
+    else Text(choice.label,Modifier.weight(1f).padding(end=16.dp).graphicsLayer{
      translationX=(1-level.value)*(-4).dp.toPx()
-    },color=if(active)ink else Muted,fontWeight=if(active)Medium else null,
-     fontSize=18.sp,textAlign=TextAlign.End,maxLines=1,overflow=TextOverflow.Ellipsis)
-    Canvas(Modifier.size(44.dp)){
-     drawCircle(accent.copy(alpha=level.value*.24f),18.dp.toPx()*level.value)
-     drawCircle(if(active)accent else ink,(5+level.value*2).dp.toPx())
+    },color=if(active)Sky else Muted,fontWeight=if(active)Medium else null,
+     fontSize=if(menu.pitch<30)13.sp else 16.sp,textAlign=TextAlign.End,maxLines=1,overflow=TextOverflow.Ellipsis)
+    Box(Modifier.size(rail),contentAlignment=Alignment.Center){
+     Canvas(Modifier.matchParentSize()){
+      val radius=minOf(15.dp.toPx(),size.width*.42f)
+      drawCircle(if(active)accent else ink,4.dp.toPx()+(radius-4.dp.toPx())*level.value)
+     }
+     if(active&&menu.pitch>=22)Glyph(R.drawable.ic_arrow_up,OnBlue,minOf(17,(menu.pitch*.55f).toInt()))
     }
    }
   }

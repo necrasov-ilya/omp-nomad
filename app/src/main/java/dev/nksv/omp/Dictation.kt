@@ -160,9 +160,13 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  return voice to begin
 }
 
-@Composable internal fun VoiceBar(voice:Dictation,run:LiveRun?){
+@Composable internal fun VoiceBar(voice:Dictation,run:LiveRun?,vm:Pocket){
+ val pulse=rememberPulse()
+ LaunchedEffect(voice,voice.phase){
+  if(voice.phase==VoicePhase.Recording)pulse(Pulse.Record)
+ }
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-  InputButton(R.drawable.ic_x,stringResource(R.string.voice_stop),18,Panel,Ink,voice::cancel)
+  InputButton(R.drawable.ic_x,stringResource(R.string.voice_stop),17,Panel,Ink,Pulse.Cancel,voice::cancel)
   if(voice.phase==VoicePhase.Decoding){
    Text(stringResource(R.string.voice_processing),Modifier.weight(1f).padding(horizontal=8.dp)
     .semantics{liveRegion=LiveRegionMode.Polite},color=Muted,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -173,8 +177,8 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
    val label=stringResource(R.string.voice_recording,duration,"1:30")
    Waveform(voice.levels,Modifier.weight(1f).padding(horizontal=5.dp).height(36.dp).semantics{contentDescription=label})
    if(seconds>=VoiceSeconds-10)Text(duration,fontSize=12.sp,color=Alarm)
-   InputButton(R.drawable.ic_square,stringResource(R.string.voice_finish),14,Panel,Ink){voice.finish()}
-   SendButton(run){voice.finish(it)}
+   InputButton(R.drawable.ic_square,stringResource(R.string.voice_finish),13,Panel,Ink,Pulse.Stop){voice.finish()}
+   SendButton(run,vm){voice.finish(it)}
   }
  }
 }
