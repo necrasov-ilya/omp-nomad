@@ -33,7 +33,7 @@ def sources(path, assets):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(cache[name.replace('/', '_')], dest)
     subprocess.run([CARGO, 'generate-lockfile', '--offline'], cwd=path, check=True)
-    models = manifest['pack']['base']
+    models = '\n'.join(manifest['pack'][key]['url'].split('/resolve/')[0] for key in ('speech', 'vad'))
     notice = assets / 'notices/TinyASR.txt'
     notice.parent.mkdir(parents=True, exist_ok=True)
     notice.write_text(f'TinyASR\n{RUNTIME}/tree/{rev}\n{models}\n' +

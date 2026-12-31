@@ -65,6 +65,12 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
   }
  } }
  var installed by remember { mutableStateOf(false) }
+ var legacy by remember { mutableStateOf(false) }
+ suspend fun refreshPack() {
+  val state = withContext(Dispatchers.IO) { engine.installed() to engine.legacyPack() }
+  installed = state.first
+  legacy = state.second
+ }
  var stage by remember { mutableStateOf(VoiceStage.Checking) }
  var job by remember { mutableStateOf<Job?>(null) }
  var progress by remember { mutableIntStateOf(0) }
@@ -94,7 +100,7 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
     }
    } finally {
     if (isActive) {
-     installed = withContext(Dispatchers.IO) { engine.installed() }
+     refreshPack()
      stage = VoiceStage.Ready
     }
    }
@@ -102,7 +108,7 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
  }
 
  LaunchedEffect(engine) {
-  installed = withContext(Dispatchers.IO) { engine.installed() }
+  refreshPack()
   stage = VoiceStage.Ready
  }
  Sheet(vm, stringResource(R.string.voice_title), close) {
@@ -115,6 +121,7 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
     Column(Modifier.weight(1f)) {
      Text(stringResource(R.string.voice_local), color=Ink, fontWeight=Medium, fontSize=17.sp)
      if (installed) Text(stringResource(R.string.voice_installed), color=Mint, fontSize=13.sp)
+     else if (legacy) Text(stringResource(R.string.voice_upgrade), color=Muted, fontSize=13.sp)
     }
    }
    when (stage) {
@@ -140,7 +147,7 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
      }
      if (inChat) Item(R.drawable.ic_mic, stringResource(R.string.voice_system),
       stringResource(R.string.voice_system_hint), arrow=false, action=systemVoice)
-     else if (installed) Item(R.drawable.ic_trash_2, stringResource(R.string.voice_delete), tint=Alarm, arrow=false) { confirmRemove=true }
+     else if (installed || legacy) Item(R.drawable.ic_trash_2, stringResource(R.string.voice_delete), tint=Alarm, arrow=false) { confirmRemove=true }
     }
     VoiceStage.Downloading -> {
      Text(stringResource(R.string.voice_downloading, progress), color=Ink)

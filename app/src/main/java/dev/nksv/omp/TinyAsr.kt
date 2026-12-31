@@ -21,15 +21,15 @@ import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
 
 // SHA-256 and length refer to the uncompressed files consumed by the native library.
-internal data class TinyAsrFile(val name:String, val packed:Int, val bytes:Int, val sha256:String)
+internal data class TinyAsrFile(val name:String, val packed:Int, val bytes:Int, val sha256:String, val url:String = "")
 private val pack = JSONObject(BuildConfig.TINY_ASR_PACK)
 private fun model(key:String) = pack.getJSONObject(key).run {
-    TinyAsrFile(getString("name"), getInt("packed"), getInt("bytes"), getString("sha256"))
+    TinyAsrFile(getString("name"), getInt("packed"), getInt("bytes"), getString("sha256"), getString("url"))
 }
 private val speech = model("speech")
 private val activity = model("vad")
 private val models = listOf(speech, activity)
-private val source = "${pack.getString("base")}/resolve/${pack.getString("revision")}/models"
+
 
 internal class TinyAsrError(val messageId:Int, val status:Int = 0, cause:Throwable? = null)
     : IllegalStateException(cause)
@@ -49,6 +49,11 @@ internal class TinyAsr(
     }
 
     private val staging = File(dir.parentFile, "${dir.name}.part")
+
+    // 0.1.7 stored the stock model with exactly the same decompressed length.
+    // Keep it until both replacement files have passed verification.
+    fun legacyPack():Boolean = Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS) &&
+        Files.isRegularFile(File(dir, "en-ru-uk.tzf").toPath(), NOFOLLOW_LINKS)
 
     fun installed():Boolean = Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS) && files.all {
         val path = File(dir, it.name)
@@ -173,7 +178,7 @@ internal fun modelUrl(url:URL):URL {
 }
 
 private fun fetchModel(file:TinyAsrFile, read:(InputStream) -> Unit) {
-    var url = URL("$source/${file.name}.gz")
+    var url = URL(file.url)
     repeat(5) {
         val connection = modelUrl(url).openConnection() as HttpsURLConnection
         try {

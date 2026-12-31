@@ -559,7 +559,7 @@ class ScreensTest {
   mic.assertIsDisplayed().performClick()
   val download=ui.activity.getString(R.string.voice_size,TinyAsr.downloadMb)
   ui.waitUntil(10000){ui.onAllNodesWithText(download).fetchSemanticsNodes().isNotEmpty()}
-  ui.onNodeWithText("TinyASR от Telegram").assertIsDisplayed()
+  ui.onNodeWithText("TinyASR RU-IT").assertIsDisplayed()
   ui.onNodeWithText("Диктовать через Android").performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Русский").performClick().assertIsSelected()
   ui.onNodeWithText(download).assertIsDisplayed()
