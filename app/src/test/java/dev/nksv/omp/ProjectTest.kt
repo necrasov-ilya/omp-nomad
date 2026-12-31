@@ -1,6 +1,7 @@
 package dev.nksv.omp
 
 import android.net.Uri
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -11,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -79,7 +81,12 @@ class ProjectTest{
   val missing=File(vm.ctx.cacheDir,"missing.txt")
   fun load(vararg files:File){
    ui.runOnIdle{vm.importSources(project.id,files.map(Uri::fromFile))}
-   ui.waitUntil(10000){!vm.importing}
+   // There is no Compose root in this test to drain the main looper
+   // when the copy resumes on Main after each file.
+   ui.waitUntil(10000){
+    shadowOf(Looper.getMainLooper()).idle()
+    !vm.importing
+   }
   }
   load(video,missing,doc,video)
   doc.writeText("Другая")

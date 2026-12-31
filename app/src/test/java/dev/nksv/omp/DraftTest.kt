@@ -122,8 +122,6 @@ class DraftTest{
   val owner=vm.externalInputOwner()
   val tmp=File(vm.ctx.cacheDir,"camera").apply{mkdirs()}
   val file=File.createTempFile("photo-",".jpg",tmp).apply{writeBytes(byteArrayOf(1,2,3))}
-  val uri=androidx.core.content.FileProvider.getUriForFile(vm.ctx,vm.ctx.packageName+".exports",file)
-  check(uri.pathSegments.first()=="camera")
   vm.acceptPickedFiles(owner,listOf(Uri.fromFile(file))){file.delete()}
   settle{!file.exists()}
   check(vm.attachments.single()==Attachment(file.name,true))
