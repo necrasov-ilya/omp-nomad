@@ -350,12 +350,14 @@ class Pocket(val ctx:Context){
   saveDraft()
   return active.id
  }
- internal fun acceptPickedFiles(chatId:String?,files:List<Uri>){
-  if(files.isEmpty())return
+ internal fun acceptPickedFiles(chatId:String?,files:List<Uri>,finish:()->Unit={}){
+  if(files.isEmpty()){finish();return}
   scope.launch{
-   load?.join()
-   if(active.id==chatId)attach(files)
-   else toast(ctx.getString(R.string.import_chat_changed))
+   try{
+    load?.join()
+    if(active.id==chatId)startAttachmentImport(files)?.join()
+    else toast(ctx.getString(R.string.import_chat_changed))
+   }finally{finish()}
   }
  }
  internal fun acceptSystemVoice(chatId:String,text:String){
@@ -534,15 +536,16 @@ class Pocket(val ctx:Context){
   }
  }
  fun attach(uri:Uri)=attach(listOf(uri))
- fun attach(items:List<Uri>){
-  if(items.isEmpty()||importing)return
+ fun attach(items:List<Uri>){startAttachmentImport(items)}
+ private fun startAttachmentImport(items:List<Uri>):Job?{
+  if(items.isEmpty()||importing)return null
   val room=AttachmentLimit-attachments.size
-  if(room<=0){toast(ctx.getString(R.string.import_full,AttachmentLimit));return}
-  if(importBlocked){toast(ctx.getString(R.string.import_busy));return}
+  if(room<=0){toast(ctx.getString(R.string.import_full,AttachmentLimit));return null}
+  if(importBlocked){toast(ctx.getString(R.string.import_busy));return null}
   val selected=items.distinct()
   val owner=active
   importing=true
-  scope.launch{
+  return scope.launch{
    val added=mutableListOf<Attachment>()
    val errors=mutableListOf<String>()
    try{

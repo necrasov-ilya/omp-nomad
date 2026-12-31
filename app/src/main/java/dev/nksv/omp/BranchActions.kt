@@ -64,7 +64,7 @@ import androidx.compose.ui.unit.*
    },color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
    Glyph(R.drawable.ic_chevron_right,Quiet,14)
   }
-  if(expanded)ActionBubble("Ветки",close={expanded=false}){
+  ActionBubble("Ветки",close={expanded=false},visible=expanded){
    targets.forEachIndexed{index,t->
     BubbleAction(R.drawable.ic_git_branch,"${index+1}. ${t.pretty}"){expanded=false;vm.open(t)}
    }

@@ -55,7 +55,7 @@ import kotlin.math.*
     Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Ink,48,20){vm.newChat()}
     Box{
      Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent,Ink,48,19){vm.sheet=PocketSheet.Menu}
-     if(vm.sheet==PocketSheet.Menu)ChatMenu(vm)
+     ChatMenu(vm)
     }
    }
   }
@@ -195,7 +195,7 @@ fun summary(s:Step):String{
  val ctx=LocalContext.current
  val chat=vm.active
  val close={vm.sheet=PocketSheet.None}
- ActionBubble("Действия чата",end=true,close=close){
+ ActionBubble("Действия чата",end=true,close=close,visible=vm.sheet==PocketSheet.Menu){
   BubbleAction(R.drawable.ic_folder_open,"Файлы проекта"){close();vm.panel=PocketPanel.Files}
   if(chat.lines.isNotEmpty()){
    BubbleAction(R.drawable.ic_search,"Найти в чате"){close();vm.filtering=true}

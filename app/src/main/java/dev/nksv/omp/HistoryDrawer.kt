@@ -174,7 +174,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
     vm.runs[chat.id]?.let{RunIndicator(it)}
    }
   }
-  if(menu)ActionBubble(actions,close={setMenu(null)}){
+  ActionBubble(actions,close={setMenu(null)},visible=menu){
    val time=remember(chat.time){android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(chat.time))}
    Text(time,fontSize=13.sp,color=Muted,modifier=Modifier.padding(start=14.dp,top=9.dp,bottom=4.dp))
    ManageChat(vm,chat,{setMenu(null)},{rename=true}){

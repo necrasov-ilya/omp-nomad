@@ -154,7 +154,7 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
     InputButton(R.drawable.ic_plus,stringResource(if(full)R.string.add_full_access else R.string.add_action),
      20,tint=if(full)Alarm else Ink,feedback=Pulse.Open){vm.sheet=PocketSheet.Add}
     if(full)Glyph(R.drawable.ic_alert_triangle,Alarm,11,mod=Modifier.offset(x=8.dp,y=(-8).dp))
-    if(vm.sheet==PocketSheet.Add)AddBubble(vm)
+    AddBubble(vm)
    }
    if(brief)Spacer(Modifier.weight(1f))
    else ModelControls(picker.model,level,Modifier.weight(1f),run==null,{vm.pickModels()},{picker.open=true})
