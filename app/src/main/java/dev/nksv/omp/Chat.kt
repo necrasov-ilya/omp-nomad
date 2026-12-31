@@ -157,7 +157,7 @@ private val chatHeaderHeight=60.dp
  val ctx=LocalContext.current
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
   if(row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking})ThoughtChain(vm,row,running)
-  if(row.body.isNotBlank())Markdown(row.body,running){vm.openFile(it)}
+  if(row.body.isNotBlank())Markdown(row.body,running,row.interruptedTurn){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
@@ -203,9 +203,9 @@ fun summary(s:Step):String{
   SelectionContainer{StreamText(remember(text){AnnotatedString(text)},running,Ink,13.sp,20.sp,Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp),Mono)}
  }
 }
-@Composable internal fun Markdown(s:String,running:Boolean,open:(String)->Unit){
+@Composable internal fun Markdown(s:String,running:Boolean,interrupted:Boolean=false,open:(String)->Unit){
  val parts=remember(s){replyBlocks(s)}
- parts.forEachIndexed{i,part->ReplyPart(part,running&&i==parts.lastIndex,open)}
+ parts.forEachIndexed{i,part->ReplyPart(part,running&&i==parts.lastIndex,open,interrupted)}
 }
 
 @Composable internal fun MarkdownDocument(text:String){
@@ -215,12 +215,18 @@ fun summary(s:Step):String{
  }
 }
 
-@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,open:((String)->Unit)?){
+@Composable private fun ReplyPart(part:ReplyBlock,live:Boolean,open:((String)->Unit)?,interrupted:Boolean=false){
  when(part){
   is ReplyBlock.Fence->{
    val figure=part.figureKind(inChat=open!=null)
    val math=part.language.equals("math",true)||part.language.equals("latex",true)
    val chart=part.language.equals("chart",true)
+   // A restored checkpoint can end halfway through a document or at the very
+   // widget that caused the process to exit. Never replay that code on startup.
+   if(interrupted&&(figure!=null||chart)){
+    InterruptedFigure(part.source)
+    return
+   }
    val data=if(chart&&part.closed)remember(part.source){readChart(part.source)} else null
    when{
     live&&!part.closed&&(figure!=null||math||chart)->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){

@@ -24,7 +24,6 @@ import kotlinx.coroutines.withContext
 
 @Composable internal fun Figure(title:String,source:String,expandLabel:String,full:Boolean,expand:(Boolean)->Unit,
  inline:@Composable ()->Unit,viewer:@Composable ColumnScope.()->Unit){
- val ctx=LocalContext.current
  var code by remember(source){mutableStateOf(false)}
  Column(Modifier.fillMaxWidth().pane(Panel,18).then(if(full||code)Modifier.clearAndSetSemantics{} else Modifier)){
   Row(Modifier.fillMaxWidth().padding(start=14.dp,end=3.dp),verticalAlignment=Alignment.CenterVertically){
@@ -37,9 +36,20 @@ import kotlinx.coroutines.withContext
  if(full)ReaderWindow(title,{expand(false)},{
   Round(R.drawable.ic_code_xml,"Показать исходник"){code=true}
  },viewer)
- if(code)ReaderWindow("Исходник",{code=false},{
+ if(code)FigureSource(source){code=false}
+}
+
+@Composable private fun FigureSource(source:String,close:()->Unit){
+ val ctx=LocalContext.current
+ ReaderWindow("Исходник",close,{
   if(source.length<=figureSourceLimit)Round(R.drawable.ic_copy,"Скопировать исходник"){copy(ctx,source)}
  }){SourceText(source,true)}
+}
+
+@Composable internal fun InterruptedFigure(source:String){
+ var show by remember(source){mutableStateOf(false)}
+ Group{Item(R.drawable.ic_code_xml,"Исходник визуализации"){show=true}}
+ if(show)FigureSource(source){show=false}
 }
 
 internal val LocalFiguresVisible=compositionLocalOf{true}
@@ -57,16 +67,20 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
   val installed=remember{runCatching{WebView.getCurrentWebViewPackage()!=null}.getOrDefault(false)}
   val supported=remember{installed&&runCatching{supportsFigures()}.getOrDefault(false)}
   val panel=Panel;val ink=Ink;val accent=Sky
-  val page=if(installed&&(seen||full))key(panel,ink,accent){
-   produceState<FigurePage?>(null){
-    value=withContext(Dispatchers.Default){
-     figurePage(source,supported,ink.toArgb(),panel.toArgb(),accent.toArgb(),panel.luminance()<.5f,kind==FigureKind.Svg)
-    }
-   }.value
-  }else null
-  val session=if(page is FigurePage.Document&&foreground&&LocalFiguresVisible.current&&(visible||full))remember(page,generation){
-   FigureSession(page,supported){if(!full)height=it}
-  }else null
+  // Keep the effect and remember slots stable while the first layout and the
+  // asynchronous parser transition the card from placeholder to a live WebView.
+  val prepare=installed&&(seen||full)
+  val pageState=produceState<FigurePage?>(null,prepare,panel,ink,accent){
+   value=null
+   if(prepare)value=withContext(Dispatchers.Default){
+    figurePage(source,supported,ink.toArgb(),panel.toArgb(),accent.toArgb(),panel.luminance()<.5f,kind==FigureKind.Svg)
+   }
+  }
+  val page=pageState.value
+  val canMount=LocalFiguresVisible.current&&foreground&&(visible||full)
+  val session=remember(page,generation,canMount){
+   if(page is FigurePage.Document&&canMount)FigureSession(page,supported){if(!full)height=it} else null
+  }
   val current by rememberUpdatedState(session)
   DisposableEffect(lifecycle){
    val observer=LifecycleEventObserver{_,event->
@@ -85,7 +99,7 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
    page==FigurePage.DrawOnStart->"Для запуска JavaScript обновите Android System WebView."
    else->session?.error
   }
-  if(session!=null&&problem==null)DisposableEffect(session){onDispose{session.close()}}
+  DisposableEffect(session,problem){onDispose{session?.close()}}
   @Composable fun display(modifier:Modifier){
    Box(modifier,contentAlignment=Alignment.Center){
     when{

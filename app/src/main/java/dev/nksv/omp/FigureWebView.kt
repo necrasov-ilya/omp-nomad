@@ -90,7 +90,12 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     if(request.isForMainFrame)error="Не удалось открыть виджет."
    }
    override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean{
-    if(error==null)error="WebView завершил работу."
+    // A renderer can die between frames, including while the activity is paused.
+    // Drop its unusable view immediately rather than waiting for recomposition.
+    if(view===web){
+     if(error==null)error="WebView завершил работу."
+     close()
+    }
     return true
    }
   }
