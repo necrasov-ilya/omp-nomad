@@ -2,6 +2,7 @@ package dev.nksv.omp
 
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -38,30 +39,51 @@ internal class NewTurn(val user:String,val reply:String,val first:Boolean,val mo
  val initial=remember(chat.id){chat.lines.size}
  val motion=LocalLook.current.motion
  val reply=chat.lines.lastOrNull()
+ val run=vm.activeRun
+ val projectSend=remember(chat.id,reply?.id){reply!=null&&run?.enteringReply==reply.id}
+ if(projectSend&&run?.enteringReply!=null)SideEffect{run.enteringReply=null}
  val turn=remember(chat.id,reply?.id){
   val user=chat.lines.getOrNull(chat.lines.lastIndex-1)
-  if(motion!=Motion.OFF&&chat.lines.size>initial&&vm.activeBusy&&user?.who=="user"&&reply?.who=="agent")
+  if(motion!=Motion.OFF&&(chat.lines.size>initial||projectSend)&&run!=null&&user?.who=="user"&&reply?.who=="agent")
    NewTurn(user.id,reply.id,chat.lines.size==2,motion)
   else null
  }?:return null
  var done by remember(turn){mutableStateOf(false)}
  LaunchedEffect(turn,motion){
-  if(motion==turn.motion)turn.clock.animateTo(1f,tween(if(motion==Motion.FULL)370 else 120,easing=LinearEasing))
+  if(motion==turn.motion)turn.clock.animateTo(1f,tween(
+   durationMillis=if(motion==Motion.FULL)420 else 120,
+   delayMillis=if(projectSend&&motion==Motion.FULL)105 else 0,easing=LinearEasing))
   done=true
  }
  return turn.takeUnless{done||motion!=turn.motion}
 }
 
+private val sendEasing=CubicBezierEasing(.2f,.72f,.15f,1f)
+
 internal fun Modifier.enterTurn(turn:NewTurn?,rise:Dp=6.dp,bubble:Boolean=false):Modifier{
  if(turn==null)return this
  return graphicsLayer{
   val time=turn.clock.value
-  val phase=if(bubble)time/.68f else (time-.36f)/.64f
-  val progress=LinearOutSlowInEasing.transform(phase.coerceIn(0f,1f))
-  alpha=progress
-  if(turn.motion==Motion.FULL){
+  if(turn.motion!=Motion.FULL){
+   alpha=time
+   return@graphicsLayer
+  }
+  // Release the bubble from the editor, then bring in the response.
+  // Read frame time only in the layer. The list and text keep their final size.
+  if(bubble){
+   val progress=sendEasing.transform(((time-.10f)/.79f).coerceIn(0f,1f))
+   val remaining=1f-progress
+   val travel=if(turn.first)(rise.toPx()-size.height).coerceAtLeast(48.dp.toPx()) else rise.toPx()
+   alpha=(progress*1.65f).coerceAtMost(1f)
+   transformOrigin=TransformOrigin(1f,1f)
+   scaleX=1f-.085f*remaining
+   scaleY=scaleX
+   translationX=-22.dp.toPx()*remaining
+   translationY=travel*remaining
+  }else{
+   val progress=LinearOutSlowInEasing.transform(((time-.46f)/.54f).coerceIn(0f,1f))
+   alpha=progress
    translationY=rise.toPx()*(1f-progress)
-   if(bubble)translationX=-18.dp.toPx()*(1f-progress)
   }
  }
 }
@@ -152,7 +174,7 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
  val children=remember(vm.chats,chat.id){vm.chats.filter{it.parentId==chat.id}.groupBy{it.forkAt}}
  val parents=remember(vm.chats,chat.parentId){vm.chats.filter{it.id==chat.parentId}}
  val list=rememberLazyListState(if(term.isEmpty())rows.size else 0)
- val rise=remember(turn){if(turn?.first==true)(height-42.dp).coerceAtLeast(0.dp) else 18.dp}
+ val rise=remember(turn){if(turn?.first==true)height else 72.dp}
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
  val smooth=motion==Motion.FULL

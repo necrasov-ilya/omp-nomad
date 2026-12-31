@@ -57,15 +57,26 @@ fun safeProjectEntry(dir:File,f:File):Boolean=runCatching{
 }.getOrDefault(false)
 fun projectEntries(dir:File):List<File>{
  if(Files.isSymbolicLink(dir.toPath()))return emptyList()
+ // Every path has the same root. Sorting full paths avoids recomputing relative paths at each comparison.
  return dir.walkTopDown().maxDepth(18).onEnter{!Files.isSymbolicLink(it.toPath())&&it.name!=".git"&&it.name!="node_modules"}
-  .filter{Files.isRegularFile(it.toPath(),NOFOLLOW_LINKS)}.take(600).sortedBy{it.relativeTo(dir).path}.toList()
+  .filter{Files.isRegularFile(it.toPath(),NOFOLLOW_LINKS)}.take(600).sortedBy{it.path}.toList()
 }
 fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" КБ";else->"%.1f МБ".format(n/1048576.0)}
+private data class ProjectFileRow(val key:String,val relative:File,val detail:String)
+
 @Composable fun FilesPage(vm:Pocket,importer:()->Unit){
  var q by remember{mutableStateOf("")}
- val home=vm.home
- var rows by remember(home){mutableStateOf<List<File>?>(null)}
- LaunchedEffect(home,vm.filesKey){rows=withContext(Dispatchers.IO){projectEntries(home)}}
+ val workspace=vm.active.workspaceId
+ var rows by remember(workspace){mutableStateOf<List<ProjectFileRow>?>(null)}
+ LaunchedEffect(workspace,vm.filesKey){
+  rows=withContext(Dispatchers.IO){
+   val home=vm.engine.folder(workspace)
+   projectEntries(home).map{file->
+    val path=file.relativeTo(home)
+    ProjectFileRow(file.path,path,listOfNotNull(path.parent,fileSize(file.length())).joinToString("  ·  "))
+   }
+  }
+ }
  Column(Modifier.fillMaxSize()){
   Head("Файлы проекта",onBack={vm.panel=PocketPanel.None}){Round(R.drawable.ic_plus,"Добавить файл",onTap=importer)}
   Column(Modifier.padding(horizontal=18.dp)){
@@ -74,7 +85,10 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
      Text(vm.project?.name?:vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
      Round(R.drawable.ic_refresh_cw,"Обновить список",Color.Transparent,Muted,40,18){vm.filesKey++}
     }
-    val files=rows?.filter{it.relativeTo(home).path.contains(q.trim(),true)}
+    val term=q.trim()
+    val files=remember(rows,term){
+     if(term.isEmpty())rows else rows?.filter{it.relative.path.contains(term,true)}
+    }
     when{
      files==null->CircularProgressIndicator(color=Sky)
      files.isEmpty()&&q.isNotBlank()->Message("Ничего не найдено")
@@ -82,9 +96,9 @@ fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" 
       Message("Пока нет файлов")
      }
      else->LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
-      items(files,key={it.path}){file->
-       val path=file.relativeTo(home)
-       Group{Item(fileIcon(file.extension),file.name,listOf(path.parent,fileSize(file.length())).filterNotNull().joinToString("  ·  ")){
+      items(files,key={it.key}){file->
+       val path=file.relative
+       Group{Item(fileIcon(path.extension),path.name,file.detail){
         vm.openFile(path.path)
        }}
       }

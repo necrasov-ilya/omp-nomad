@@ -128,6 +128,11 @@ strong{font-weight:600}.heading{font-size:1.1875rem}code,.source{font:.875rem/1.
 @Composable private fun MathView(source:String,parts:MathParts,text:AnnotatedString,block:Boolean){
  val ink=Ink;val accent=Sky;val panel=Panel;val font=LocalLook.current.font
  val size=with(LocalDensity.current){15.sp.toDp().value}
+ if(!LocalWebContentReady.current){
+  val preview=if(block)remember(source){AnnotatedString(source)} else linkedText(source,true)
+  StreamText(preview,false,Ink,15.sp,22.sp)
+  return
+ }
  var failed by remember(source){mutableStateOf(WebView.getCurrentWebViewPackage()==null)}
  val page=remember(parts,text,ink,accent,panel,font,size){mathPage(parts,text,ink,accent,panel,font,size)}
  if(page==null||failed){
