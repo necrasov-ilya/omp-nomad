@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -144,7 +145,7 @@ internal fun removeSource(root:File,source:ProjectSource):Boolean{
      Box(Modifier.size(40.dp).pane(Panel,13),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_paperclip,Ink,21)}
     }
     Message("Источники проекта","Фото, видео, документы и заметки доступны во всех чатах проекта."){
-     Box(Modifier.padding(top=6.dp).background(Ink,CircleShape).clickable(role=Role.Button,onClick=touch(add))
+     Box(Modifier.padding(top=6.dp).clip(CircleShape).background(Ink).clickable(role=Role.Button,onClick=touch(add))
       .heightIn(min=48.dp).padding(horizontal=22.dp,vertical=12.dp),contentAlignment=Alignment.Center){
       Text("Добавить",fontSize=15.sp,color=Ground,fontWeight=Medium)
      }

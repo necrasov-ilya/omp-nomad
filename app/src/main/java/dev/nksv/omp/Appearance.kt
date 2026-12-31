@@ -44,8 +44,8 @@ private val tileShape=RoundedCornerShape(14.dp)
     Glyph(R.drawable.ic_rotate_ccw,if(look==DefaultLook)Quiet.copy(.45f) else Ink,21,"Сбросить оформление")
    }
   }
-  if(pin)ChatSample(sampleScale)
   val corner=(22*LocalLook.current.corners.factor).dp
+  if(pin)ChatSample(sampleScale,corner+2.dp)
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=corner,topEnd=corner))
    .background(Panel)){
    ProvideTextStyle(LocalTextStyle.current.copy(fontFamily=FontFamily.Default,letterSpacing=0.sp)){
@@ -84,7 +84,6 @@ private val tileShape=RoundedCornerShape(14.dp)
  val density=LocalDensity.current
  val label=if(density.fontScale>1.45f)13.sp else 14.sp
  val tab=Bubble
- val radius=LocalLook.current.corners.factor
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=10.dp).padding(top=5.dp)){
   val viewport=maxWidth
   val cell=with(density){label.toDp()}*4
@@ -97,34 +96,35 @@ private val tileShape=RoundedCornerShape(14.dp)
    }
    Modifier.horizontalScroll(scroll).width(cell*tabs.size)
   }
-  Row(track.selectableGroup().drawBehind{
-   val step=size.width/tabs.size
-   val slot=pager.currentPage+pager.currentPageOffsetFraction
-   val x=if(layoutDirection==LayoutDirection.Rtl)size.width-(slot+.5f)*step else (slot+.5f)*step
-   val pad=3.dp.toPx()
-   drawRoundRect(tab,Offset(x-step/2+pad,pad),Size(step-2*pad,size.height-2*pad),CornerRadius(21.dp.toPx()*radius))
-  }){
+  Row(track.selectableGroup()){
    tabs.forEachIndexed{i,title->
     val selected=pager.currentPage==i
-    Box(Modifier.weight(1f).heightIn(min=48.dp).clip(rounded(22)).selectable(selected,role=Role.Tab,onClick=touch{
+    SelectableCell(selected,Modifier.weight(1f).heightIn(min=48.dp),Modifier.fillMaxWidth().padding(3.dp).heightIn(min=42.dp),
+     rounded(21),role=Role.Tab,onClick={
      scope.launch{if(motion==Motion.FULL)pager.animateScrollToPage(i) else pager.scrollToPage(i)}
-    }).padding(vertical=10.dp),contentAlignment=Alignment.Center){
-     Text(title,color=if(selected)Sky else Muted,fontWeight=if(selected)Bold else Medium,fontSize=label,lineHeight=20.sp,textAlign=TextAlign.Center)
+    }){
+     // Keep the fill and press ink inside the very same measured tab outline.
+     Spacer(Modifier.matchParentSize().drawBehind{
+      val distance=kotlin.math.abs(pager.currentPage-i+pager.currentPageOffsetFraction)
+      if(distance<1f)drawRect(tab,alpha=1f-distance)
+     })
+     Text(title,Modifier.padding(vertical=7.dp),color=if(selected)Sky else Muted,fontWeight=if(selected)Bold else Medium,fontSize=label,lineHeight=20.sp,textAlign=TextAlign.Center)
     }
    }
   }
  }
 }
 
-@Composable private fun ChatSample(scale:Int){
+@Composable private fun ChatSample(scale:Int,overlap:Dp=0.dp){
  val look=LocalLook.current
  val base=LocalDensity.current
  val density=remember(base,scale,look.scale){Density(base.density,base.fontScale*scale/look.scale)}
  CompositionLocalProvider(LocalDensity provides density){
-  Box(Modifier.widthIn(max=600.dp).fillMaxWidth().clearAndSetSemantics{contentDescription="Пример чата, размер текста $scale %"}){
-   // Keep the effect in the same live preview as type, colours and materials.
-   Ambient(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),height=80.dp)
-   Column(Modifier.fillMaxWidth().padding(horizontal=17.dp).padding(top=2.dp,bottom=14.dp),
+  Box(Modifier.widthIn(max=640.dp).fillMaxWidth().clearAndSetSemantics{contentDescription="Пример чата, размер текста $scale %"}){
+   // Continue behind the sheet's rounded shoulders. The inline sample is
+   // already clipped by its own tile and needs no overlap.
+   Ambient(Modifier.align(Alignment.BottomCenter).fillMaxWidth().offset(y=overlap),height=80.dp+overlap)
+   Column(Modifier.align(Alignment.TopCenter).widthIn(max=600.dp).fillMaxWidth().padding(horizontal=17.dp).padding(top=2.dp,bottom=14.dp),
     verticalArrangement=Arrangement.spacedBy(9.dp+RowGap)){
     Text("Где лежат тесты?",Modifier.align(Alignment.End).pane(Bubble,22).padding(horizontal=15.dp,vertical=9.dp+RowGap/2),
      fontSize=16.sp,lineHeight=22.sp,fontFamily=look.font.family,color=Ink)
@@ -231,9 +231,8 @@ private val tileShape=RoundedCornerShape(14.dp)
  Grid(Accent.entries,5,48.dp,0.dp){accent->
   val chosen=accent==look.accent
   val c=accent.color(dark,own)
-  Box(Modifier.fillMaxWidth().height(48.dp).clip(tileShape).semantics{contentDescription=accent.title}
-   .selectable(chosen,role=Role.RadioButton,onClick=touch{a.update{copy(accent=accent)}}),contentAlignment=Alignment.Center){
-   Box(Modifier.size(34.dp).clip(CircleShape).background(c),contentAlignment=Alignment.Center){
+  SelectableCell(chosen,Modifier.fillMaxWidth().height(48.dp).semantics{contentDescription=accent.title},
+   Modifier.size(34.dp),CircleShape,c,onClick={a.update{copy(accent=accent)}}){
     if(accent==Accent.AUTO){
      val partner=LocalPartner.current
      Canvas(Modifier.matchParentSize()){drawArc(partner,-45f,180f,true)}
@@ -242,7 +241,6 @@ private val tileShape=RoundedCornerShape(14.dp)
      Glyph(if(chosen)R.drawable.ic_check else R.drawable.ic_sparkles,Ink,16)
     }
     else if(chosen)Glyph(R.drawable.ic_check,if(c.luminance()>.18f)Color.Black else Color.White,21)
-   }
   }
  }
 }

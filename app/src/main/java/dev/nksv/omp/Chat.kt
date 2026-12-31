@@ -52,7 +52,7 @@ import kotlin.math.*
  (LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE&&WindowInsets.isImeVisible)
 
 @Composable internal fun ChatBackground(vm:Pocket){
- if(hideHeader(vm))return
+ if(hideHeader(vm)||LocalLook.current.theme==ThemeMode.OLED)return
  val dark=Ground.luminance()<.5f
  val look=LocalLook.current
  val top=HeaderTone
@@ -82,10 +82,11 @@ import kotlin.math.*
  val searchOnly=searchOnly(vm)
  val header=!hideHeader(vm)
  val expanded=vm.draftExpanded
- val radius=if(!header)0.dp else (29*LocalLook.current.corners.factor).dp
+ val floating=header&&LocalLook.current.theme==ThemeMode.OLED
+ val radius=(29*LocalLook.current.corners.factor).dp
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
- ChatLayout(vm){
-  if(header)HeaderRow{
+ @Composable fun actions(){
+  HeaderRow(if(floating)Modifier else Modifier.background(HeaderTone)){
    val parent=vm.active.projectId
    if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,"Назад в проект"){vm.openProject(parent,focusInput=false)}
    else Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
@@ -99,7 +100,15 @@ import kotlin.math.*
     }
    }
   }
-  Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=radius,topEnd=radius))){
+ }
+ ChatLayout(vm){
+  // The rounded canvas starts at the edge of the toolbar, not below the gap.
+  // On OLED the whole toolbar floats over the scrolling page.
+  if(header&&!floating)actions()
+  val canvas=if(header&&!floating)Modifier.clip(RoundedCornerShape(topStart=radius,topEnd=radius)) else Modifier
+  Conversation(vm,Modifier.weight(1f).then(canvas),turn,topBar={
+   if(floating)actions()
+   if(header)Spacer(Modifier.height(HeaderGap))
    if(header)vm.project?.let{project->
     Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.openProject(project.id,focusInput=false)})
      .heightIn(min=48.dp).padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
@@ -112,20 +121,19 @@ import kotlin.math.*
     Box(Modifier.weight(1f)){Field(vm.filter,"Найти сообщение",R.drawable.ic_search){vm.filter=it}}
     TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
    }
-   Conversation(vm,Modifier.weight(1f),turn){compact->
-    if(header&&!vm.setup.ready){
-     val s=vm.setup
-     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
-      if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
-      else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
-      Spacer(Modifier.width(9.dp))
-      Text(s.label,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-      if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
-      Glyph(R.drawable.ic_chevron_right,Quiet,15)
-     }
+  }){compact->
+   if(header&&!vm.setup.ready){
+    val s=vm.setup
+    Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
+     if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
+     else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
+     Spacer(Modifier.width(9.dp))
+     Text(s.label,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
+     Glyph(R.drawable.ic_chevron_right,Quiet,15)
     }
-    if(!searchOnly||expanded)Composer(vm,dictate,compact=compact)
    }
+   if(!searchOnly||expanded)Composer(vm,dictate,compact=compact)
   }
  }
 }
