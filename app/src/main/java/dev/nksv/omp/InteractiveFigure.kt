@@ -78,8 +78,11 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
   }
   val page=pageState.value
   val canMount=LocalFiguresVisible.current&&foreground&&(visible||full)
-  val session=remember(page,generation,canMount){
-   if(page is FigurePage.Document&&canMount)FigureSession(page,supported){if(!full)height=it} else null
+  // Release the WebView outside the viewport, but keep the result of this
+  // document. Losing an error here toggles its height between 88 and 240 dp
+  // at the keyboard edge, bringing the failed script back on screen in a loop.
+  val session=remember(page){
+   if(page is FigurePage.Document)FigureSession(page,supported){if(!full)height=it} else null
   }
   val current by rememberUpdatedState(session)
   DisposableEffect(lifecycle){
@@ -99,12 +102,12 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
    page==FigurePage.DrawOnStart->"Для запуска JavaScript обновите Android System WebView."
    else->session?.error
   }
-  DisposableEffect(session,problem){onDispose{session?.close()}}
+  DisposableEffect(session,problem,canMount){onDispose{if(canMount)session?.close()}}
   @Composable fun display(modifier:Modifier){
    Box(modifier,contentAlignment=Alignment.Center){
     when{
      problem!=null->Text(problem,Modifier.padding(14.dp),fontSize=14.sp,color=Muted)
-     session!=null->key(session){
+     canMount&&session!=null->key(session,generation){
       AndroidView(factory={session.mount(it)},modifier=Modifier.fillMaxSize(),onRelease={it.removeAllViews()})
      }
      else->CircularProgressIndicator(Modifier.size(24.dp),color=Sky,strokeWidth=2.dp)
@@ -124,7 +127,7 @@ internal val LocalFiguresVisible=compositionLocalOf{true}
      aspect!=null->Modifier.fillMaxWidth().height((maxWidth/aspect).coerceIn(88.dp,960.dp))
      else->Modifier.fillMaxWidth().height(height.dp)
     }
-    if(full||!visible)Spacer(space) else display(space)
+    if(problem!=null||(!full&&canMount))display(space) else Spacer(space)
    }
    if(!supported&&session!=null&&problem==null)Text("Для запуска JavaScript обновите Android System WebView.",
     Modifier.padding(14.dp,8.dp),fontSize=13.sp,color=Muted)

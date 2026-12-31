@@ -87,7 +87,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),null)
    }
    override fun onReceivedError(view:WebView,request:WebResourceRequest,problem:WebResourceError){
-    if(request.isForMainFrame)error="Не удалось открыть виджет."
+    if(view===web&&request.isForMainFrame)error="Не удалось открыть виджет."
    }
    override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean{
     // A renderer can die between frames, including while the activity is paused.
@@ -113,7 +113,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     return true
    }
    override fun onConsoleMessage(message:ConsoleMessage):Boolean{
-    if(message.messageLevel()==ConsoleMessage.MessageLevel.ERROR&&message.message().startsWith("Uncaught "))error="Ошибка в JavaScript. Проверьте исходник."
+    if(view===web&&message.messageLevel()==ConsoleMessage.MessageLevel.ERROR&&message.message().startsWith("Uncaught "))error="Ошибка в JavaScript. Проверьте исходник."
     return true
    }
   }
@@ -124,6 +124,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
    webViewRenderProcessClient=object:WebViewRenderProcessClient(){
     override fun onRenderProcessResponsive(view:WebView,renderer:WebViewRenderProcess?)=Unit
     override fun onRenderProcessUnresponsive(view:WebView,renderer:WebViewRenderProcess?){
+     if(view!==web)return
      error="Сценарий не отвечает."
      renderer?.terminate()
     }

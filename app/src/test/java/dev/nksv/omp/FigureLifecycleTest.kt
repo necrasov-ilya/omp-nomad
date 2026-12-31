@@ -3,6 +3,7 @@ package dev.nksv.omp
 import android.content.pm.PackageInfo
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -69,6 +70,28 @@ class FigureLifecycleTest {
   ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
   ui.waitUntil(5000){web()!=null}
   assertNotSame(initial,web())
+ }
+
+ @Test fun javascriptFailureDoesNotRemountOrResizeWhenCovered(){
+  val shown=mutableStateOf(true)
+  ui.setContent{PocketTheme{
+   androidx.compose.runtime.CompositionLocalProvider(LocalFiguresVisible provides shown.value){
+    Column{Markdown("```interactive\n<p>Тест</p><script>bad()</script>\n```\nКонец",false){}}
+   }
+  }}
+  ui.waitUntil(5000){web()!=null}
+  ui.runOnIdle{
+   web()!!.webChromeClient!!.onConsoleMessage(ConsoleMessage("Uncaught ReferenceError","",1,ConsoleMessage.MessageLevel.ERROR))
+  }
+  val message=ui.onNodeWithText("Ошибка в JavaScript. Проверьте исходник.")
+  val end=ui.onNodeWithText("Конец",substring=true)
+  val y=end.fetchSemanticsNode().boundsInRoot.top
+  repeat(4){
+   ui.runOnIdle{shown.value=!shown.value}
+   message.assertIsDisplayed()
+   assertEquals(y,end.fetchSemanticsNode().boundsInRoot.top,1f)
+   ui.runOnIdle{assertNull(web())}
+  }
  }
 
  @Test fun interruptedReplyRestoresSourceWithoutRunningTheWidgetAgain(){
