@@ -597,6 +597,31 @@ class ScreensTest {
   ui.onNodeWithText("Чаты").performClick()
   ui.onNodeWithText("Верхняя Пышма").assertIsDisplayed()
  }
+ @Test fun nanoGptFilterIsSeparateFromOtherProviders(){
+  val vm=Pocket(ui.activity)
+  vm.models=catalog(ui.activity)
+  vm.tab=Tabs.Providers
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Поиск по названию или модели").performTextInput("Nano-GPT")
+  ui.onNodeWithText("NanoGPT").performClick()
+  ui.onNodeWithText("Получить ключ").assertExists()
+  ui.onNodeWithText("Только Pro").performClick()
+  ui.onNodeWithText("Только Pro").assertIsSelected()
+  ui.onNodeWithText("Сохранить и выбрать модель").assertIsNotEnabled()
+  save("NanoGPT",true)
+  ui.onNodeWithText("Введите ключ API").performTextInput("sample")
+  ui.runOnIdle{vm.prefsFor(vendor("chutes"))}
+  ui.onNodeWithText("Только Pro").assertDoesNotExist()
+  ui.onNodeWithText("Введите ключ API").assertExists()
+  ui.onNodeWithText("Сохранить и выбрать модель").assertIsNotEnabled()
+  ui.runOnIdle{
+   vm.accounts=setOf("nanogpt","chutes")
+   vm.pickModels("nanogpt")
+  }
+  ui.onNodeWithText("GLM 5.3").assertIsDisplayed().performClick()
+  ui.onNodeWithText("Готово").performClick()
+  ui.runOnIdle{check(vm.current?.runtimeKey=="nanogpt/z-ai/glm-5.3")}
+ }
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)
