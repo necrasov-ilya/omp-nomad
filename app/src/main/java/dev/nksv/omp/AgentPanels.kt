@@ -1,5 +1,6 @@
 package dev.nksv.omp
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -12,32 +13,42 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
+private enum class AgentPage(val title:String){
+ Main("Агент OMP"), Notes("Заметки и правила"), Words("Магические слова"), Context("Контекст и повторы")
+}
+
 @Composable fun AgentSettings(vm:Pocket){
- var tab by rememberSaveable{mutableIntStateOf(0)}
- Column(Modifier.fillMaxSize()){
-  Head("Агент OMP",onBack={vm.panel=PocketPanel.None})
-  Box(Modifier.padding(horizontal=18.dp)){
-   ChoiceBar(listOf("Память","Слова","Контекст"),tab){tab=it}
-  }
-  key(tab){
-   Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp,16.dp)){
-    when(tab){
-     0->{
-      RuntimeOptions(vm)
-      Spacer(Modifier.height(12.dp))
+ var page by rememberSaveable{mutableStateOf(AgentPage.Main)}
+ val back:()->Unit={if(page==AgentPage.Main)vm.panel=PocketPanel.None else page=AgentPage.Main}
+ BackHandler(page!=AgentPage.Main,onBack=back)
+ val main=rememberScrollState()
+ Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
+  Head(page.title,onBack=back)
+  key(page){
+   val scroll=if(page==AgentPage.Main)main else rememberScrollState()
+   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).verticalScroll(scroll).padding(15.dp,8.dp)){
+    when(page){
+     AgentPage.Notes->Books(vm)
+     AgentPage.Words->WordSettings(vm)
+     AgentPage.Context->ContextSettings(vm)
+     AgentPage.Main->{
       val prefs=vm.features.prefs
       Group{
-       Item(R.drawable.ic_book_open,"Рабочая тетрадь чата",
-        "В режиме правок агент может записать до 16 КиБ в сессию OMP и продолжить с новым окном контекста без пересказа.",
-        toggle=prefs.notebook){vm.features.update(prefs.copy(notebook=!prefs.notebook))}
+       Item(R.drawable.ic_book_marked,AgentPage.Notes.title){page=AgentPage.Notes}
+       Rule()
+       Item(R.drawable.ic_zap,AgentPage.Words.title,extra=if(prefs.magic)"Вкл." else "Выкл."){page=AgentPage.Words}
+       Rule()
+       Item(R.drawable.ic_layers,AgentPage.Context.title){page=AgentPage.Context}
       }
-      if(prefs.notebook)Hint(if(vm.editing)"Экспериментальная функция. Агент может сменить окно и без автосжатия. При выключении старые записи останутся в истории."
-       else "Сейчас доступно только чтение. Тетрадь заработает, когда вы разрешите правки.")
-      Section("Заметки и правила Pocket")
-      Books(vm)
+      RuntimeOptions(vm)
+      if(!vm.busy){
+       Section("Данные папки")
+       Group{
+        Item(R.drawable.ic_trash_2,"Очистить память OMP",vm.project?.name?:vm.active.pretty,
+         tint=Alarm,arrow=false){vm.sheet=PocketSheet.ForgetMemory}
+       }
+      }
      }
-     1->WordSettings(vm)
-     else->ContextSettings(vm)
     }
     Spacer(Modifier.height(16.dp))
    }
@@ -53,6 +64,7 @@ import androidx.compose.ui.unit.*
  val features=vm.features
  val project=vm.project
  val workspaceId=vm.active.workspaceId
+ val shared=project==null&&vm.chats.any{it.id!=vm.active.id&&it.workspaceId==workspaceId}
  var scope by rememberSaveable(workspaceId){mutableIntStateOf(0)}
  val id=if(scope==0)workspaceId else GlobalBook
  val book=remember(features,id,features.bookRevision){features.book(id)}
@@ -60,12 +72,13 @@ import androidx.compose.ui.unit.*
  fun save(next:AgentBook){
   features.saveBook(id,next)
   // Keep a standalone, still-empty chat reachable after switching away from its private folder.
-  if(id==vm.active.id&&vm.active.lines.isEmpty()&&vm.chats.none{it.id==id})vm.replace(vm.active)
+  if(project==null&&id==workspaceId&&vm.active.lines.isEmpty()&&vm.chats.none{it.id==vm.active.id})vm.replace(vm.active)
  }
- ChoiceBar(listOf(if(project!=null)"Этот проект" else "Этот чат","Везде"),scope){scope=it}
+ ChoiceBar(listOf(if(project!=null)"Этот проект" else if(shared)"Все ветки" else "Этот чат","Везде"),scope){scope=it}
  Hint(when{
   scope==1->"Общие записи получит выбранная модель во всех чатах и проектах."
   project!=null->"Модель получит эти записи во всех чатах проекта «${project.name}»."
+  shared->"Модель получит эти записи во всех ветках с общей папкой."
   else->"Модель получит эти записи только в чате «${vm.active.pretty}»."
  })
  Group{
@@ -144,18 +157,19 @@ import androidx.compose.ui.unit.*
  val f=vm.features
  val p=f.prefs
  Group{
-  Item(R.drawable.ic_sparkles,"Магические слова","OMP добавит скрытую подсказку к запросу с таким словом.",toggle=p.magic){
+  Item(R.drawable.ic_sparkles,"Учитывать слова в запросах","OMP добавит скрытую подсказку к запросу.",toggle=p.magic){
    f.update(p.copy(magic=!p.magic))
   }
  }
  Hint(if(p.magic)"Пишите строчными буквами как отдельное слово. В коде, путях и разметке слова не срабатывают."
-  else "Сейчас все слова выключены. Выбор ниже сохранится до включения.")
+  else "При включении восстановится ваш выбор.")
+ if(!p.magic)return
  Group{
   MagicWord.entries.forEachIndexed{i,word->
    if(i!=0)Rule()
    val enabled=word.key !in p.disabled
    val available=word.needs.isEmpty()||vm.advancedTools&&vm.editing
-   val detail=if(available)word.detail else "${word.detail} Нужны правки и расширенные инструменты: ${word.needs}."
+   val detail=word.detail
    Item(if(available)R.drawable.ic_zap else R.drawable.ic_lock,word.word,detail,toggle=enabled){
     f.update(p.copy(disabled=if(enabled)p.disabled+word.key else p.disabled-word.key))
    }
@@ -192,7 +206,7 @@ import androidx.compose.ui.unit.*
    else->"OMP начнёт сжимать историю при заполнении ${p.threshold}% окна модели."
   })
  }
- Section("Повторные попытки при сбоях API")
+ Section("Повторы при сбоях API")
  val counts=listOf(0,1,3,10)
  ChoiceBar(listOf("Нет","1","3","10"),counts.indexOf(p.retries)){f.update(p.copy(retries=counts[it]))}
  Hint("Сколько раз OMP может повторить запрос при временной ошибке провайдера.")

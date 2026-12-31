@@ -115,7 +115,7 @@ strong{font-weight:600}.heading{font-size:1.1875rem}code,.source{font:.875rem/1.
  // it is sealed by the next block or the end of the run, then typeset all expressions at once.
  val parts=remember(source,live){if(live)null else mathParts(source)}
  if(parts==null){
-  SelectionContainer{StreamText(linkedText(source,true),live,Ink,16.sp,24.sp)}
+  SelectionContainer{StreamText(linkedText(source,true),live,Ink,15.sp,22.sp)}
  }else MathView(source,parts,linkedText(parts.masked,true),false)
 }
 
@@ -127,12 +127,12 @@ strong{font-weight:600}.heading{font-size:1.1875rem}code,.source{font:.875rem/1.
 
 @Composable private fun MathView(source:String,parts:MathParts,text:AnnotatedString,block:Boolean){
  val ink=Ink;val accent=Sky;val panel=Panel;val font=LocalLook.current.font
- val size=with(LocalDensity.current){16.sp.toDp().value}
+ val size=with(LocalDensity.current){15.sp.toDp().value}
  var failed by remember(source){mutableStateOf(WebView.getCurrentWebViewPackage()==null)}
  val page=remember(parts,text,ink,accent,panel,font,size){mathPage(parts,text,ink,accent,panel,font,size)}
  if(page==null||failed){
   if(block)CodeBox(source,"LaTeX")
-  else SelectionContainer{StreamText(remember(source){AnnotatedString(source)},false,Ink,16.sp,24.sp)}
+  else SelectionContainer{StreamText(remember(source){AnnotatedString(source)},false,Ink,15.sp,22.sp)}
   return
  }
  val ctx=LocalContext.current
@@ -144,7 +144,7 @@ strong{font-weight:600}.heading{font-size:1.1875rem}code,.source{font:.875rem/1.
     // long reply collapses to one line, scrolls the chat, then jumps again on first layout.
     if(!ready){
      val preview=if(block)remember(source){AnnotatedString(source)} else linkedText(source,true)
-     StreamText(preview,false,Ink,16.sp,24.sp)
+     StreamText(preview,false,Ink,15.sp,22.sp)
     }
     AndroidView(modifier=Modifier.fillMaxWidth().heightIn(min=24.dp,max=2048.dp).alpha(if(ready)1f else 0f),factory={context->
      WebView(context).apply{showMath(page,{ready=true}){failed=true}}

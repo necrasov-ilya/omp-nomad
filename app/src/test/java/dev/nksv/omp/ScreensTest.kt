@@ -165,11 +165,16 @@ class ScreensTest {
   check(Appearance(prefs).look==DefaultLook)
   check(DefaultLook.effective(false).motion==Motion.OFF)
  }
- @Test fun settingsAreOneSearchableDestinationFromChatAndDrawer(){
+ @Test fun chatActionsAreLocalAndSettingsRemainSearchable(){
   val vm=Pocket(ui.activity)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithContentDescription("Действия чата").performClick()
-  ui.onNode(hasText("Настройки") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+  for(title in listOf("Настройки","Провайдеры","Рассуждения","Доступ к командам","Поиск в интернете")){
+   ui.onNode(hasText(title) and hasAnyAncestor(isPopup())).assertDoesNotExist()
+  }
+  ui.onNode(hasText("Файлы проекта") and hasAnyAncestor(isPopup())).assertIsDisplayed().performClick()
+  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithContentDescription("Настройки").performClick()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
   ui.onNodeWithText("Среда OMP").assertIsDisplayed()
   ui.onNodeWithContentDescription("Поиск в настройках").performClick()
@@ -183,8 +188,7 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Меню").performClick()
   ui.onNodeWithText("Настройки").performClick()
   ui.onNodeWithText("Доступ к командам").assertIsDisplayed()
-  ui.onNodeWithText("Файлы проекта").performScrollTo().performClick()
-  ui.onNodeWithContentDescription("Назад").performClick()
+  ui.onNodeWithText("Файлы проекта").assertDoesNotExist()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
  }
  @Test fun webSearchFollowsSubscriptionAndKeepsKeylessChoice(){
@@ -367,6 +371,9 @@ class ScreensTest {
   ui.runOnIdle{vm.runs.clear();vm.open(first)}
   ui.onNodeWithText("ECONNRESET").assertIsDisplayed()
   ui.onNodeWithText("Контекст 19%").assertIsDisplayed()
+  // Tap the outer inset that used to sit outside the clickable node.
+  meter.performTouchInput{click(center.copy(x=2f))}
+  ui.onNodeWithText("12 480 из 65 536 токенов").assertIsDisplayed()
  }
  @Test fun eventsShareOneCollapsibleChainAndOpenTheirOwnDetails(){
   val vm=Pocket(ui.activity)
@@ -437,6 +444,31 @@ class ScreensTest {
   ui.onNodeWithText("Полный доступ").performClick()
   ui.onNodeWithText("Вручную").performClick()
   ui.runOnIdle{check(vm.approval==Approval.Manual)}
+ }
+
+ @Test fun drawerMenuStaysOnItsRowAndLeavesDraftAlone(){
+  val vm=Pocket(ui.activity)
+  val target=ThreadData(title="Диктовка в Pocket",lines=listOf(Line("user","Проверь распознавание")))
+  val other=ThreadData(title="Сравнение моделей",lines=listOf(Line("user","Сравни метрики")))
+  vm.chats=listOf(other,target,ThreadData(title="Наброски интерфейса"),ThreadData(title="Новый проект",pinned=true))
+  vm.active=other
+  vm.updateDraft("Вернуться к графику")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Действия чата").performClick()
+  ui.onNodeWithText("Найти в чате").assertIsDisplayed()
+  ui.onNodeWithText("Новая ветка").assertIsDisplayed()
+  save("ChatActions",true)
+  ui.runOnIdle{vm.sheet=PocketSheet.None}
+  ui.onNodeWithContentDescription("Меню").performClick()
+  ui.onNodeWithText(target.pretty).performTouchInput{longClick()}
+  ui.onNodeWithText("Закрепить").assertIsDisplayed()
+  ui.onNodeWithText("Рассуждения").assertDoesNotExist()
+  save("HistoryActions",true)
+  ui.onNodeWithText("Закрепить").performClick()
+  ui.runOnIdle{
+   check(vm.active==other&&vm.draft=="Вернуться к графику")
+   check(vm.chats.single{it.id==target.id}.pinned)
+  }
  }
 
  @Test fun regenerationAsksBeforeUsingDraftOrOpeningANewBranch(){
@@ -546,8 +578,10 @@ class ScreensTest {
    check(readOnly.tools(listOf("new_context")).none{it in listOf("write","bash","new_context","task","eval","retain")})
    vm.toggle("editing",true)
   }
-  ui.onNodeWithText("Слова").performClick()
+  save("Agent")
+  ui.onNodeWithText("Магические слова").performClick()
   ui.onNodeWithText("workflowz",substring=true).assertExists()
+  ui.onNodeWithContentDescription("Назад").performClick()
   ui.onNodeWithContentDescription("Назад").performClick()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
   ui.onNodeWithText("Оформление").performClick()

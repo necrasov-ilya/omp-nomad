@@ -3,7 +3,7 @@ package dev.nksv.omp
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -25,6 +25,16 @@ class NavigationLogicTest {
   check(hit.chat==notes&&"Новая отметка" in hit.excerpt.orEmpty()&&hit.excerpt.orEmpty().length<150)
   check(historyMatches(chats,projects,"  ").map{it.chat}==chats)
   check(historyMatches(chats,projects,"офис").isEmpty())
+ }
+
+ @Test fun popupsFollowTheirAnchorInsideTheWindow(){
+  val bounds=IntSize(320,544)
+  val card=IntSize(240,260)
+  val pos=ActionPosition(false,8)
+  check(pos.calculatePosition(IntRect(16,445,284,493),bounds,LayoutDirection.Ltr,card)==IntOffset(16,177))
+  check(pos.calculatePosition(IntRect(16,10,284,58),bounds,LayoutDirection.Ltr,card)==IntOffset(16,66))
+  check(pos.calculatePosition(IntRect(16,10,284,58),bounds,LayoutDirection.Rtl,card)==IntOffset(44,66))
+  check(ActionPosition(true,8).calculatePosition(IntRect(280,5,320,53),bounds,LayoutDirection.Ltr,card)==IntOffset(72,61))
  }
 
  @Test fun settingsSearchIgnoresOrderSpacingAndYo(){
@@ -94,6 +104,17 @@ class NavigationTest {
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
  }
 
+ @Test fun drawerCreatesAnIndependentChatOutsideTheActiveProject(){
+  val vm=Pocket(ui.activity)
+  vm.active=ThreadData(projectId=uuid())
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithContentDescription("Новый чат").performClick()
+  ui.runOnIdle{check(vm.active.projectId!=null)}
+  ui.onNodeWithContentDescription("Меню").performClick()
+  ui.onNodeWithText("Новый чат").performClick()
+  ui.runOnIdle{check(vm.active.projectId==null)}
+ }
+
  @Test fun historyShowsMatchAndOpensItsActions(){
   val vm=Pocket(ui.activity)
   val target=ThreadData(title="Образцы",lines=listOf(Line("user","Проверить слюду")))
@@ -102,12 +123,13 @@ class NavigationTest {
   ui.onNodeWithContentDescription("Меню").performClick()
   ui.onNodeWithText("Найти чат").assertIsDisplayed().performClick()
   ui.onNodeWithText("Чат, сообщение, проект").performTextInput("СЛЮДУ")
-  ui.waitUntil(5000){ui.onAllNodesWithContentDescription("Действия · Образцы").fetchSemanticsNodes().isNotEmpty()}
+  ui.waitUntil(5000){ui.onAllNodesWithText("Образцы").fetchSemanticsNodes().isNotEmpty()}
   ui.onNodeWithText("Другой чат").assertDoesNotExist()
   ui.onNodeWithText("Проверить слюду").assertIsDisplayed()
-  ui.onNodeWithContentDescription("Действия · Образцы").performClick()
-  ui.runOnIdle{check(vm.active.id==target.id)}
-  ui.onNodeWithText("Переименовать").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Образцы").performTouchInput{longClick()}
+  ui.runOnIdle{check(vm.active.id!=target.id)}
+  ui.onNodeWithText("Переименовать").assertIsDisplayed().performClick()
+  ui.onNodeWithText("Название чата").assertIsDisplayed()
  }
 
  @Config(qualifiers="w640dp-h320dp-land-320dpi")

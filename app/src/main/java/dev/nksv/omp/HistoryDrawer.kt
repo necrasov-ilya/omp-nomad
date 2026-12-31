@@ -15,6 +15,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -49,6 +52,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
 @Composable internal fun HistoryDrawer(vm:Pocket,visible:Boolean,close:()->Unit){
  var query by remember(visible){mutableStateOf("")}
  var searching by remember(visible){mutableStateOf(false)}
+ var menuId by remember(visible,query){mutableStateOf<String?>(null)}
  val term=query.trim()
  val chats=if(visible)vm.chats else emptyList()
  val projects=remember(vm.projects){vm.projects.associate{it.id to it.name}}
@@ -64,9 +68,9 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
  val scroll=rememberLazyListState()
  LaunchedEffect(searching,term){scroll.scrollToItem(0)}
  val semantics=if(visible)Modifier else Modifier.clearAndSetSemantics{}
- ModalDrawerSheet(Modifier.widthIn(max=430.dp).fillMaxWidth(.9f).then(semantics),drawerContainerColor=Panel,
-  drawerShape=RoundedCornerShape(topEnd=26.dp,bottomEnd=26.dp)){
-  Column(Modifier.fillMaxSize().padding(horizontal=12.dp).imePadding()){
+ ModalDrawerSheet(Modifier.widthIn(max=420.dp).fillMaxWidth(.82f).then(semantics),drawerContainerColor=Panel,
+  drawerShape=RoundedCornerShape(topEnd=19.dp,bottomEnd=19.dp)){
+  Column(Modifier.fillMaxSize().padding(horizontal=14.dp).imePadding()){
    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically,
     horizontalArrangement=Arrangement.spacedBy(6.dp)){
     if(searching){
@@ -78,10 +82,10 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
      LaunchedEffect(Unit){focus.requestFocus()}
     }else{
      Row(Modifier.weight(1f).pane(Surface2,25).clickable(role=Role.Button,onClick=touch{searching=true})
-      .heightIn(min=50.dp).padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically,
+      .heightIn(min=42.dp).padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically,
       horizontalArrangement=Arrangement.spacedBy(10.dp)){
-      Glyph(R.drawable.ic_search,Muted,19)
-      Text(stringResource(R.string.nav_search_chat),color=Muted,fontSize=15.sp)
+      Glyph(R.drawable.ic_search,Muted,17)
+      Text(stringResource(R.string.nav_search_chat),color=Muted,fontSize=14.sp)
      }
      Round(R.drawable.ic_x,stringResource(R.string.nav_close_drawer),Color.Transparent,Ink,48,20,close)
     }
@@ -99,61 +103,89 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
     }else{
      for((title,rows) in listOf(R.string.nav_pinned to sections.first,R.string.nav_chats to sections.second)){
       if(rows.isEmpty())continue
-      item{Text(stringResource(title),fontWeight=Medium,color=Muted,fontSize=14.sp,modifier=Modifier.padding(12.dp).semantics{heading()})}
-      items(rows,key={it.chat.id}){match->HistoryRow(vm,match,term,close)}
+      item{Text(stringResource(title),fontWeight=Medium,color=Muted,fontSize=13.sp,modifier=Modifier.padding(start=12.dp,top=15.dp,bottom=6.dp).semantics{heading()})}
+      items(rows,key={it.chat.id}){match->HistoryRow(vm,match,term,close,menuId){menuId=it}}
      }
     }
    }
-   if(!searching)Box(Modifier.padding(vertical=10.dp)){
+   if(!searching)Box(Modifier.padding(vertical=6.dp)){
     Primary(stringResource(R.string.nav_new_chat),icon=R.drawable.ic_square_pen){
      if(vm.importing)vm.toast(vm.ctx.getString(R.string.import_wait))
-     else{vm.newChat();close()}
+     else{vm.newChat(null);close()}
     }
    }
   }
  }
 }
 
+@Composable private fun selection(active:Boolean)=if(active)
+ Ink.copy(alpha=if(LocalLook.current.highContrast).14f else .075f).compositeOver(Panel) else Color.Transparent
+
 @Composable private fun DrawerDestinations(vm:Pocket,close:()->Unit){
- Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+ Column(Modifier.fillMaxWidth()){
   for(dest in destinations){
    val active=vm.tab==dest.tab&&vm.panel==PocketPanel.None
-   val tint=if(active)Blue else Ink
-   Row(Modifier.fillMaxWidth().clip(rounded(15)).background(if(active)Bubble else Color.Transparent)
-    .semantics{selected=active}
+   // Leave the full row tappable, with a shallower highlight around the label.
+   Box(Modifier.fillMaxWidth().semantics{selected=active}.clip(CircleShape)
     .clickable(role=Role.Button,onClick=touch{vm.tab=dest.tab;vm.projectPage=null;vm.panel=PocketPanel.None;close()})
-    .heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,
-    horizontalArrangement=Arrangement.spacedBy(12.dp)){
-    Glyph(dest.icon,tint,19)
-    Text(stringResource(dest.title),fontSize=15.sp,fontWeight=Medium,color=tint)
+    .heightIn(min=48.dp),contentAlignment=Alignment.Center){
+    Row(Modifier.fillMaxWidth().background(selection(active),CircleShape).heightIn(min=40.dp)
+     .padding(horizontal=13.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
+     horizontalArrangement=Arrangement.spacedBy(14.dp)){
+     Glyph(dest.icon,if(active)Sky else Ink,18)
+     Text(stringResource(dest.title),fontSize=14.sp,fontWeight=if(active)Bold else Medium,color=Ink)
+    }
    }
   }
-  HorizontalDivider(Modifier.padding(top=6.dp),color=LineColor)
+  HorizontalDivider(Modifier.padding(start=12.dp,end=12.dp,top=10.dp),color=LineColor)
  }
 }
 
-@Composable private fun HistoryRow(vm:Pocket,match:HistoryMatch,term:String,close:()->Unit){
+@Composable private fun HistoryRow(vm:Pocket,match:HistoryMatch,term:String,close:()->Unit,menuId:String?,setMenu:(String?)->Unit){
  val chat=match.chat
  val active=vm.active.id==chat.id
- fun open(menu:Boolean){
-  if(vm.importing&&(menu||!active)){vm.toast(vm.ctx.getString(R.string.import_wait));return}
-  vm.open(chat)
-  close()
-  if(menu)vm.sheet=PocketSheet.Menu
-  else if(match.excerpt!=null){vm.filter=term;vm.filtering=true}
- }
- Row(Modifier.fillMaxWidth().clip(rounded(16)).background(if(active)Surface2 else Color.Transparent)
-  .semantics{selected=active}
-  .combinedClickable(onClick={open(false)},onLongClickLabel=stringResource(R.string.nav_actions),onLongClick={open(true)})
-  .heightIn(min=52.dp).padding(start=12.dp),verticalAlignment=Alignment.CenterVertically,
-  horizontalArrangement=Arrangement.spacedBy(6.dp)){
-  if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,16)
-  Column(Modifier.weight(1f).padding(vertical=5.dp)){
-   Text(chat.pretty,color=Ink,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-   match.project?.let{Text(it,color=Muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
-   match.excerpt?.let{Text(it,color=Muted,fontSize=13.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}
+ val menu=menuId==chat.id
+ var rename by remember(chat.id){mutableStateOf(false)}
+ val pulse=rememberPulse()
+ val ctx=LocalContext.current
+ val actions=stringResource(R.string.nav_actions_for,chat.pretty)
+ fun show(){pulse(Pulse.Open);setMenu(chat.id)}
+ Box(Modifier.fillMaxWidth()){
+  Row(Modifier.fillMaxWidth().clip(CircleShape)
+   .semantics{selected=active}
+   .combinedClickable(onClick={
+    if(vm.importing&&!active)vm.toast(vm.ctx.getString(R.string.import_wait))
+    else{
+     pulse(Pulse.Tick);vm.open(chat);close()
+     if(match.excerpt!=null){vm.filter=term;vm.filtering=true}
+    }
+   },onLongClickLabel=actions,onLongClick=::show)
+   .heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.fillMaxWidth().background(selection(if(menuId==null)active else menu),CircleShape)
+    .heightIn(min=38.dp).padding(horizontal=12.dp,vertical=5.dp),
+    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+    if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,14)
+    if(chat.parentId!=null)Glyph(R.drawable.ic_git_branch,Muted,15,"Ветка")
+    Column(Modifier.weight(1f)){
+     Text(chat.pretty,color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     match.project?.let{Text(it,color=Muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+     match.excerpt?.let{Text(it,color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}
+    }
+    vm.runs[chat.id]?.let{RunIndicator(it)}
+   }
   }
-  vm.runs[chat.id]?.let{RunIndicator(it)}
-  Round(R.drawable.ic_ellipsis,stringResource(R.string.nav_actions_for,chat.pretty),Color.Transparent,Muted,48,20){open(true)}
+  if(menu)ActionBubble(actions,close={setMenu(null)}){
+   val time=remember(chat.time){android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(chat.time))}
+   Text(time,fontSize=13.sp,color=Muted,modifier=Modifier.padding(start=14.dp,top=9.dp,bottom=4.dp))
+   ManageChat(vm,chat,{setMenu(null)},{rename=true}){
+    if(chat.lines.isNotEmpty()){
+     BubbleAction(R.drawable.ic_share_2,"Поделиться"){setMenu(null);vm.shareChat(ctx,chat.lines)}
+     if(chat.id !in vm.runs&&!vm.importing)BubbleAction(R.drawable.ic_git_branch,"Новая ветка"){
+      setMenu(null);close();vm.forkChat(chat)
+     }
+    }
+   }
+  }
+  if(rename)Rename(vm,chat){rename=false}
  }
 }

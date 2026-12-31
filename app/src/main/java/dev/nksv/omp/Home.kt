@@ -48,7 +48,7 @@ import kotlin.math.*
 
 @Composable internal fun Message(title:String,body:String="",hero:Boolean=false,actions:(@Composable ()->Unit)?=null){
  Column(Modifier.fillMaxWidth().padding(16.dp,20.dp),horizontalAlignment=Alignment.CenterHorizontally){
-  Text(title,color=if(hero||actions!=null)Ink else Muted,fontSize=if(hero)23.sp else 16.sp,
+  Text(title,color=if(hero||actions!=null)Ink else Muted,fontSize=if(!LocalCompactUi.current)16.sp else if(hero)20.sp else 15.sp,
    lineHeight=if(hero)30.sp else 22.sp,fontWeight=if(hero||actions!=null)Medium else null,
    letterSpacing=if(hero)(-.5).sp else 0.sp,textAlign=TextAlign.Center)
   if(body.isNotBlank())Text(body,Modifier.widthIn(max=300.dp).padding(top=5.dp),color=Muted,
@@ -65,8 +65,9 @@ import kotlin.math.*
  }
 }
 @Composable fun Confirm(title:String,text:String,action:String,cancel:()->Unit,ok:()->Unit){
- AlertDialog(onDismissRequest=cancel,title={Text(title,fontSize=20.sp)},text={Text(text,fontSize=15.sp,color=Muted)},
-  confirmButton={TextButton(ok){Text(action,color=Alarm)}},dismissButton={TextButton(cancel){Text("Отмена")}},containerColor=Panel)
+ val pulse=rememberPulse()
+ AlertDialog(onDismissRequest=cancel,title={Text(title,fontSize=18.sp)},text={Text(text,fontSize=15.sp,color=Muted)},
+  confirmButton={TextButton({pulse(Pulse.Confirm);ok()}){Text(action,color=Alarm)}},dismissButton={TextButton({pulse(Pulse.Cancel);cancel()}){Text("Отмена")}},containerColor=Panel)
 }
 @Composable fun Root(vm:Pocket){
  val pick=rememberImport(vm)
@@ -101,7 +102,7 @@ import kotlin.math.*
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)
      panel==PocketPanel.Files->FilesPage(vm,importer)
-     tab==Tabs.Providers->Providers(vm,open)
+     tab==Tabs.Providers->CompositionLocalProvider(LocalCompactUi provides false){Providers(vm,open)}
      tab==Tabs.Settings->Settings(vm,open)
      tab==Tabs.Projects->Projects(vm,open)
      else->Chat(vm,open,dictate)
@@ -123,11 +124,10 @@ import kotlin.math.*
   PocketSheet.Search->SearchSheet(vm)
   PocketSheet.Shortcuts->AgentShortcuts(vm)
   PocketSheet.ForgetMemory->Confirm("Очистить память OMP?","Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","Очистить",{vm.sheet=PocketSheet.None}){vm.clearMemory()}
-  PocketSheet.Connection->ConnectionSheet(vm)
+  PocketSheet.Connection->CompositionLocalProvider(LocalCompactUi provides false){ConnectionSheet(vm)}
   PocketSheet.Runtime->RuntimeSheet(vm)
-  PocketSheet.Add->Unit
+  PocketSheet.Add,PocketSheet.Menu->Unit // Positioned at the initiating button.
   PocketSheet.Voice,PocketSheet.Dictate->VoiceSheet(vm,systemVoice)
-  PocketSheet.Menu->ChatMenu(vm)
   PocketSheet.Rename->Rename(vm)
   PocketSheet.Steps->Steps(vm)
   PocketSheet.File->FilePreview(vm)
@@ -163,12 +163,12 @@ import kotlin.math.*
   else->s.label
  }
  Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
-  .padding(horizontal=16.dp,vertical=12.dp),
+  .padding(horizontal=14.dp,vertical=10.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-  Wordmark(Modifier.width(75.dp))
+  Glyph(R.drawable.ic_terminal,Ink,18)
   Dot(status,8)
   Column(Modifier.weight(1f)){
-   Text("Среда OMP",fontSize=15.5.sp,lineHeight=20.sp,fontWeight=Medium,color=Ink)
+   Text("Среда OMP",fontSize=14.5.sp,lineHeight=20.sp,fontWeight=Medium,color=Ink)
    Text(label,fontSize=13.sp,lineHeight=18.sp,color=if(s.error.isNotBlank())Alarm else Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
   }
   Glyph(R.drawable.ic_chevron_right,Muted,17)
@@ -217,8 +217,8 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     Setting("Виброотклик вибрация тактильный"){Item(R.drawable.ic_vibrate,"Виброотклик",toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
    ),
    listOf(
-    Setting("Агент OMP память правила Magic Words контекст субагенты"){
-     Item(R.drawable.ic_sparkles,"Агент OMP","Память, правила и Magic Words"){vm.panel=PocketPanel.Agent}
+    Setting("Агент OMP память правила заметки Magic Words магические слова контекст повторы тетрадь субагенты JavaScript сжатие"){
+     Item(R.drawable.ic_sparkles,"Агент OMP"){vm.panel=PocketPanel.Agent}
     },
     Setting("Поиск в интернете веб search ChatGPT Codex "+SearchService.entries.joinToString(" "){it.title}){SearchItem(vm)},
     Setting("Доступ к командам изменения чтение подтверждение вручную ручной авто полный разрешения"){
@@ -228,19 +228,18 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     }
    ),
    listOf(
-    Setting("Голосовой ввод диктовка микрофон распознавание речи звук TinyASR Telegram Android"){
-     Item(R.drawable.ic_mic,stringResource(R.string.voice_title),stringResource(R.string.nav_voice_detail)){vm.sheet=PocketSheet.Voice}
+    Setting("Голосовой ввод диктовка микрофон распознавание речи звук TinyASR Telegram RU-IT Android"){
+     Item(R.drawable.ic_mic,stringResource(R.string.voice_title)){vm.sheet=PocketSheet.Voice}
     },
     Setting("Рассуждения пояснения модели"){
-     Item(R.drawable.ic_brain,"Рассуждения","Показывать и сохранять пояснения модели в новых ответах",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
+     Item(R.drawable.ic_brain,"Рассуждения","Сохранять пояснения к новым ответам",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
     },
     Setting("Ход решения действия агента"){
-     Item(R.drawable.ic_list_tree,"Ход решения","Раскрывать шаги в истории чата",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
+     Item(R.drawable.ic_list_tree,"Раскрывать ход решения",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
     },
     Setting("Расход токенов"){Item(R.drawable.ic_activity,"Расход токенов",toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}}
    ),
    listOf(
-    Setting("Файлы проекта"){Item(R.drawable.ic_folder_open,"Файлы проекта",vm.project?.name?:vm.active.pretty){vm.panel=PocketPanel.Files}},
     Setting("Провайдеры подключения ключ API сервер OAuth аккаунт подписка "+vendors.joinToString(" "){it.name}){
      Item(R.drawable.ic_layers,"Провайдеры",extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_connect) else vm.accounts.size.toString()){vm.tab=Tabs.Providers}
     },
@@ -255,7 +254,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   if(word.isEmpty())sections else sections.mapNotNull{group->group.filter{settingMatches(it.keywords,word)}.ifEmpty{null}}
  }
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
-  Row(Modifier.fillMaxWidth().padding(18.dp,9.dp),verticalAlignment=Alignment.CenterVertically){
+  Row(Modifier.fillMaxWidth().padding(13.dp,5.dp),verticalAlignment=Alignment.CenterVertically){
    if(searching){
     val focus=remember{FocusRequester()}
     Round(R.drawable.ic_arrow_left,"Закрыть поиск",onTap=close)
@@ -264,15 +263,15 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     LaunchedEffect(Unit){focus.requestFocus()}
    }else{
     Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
-    Text("Настройки",Modifier.weight(1f).semantics{heading()},textAlign=TextAlign.Center,fontSize=18.sp,fontWeight=Medium,color=Ink)
+    Text("Настройки",Modifier.weight(1f).semantics{heading()},textAlign=TextAlign.Center,fontSize=16.sp,fontWeight=Medium,color=Ink)
     Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
    }
   }
   val normal=rememberScrollState()
   val results=rememberScrollState()
   LaunchedEffect(query){results.scrollTo(0)}
-  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(if(searching)results else normal).padding(18.dp,8.dp),
-   verticalArrangement=Arrangement.spacedBy(14.dp+RowGap)){
+  Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(if(searching)results else normal).padding(15.dp,5.dp),
+   verticalArrangement=Arrangement.spacedBy(10.dp+RowGap)){
    if(filtered.isEmpty())Message("Ничего не найдено")
    filtered.forEach{section->
     Group{
