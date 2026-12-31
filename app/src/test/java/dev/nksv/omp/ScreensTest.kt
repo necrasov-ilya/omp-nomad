@@ -351,6 +351,8 @@ class ScreensTest {
   val line=Line("agent","Сверил версию в конфигурации.",steps=steps,thoughts=listOf(Thought("Проверю версию и файлы проекта.",0),Thought("В папке приложения есть файл сборки.",1),Thought("Сверяю номер версии.",2)))
   ui.runOnIdle{vm.active=vm.active.withReply(line)}
   status.assertIsDisplayed()
+  ui.onNodeWithText("Прочитать конфигурацию").assertDoesNotExist()
+  ui.onNodeWithText("Ход решения").performClick()
   ui.onNodeWithText("Прочитать конфигурацию").assertIsDisplayed()
   save("Progress")
   ui.runOnIdle{vm.pickedLine=line;vm.sheet=PocketSheet.Steps}
@@ -387,7 +389,7 @@ class ScreensTest {
  }
  @Test fun eventsShareOneCollapsibleChainAndOpenTheirOwnDetails(){
   val vm=Pocket(ui.activity)
-  val row=Line("agent","Сверено.",steps=listOf(
+  val row=Line("agent","Сверено.",took=24400,steps=listOf(
    Step("a","read","{\"path\":\"one.kt\"}","первый раздел\n".repeat(90),"done"),
    Step("b","write","{\"path\":\"two.kt\"}","Файл сохранён","done")),
    thoughts=listOf(Thought("Ищу исходник",0),Thought("Сейчас добавлю пример.",1,true),Thought("Обновляю пример",1),Thought("Проверяю итог",2)))
@@ -395,7 +397,12 @@ class ScreensTest {
   vm.toggle("thinking",true)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   val header=ui.onNodeWithText("Ход решения")
+  header.assertTextContains("24 с")
+  ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
+  save("ThoughtPill")
   header.performClick()
+  ui.onNodeWithContentDescription("Открыть полный журнал").assertIsDisplayed()
+  save("ThoughtCanvas")
   val order=listOf("Ищу исходник","Чтение  one.kt","Сейчас добавлю пример.","Обновляю пример","Запись  two.kt","Проверяю итог")
   val positions=order.map{ui.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top}
   check(positions.zipWithNext().all{(a,b)->a<b})
@@ -409,6 +416,14 @@ class ScreensTest {
   ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
   ui.onNodeWithText("Сейчас добавлю пример.").assertIsDisplayed()
   ui.onNodeWithText("Запись  two.kt").assertIsDisplayed()
+  header.performClick()
+  ui.runOnIdle{
+   vm.toggle("steps",true)
+   vm.active=vm.active.copy(lines=listOf(row.copy(took=0)))
+  }
+  header.assertTextEquals("Ход решения")
+  ui.onNodeWithContentDescription("Открыть полный журнал").performClick()
+  ui.runOnIdle{check(vm.sheet==PocketSheet.Steps&&vm.journalStep==-1)}
  }
  @Test fun chartAndSourceLinksSurviveTheFinalMessage(){
   val vm=Pocket(ui.activity)

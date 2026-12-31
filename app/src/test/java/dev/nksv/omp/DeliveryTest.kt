@@ -5,6 +5,14 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 
 class DeliveryTest {
+ @Test fun queuedTurnsKeepSeparateDurationsInOneTask(){
+  val chat=ThreadData(time=1_000L)
+  val run=LiveRun(chat,1)
+  check(run.finishTurn(Line("agent","Первый"),61_000L).took==60_000L)
+  check(run.turnStartedAt==61_000L&&run.startedAt==1_000L)
+  check(run.finishTurn(Line("agent","Следующий"),65_000L).took==4_000L)
+ }
+
  @Test fun queuedInputCanBeOvertakenAndPreservesEarlierAnswer(){
   val inbox=Inbox()
   val queue=Input("Второй",listOf(Attachment("notes.txt")),Delivery.Queue)

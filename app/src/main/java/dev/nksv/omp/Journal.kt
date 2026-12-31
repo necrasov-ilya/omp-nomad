@@ -1,6 +1,9 @@
 package dev.nksv.omp
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -12,13 +15,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 private val paragraphs=Regex("""\n\s*\n+""")
@@ -42,19 +55,76 @@ private sealed interface Event {
  }
 }
 
-@Composable internal fun ThoughtChain(vm:Pocket,row:Line,running:Boolean){
- val chain=events(row,vm.showThinking)
- var open by rememberSaveable(row.id,vm.showSteps){mutableStateOf(running||vm.showSteps)}
- val lastPlan=remember(row.steps){row.steps.indexOfLast{it.name=="todo"&&it.phase=="done"}}
- Column(Modifier.fillMaxWidth()){
-  Row(Modifier.clip(rounded(12)).clickable(role=Role.Button,onClick=touch{open=!open})
-   .heightIn(min=48.dp).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
-   Glyph(R.drawable.ic_brain,Sky,19)
-   Text("Ход решения",Modifier.weight(1f,false),color=Ink,fontSize=14.sp,fontWeight=Medium)
-   Text(if(row.took>=1000)"${row.took/1000} с" else chain.size.toString(),color=Muted,fontSize=13.sp)
-   Glyph(R.drawable.ic_chevron_down,Muted,17,mod=Modifier.rotate(if(open)180f else 0f))
+// Keep the clock local to this label. Streaming chunks and scrolling the row
+// back into view must not restart it or recompose the transcript every second.
+@Composable private fun TurnDuration(start:Long?,took:Long){
+ if(start==null&&took<=0L)return
+ val seconds=if(start==null)took/1000L else{
+  val owner=LocalLifecycleOwner.current
+  var elapsed by remember(start){mutableLongStateOf((System.currentTimeMillis()-start).coerceAtLeast(0L)/1000L)}
+  LaunchedEffect(owner,start){
+   owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+    while(true){
+     val ms=(System.currentTimeMillis()-start).coerceAtLeast(0L)
+     elapsed=ms/1000L
+     delay(1000L-ms%1000L)
+    }
+   }
   }
-  if(open)chain.forEachIndexed{i,event->
+  elapsed
+ }
+ Text(if(start==null&&seconds==0L)"<1 с" else "$seconds с",color=Muted,fontSize=13.sp,maxLines=1)
+}
+
+@Composable internal fun ThoughtChain(vm:Pocket,row:Line,running:Boolean){
+ var open by rememberSaveable(row.id,vm.showSteps){mutableStateOf(vm.showSteps)}
+ val motion=LocalLook.current.motion
+ val animate=motion==Motion.FULL
+ val duration=if(open)225 else 165
+ val progress=animateFloatAsState(if(open)1f else 0f,if(animate)tween(duration) else snap(),label="journal")
+ val face=lerp(Panel,Surface2,.68f)
+ var pillWidth by remember{mutableIntStateOf(0)}
+ // The painted capsule is smaller than the 48 dp hit target. As it expands,
+ // only its edges move. Text and the timeline stay at their final line widths.
+ Column(Modifier.fillMaxWidth().drawWithContent{
+  val t=progress.value
+  val width=pillWidth+(size.width-pillWidth)*t
+  val inset=6.dp.toPx()*(1f-t)
+  val height=size.height-2*inset
+  val radius=(18+3*t).dp.toPx()
+  val x=if(layoutDirection==LayoutDirection.Ltr)0f else size.width-width
+  drawRoundRect(face,Offset(x,inset),Size(width,height),CornerRadius(radius))
+  clipRect(left=x,right=x+width){this@drawWithContent.drawContent()}
+ }){
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+   Box(Modifier.weight(1f,fill=open).clip(CircleShape)
+    .clickable(role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{open=!open})
+    .heightIn(min=48.dp),contentAlignment=Alignment.CenterStart){
+    Row(Modifier.onSizeChanged{pillWidth=it.width}.padding(start=13.dp,end=11.dp),
+     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     Glyph(R.drawable.ic_brain,Sky,18)
+     Text("Ход решения",Modifier.weight(1f,false),color=Ink,fontSize=14.sp,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+     TurnDuration(if(running)vm.activeRun?.turnStartedAt else null,row.took)
+     Glyph(R.drawable.ic_chevron_down,Muted,16,mod=Modifier.graphicsLayer{rotationZ=180f*progress.value})
+    }
+   }
+   if(open)Box(Modifier.graphicsLayer{alpha=progress.value}){
+    Round(R.drawable.ic_list_tree,"Открыть полный журнал",Color.Transparent,Muted,48,18){vm.openJournal(row)}
+   }
+  }
+  AnimatedVisibility(open,
+   enter=if(animate)expandVertically(tween(duration),expandFrom=Alignment.Top)+fadeIn(tween(150,55)) else EnterTransition.None,
+   exit=if(animate)shrinkVertically(tween(duration),shrinkTowards=Alignment.Top)+fadeOut(tween(100)) else ExitTransition.None){
+   ChainEvents(vm,row,running)
+  }
+ }
+}
+
+@Composable private fun ChainEvents(vm:Pocket,row:Line,running:Boolean){
+ val chain=events(row,vm.showThinking)
+ val lastPlan=remember(row.steps){row.steps.indexOfLast{it.name=="todo"&&it.phase=="done"}}
+ Column(Modifier.fillMaxWidth().padding(start=13.dp,end=12.dp,bottom=11.dp)){
+  chain.forEachIndexed{i,event->
    val first=i==0
    val last=i==chain.lastIndex
    when(event){

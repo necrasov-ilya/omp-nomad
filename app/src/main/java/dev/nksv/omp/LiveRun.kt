@@ -11,6 +11,13 @@ internal class LiveRun(chat:ThreadData,val slot:Int,val model:Model?=null){
  val id=chat.id
  val workspace=chat.workspaceId
  val startedAt=chat.time
+ // Android times the whole task. The chat times each delivered turn separately.
+ var turnStartedAt by mutableLongStateOf(startedAt);private set
+ fun finishTurn(line:Line,now:Long=System.currentTimeMillis()):Line{
+  val elapsed=(now-turnStartedAt).coerceAtLeast(0L)
+  turnStartedAt=now
+  return line.copy(took=elapsed)
+ }
  val token=uuid()
  val pipe=Pipe()
  val inbox=Inbox()

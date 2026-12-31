@@ -840,8 +840,8 @@ class Pocket(val ctx:Context){
   run.waiting=run.waiting-input
   run.reply=next
   run.checkpointAt=null
-  replace(chats.first{it.id==run.id}.continueWith(previous,input,next))
-  if(active.id==run.id)goBottom++
+  // Delivery is asynchronous. Let the list follow only if the reader is still at the end.
+  replace(chats.first{it.id==run.id}.continueWith(run.finishTurn(previous),input,next))
  }
  internal fun recoverWaiting(run:LiveRun){
   if(run.waiting.isEmpty())return
@@ -982,7 +982,7 @@ class Pocket(val ctx:Context){
     val stopped=run.pipe.stopped.get()
     val line=state.line
     val info=if(stopped)"Остановлено" else runErrorMessage(err.ifBlank{state.failure},line.steps.isNotEmpty())
-    val result=line.copy(note=info,took=System.currentTimeMillis()-run.startedAt,
+    val result=run.finishTurn(line).copy(note=info,
      steps=line.steps.map{if(it.phase=="run")it.copy(phase="interrupted")else it}).redact(keys.values)
     runs.remove(chat.id)
     // Keep edits to the title and pin made during generation, even off screen.
