@@ -53,7 +53,9 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
  private var retrying=false
  private var retryProgress="Повторяю"
  private var continuing=false
- private var committed=0
+ // The final message contains only this attempt's text, even when a tool
+ // has already moved the streamed text (including this prefix) to the timeline.
+ private var committed=""
  private var failedAttempt=false
  var failure="";private set
  val progress get()=when{
@@ -83,7 +85,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
  private fun narrate(){
   if(body.isEmpty())return
   record(body.toString(),result.steps.size,true)
-  body.clear();committed=0
+  body.clear()
  }
  private fun rewind(){
   while(thoughts.size>roundStart){
@@ -95,15 +97,15 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
   if(failedAttempt||retrying){
    // OMP continues committed text in place after a stream stall. A normal
    // auto_retry_start replaces only the failed attempt, never an older prefix.
-   if(continuing)committed=body.length
+   if(continuing)committed=body.toString()
    else{
-    body.setLength(committed)
+    body.clear().append(committed)
     if(result.steps.size==roundOffset)rewind()
    }
    block.clear();thinking=false
    failedAttempt=false;retrying=false;continuing=false
   }else{
-   finishThinking();narrate()
+   finishThinking();narrate();committed=""
   }
   roundStart=thoughts.size
   roundOffset=result.steps.size
@@ -118,7 +120,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
    "thinking_start","thinking_delta","thinking_end"->{
     val type=event.optString("type")
     if(type=="thinking_start")finishThinking()
-    if(!thinking){if(body.length>committed)narrate();thinking=true}
+    if(!thinking){if(!committed.contentEquals(body))narrate();thinking=true}
     if(type=="thinking_delta"&&showThinking)block.append(event.optString("delta").take(thoughtLeft-block.length))
     if(type=="thinking_end")finishThinking(event.optString("content"))
    }
@@ -137,7 +139,8 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
    // there, and tool starts can already have been delivered before this envelope.
    val streamed=thoughts.subList(roundStart,thoughts.size).toList()
    rewind()
-   if(hasText)body.setLength(committed)
+   if(hasText)body.clear()
+   var prefix=committed
    for(part in streamed){
     val replaced=if(part.narration)hasText else lastThought>=0
     if(!replaced)record(part.text,part.after,part.narration)
@@ -151,14 +154,18 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
      continue
     }
     val narration=type=="text"||b.optBoolean("narration")
-    val text=when(type){
+    var text=when(type){
      "text"->b.optString("text")
      "thinking"->if(narration||showThinking)b.optString("thinking") else continue
      else->continue
     }
     if(text.isBlank())continue
+    if(type=="text"&&prefix.isNotEmpty()){
+     text=prefix+text
+     prefix=""
+    }
     if(type=="text"&&!callsTool&&i>lastThought&&!b.isCommentary()){
-     if(body.length>committed&&body.length<answerLimit)body.append('\n')
+     if(body.isNotEmpty()&&body.length<answerLimit)body.append('\n')
      body.append(text.take(answerLimit-body.length))
     }else{
      val delta=streamed.getOrNull(index++)
@@ -182,7 +189,7 @@ class Collector(initial:Line,private val showThinking:Boolean=false){
     // OMP 19.8.9 sends a non-terminal end, then a new agent_start without a
     // retry event when it asks the provider to continue exactly where it stopped.
     continuing=failedAttempt&&!retrying&&!j.optBoolean("isTerminal",true)&&!j.optBoolean("yielded")&&
-     body.length>committed&&connectionIssue(failure)!=null
+     body.length>committed.length&&connectionIssue(failure)!=null
    }
    "auto_retry_start"->{
     continuing=false;retrying=true

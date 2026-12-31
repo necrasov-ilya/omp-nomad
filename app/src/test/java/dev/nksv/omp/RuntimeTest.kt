@@ -172,6 +172,31 @@ class RuntimeTest{
   check(c.failure.isEmpty()&&c.line.body=="Открываю визуализацию")
   check(c.line.steps.single().let{it.id=="one"&&it.phase=="done"})
  }
+ @Test fun continuedTextKeepsItsPrefixWhenAToolMovesItToTheTimeline(){
+  for(streamed in listOf(true,false)){
+   val c=Collector(Line("agent"))
+   fun start()=c.take(json("type" to "message_start","message" to json("role" to "assistant")))
+   fun delta(type:String,text:String="")=c.take(json("type" to "message_update","assistantMessageEvent" to json("type" to type,"delta" to text)))
+   start();delta("text_delta","Начало ")
+   c.take(json("type" to "message_end","message" to json("role" to "assistant","stopReason" to "error","errorMessage" to "ECONNRESET")))
+   c.take(json("type" to "agent_end","isTerminal" to false,"yielded" to false))
+   c.take(json("type" to "agent_start"))
+   start();delta("text_delta","продолжение")
+   if(streamed){
+    delta("toolcall_start")
+    check(c.line.thoughts==listOf(Thought("Начало продолжение",0,true)))
+   }
+   c.take(json("type" to "message_end","message" to json("role" to "assistant","stopReason" to "toolUse",
+    "content" to org.json.JSONArray().put(json("type" to "text","text" to "продолжение.")).put(json("type" to "toolCall")))))
+   check(c.line.body.isEmpty()&&c.line.thoughts==listOf(Thought("Начало продолжение.",0,true)))
+   c.take(json("type" to "tool_execution_start","toolCallId" to "one","toolName" to "eval"))
+   c.take(json("type" to "tool_execution_end","toolCallId" to "one"))
+   start();delta("text_delta","Ответ")
+   c.take(json("type" to "message_end","message" to json("role" to "assistant","stopReason" to "stop",
+    "content" to org.json.JSONArray().put(json("type" to "text","text" to "Ответ")))))
+   check(c.line.body=="Ответ"&&c.line.thoughts==listOf(Thought("Начало продолжение.",0,true)))
+  }
+ }
  @Test fun finalNetworkErrorsKeepTheCodeAndWarnAboutEarlierActions(){
   val reset="ECONNRESET: The socket connection was closed unexpectedly. For more information, pass verbose: true in fetch()"
   val issue=runErrorMessage(reset,true)
