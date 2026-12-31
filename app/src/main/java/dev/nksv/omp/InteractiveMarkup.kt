@@ -5,7 +5,7 @@ import org.jsoup.Jsoup
 internal const val figureSourceLimit=192*1024
 
 internal sealed interface FigurePage {
- data class Document(val html:String):FigurePage
+ data class Document(val html:String,val aspect:Float?=null):FigurePage
  data class Invalid(val reason:String):FigurePage
  data object DrawOnStart:FigurePage
 }
@@ -28,8 +28,47 @@ internal const val figureGuard="""
  addEventListener('click', event => {
    if (event.composedPath().some(node => node.localName === 'a' || node.localName === 'area')) event.preventDefault();
  }, true);
+ // The untrusted frame can suggest only a bounded layout height. There is no
+ // native JS interface, and the host never sends anything back to the frame.
+ if (window === top) {
+   let pending = 0, timer;
+   addEventListener('message', event => {
+     if (!Number.isInteger(event.data) || event.data <= 0 ||
+         event.source !== document.querySelector('iframe')?.contentWindow) return;
+     pending = Math.min(960, event.data);
+     if (!timer) timer = setTimeout(() => {
+       document.title = 'pocket-height-' + pending;
+       timer = 0;
+     }, 100);
+   });
+ } else if (location.href === 'about:srcdoc') {
+   addEventListener('DOMContentLoaded', () => {
+     const root = document.documentElement;
+     let last;
+     const measure = () => {
+       const height = root.scrollHeight > innerHeight + 1
+         ? root.scrollHeight : Math.ceil(root.getBoundingClientRect().height);
+       // A 100vh child plus margins grows whenever we honor its previous hint.
+       // Do not feed a viewport-only delta back into the host layout.
+       if (last && last.width === innerWidth && last.viewport !== innerHeight &&
+           Math.abs((height - innerHeight) - (last.height - last.viewport)) <= 1) return;
+       last = {height, width: innerWidth, viewport: innerHeight};
+       parent.postMessage(height, '*');
+     };
+     new ResizeObserver(measure).observe(root);
+     addEventListener('load', measure);
+     addEventListener('resize', measure);
+     measure();
+   }, {once:true});
+ }
 })();
 """
+
+// Also bound the height on the Android side, independent of the WebView.
+internal fun figureHeight(title:String?):Int?{
+ if(title?.startsWith("pocket-height-")!=true)return null
+ return title.removePrefix("pocket-height-").toIntOrNull()?.takeIf{it>0}?.coerceIn(88,960)
+}
 
 private const val deniedPermissions="camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; display-capture 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; web-share 'none'; autoplay 'none'; accelerometer 'none'; gyroscope 'none'; magnetometer 'none'; midi 'none'; usb 'none'"
 private val navigationAttrs=setOf("action","formaction","target","formtarget","download","ping","manifest","autofocus","attributionsrc","srcdoc","srcset","poster","background")
@@ -40,8 +79,8 @@ private fun head(active:Boolean,frames:String):String{
  return """<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="$csp"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">"""
 }
 
-// The host has no script, URL parameters or message handlers. Nothing supplied by the
-// model, including an HTML end tag or an already encoded entity, is host markup.
+// The host has no authored scripts. Nothing inside the model output, including an
+// HTML end tag or an already encoded entity, is host markup.
 private fun frame(child:String,active:Boolean)=buildString(child.length+1536){
  val sandbox=if(active)"allow-scripts" else ""
  append("""<!doctype html><html><head>${head(active,"about:")}<style>html,body,iframe{border:0;margin:0;width:100%;height:100%;display:block;overflow:hidden}</style></head><body><iframe title="Виджет" sandbox="$sandbox" referrerpolicy="no-referrer" allow="$deniedPermissions" srcdoc=""")
@@ -78,6 +117,7 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
  doc.select("meta,link,base,iframe,frame,frameset,object,embed,applet,video,audio,source,track,input[type=file]").remove()
  doc.select("form").unwrap()
  val body=doc.body()
+ var aspect:Float?=null
  if(svg){
   val root=body.children().firstOrNull{it.normalName()=="svg"}?:return FigurePage.Invalid("Нужна схема в теге <svg>.")
   if(!root.hasAttr("viewBox")){
@@ -85,6 +125,12 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
    val w=dimension("width")
    val h=dimension("height")
    if(w!=null&&h!=null)root.attr("viewBox","0 0 $w $h")
+  }
+  val bounds=root.attr("viewBox").take(150).trim().split(Regex("""[ ,\s]+"""))
+  if(bounds.size==4){
+   val width=bounds[2].toFloatOrNull()?:0f
+   val height=bounds[3].toFloatOrNull()?:0f
+   if(width>0f&&height>0f)aspect=(width/height).takeIf{it.isFinite()&&it>0}
   }
  }
  val scripted=doc.select("script").any{it.data().isNotBlank()}||body.hasAttr("onload")
@@ -123,5 +169,5 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
  $freeze
  """
  doc.head().prepend(head(active,"'none'")+"<style>$style</style>")
- return FigurePage.Document(frame("<!doctype html>"+doc.selectFirst("html")!!.outerHtml(),active))
+ return FigurePage.Document(frame("<!doctype html>"+doc.selectFirst("html")!!.outerHtml(),active),aspect)
 }

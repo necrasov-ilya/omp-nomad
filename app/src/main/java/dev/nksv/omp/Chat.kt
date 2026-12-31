@@ -177,7 +177,7 @@ fun summary(s:Step):String{
     }
     part.closed&&figure!=null&&part.source.isNotBlank()->InteractiveFigure(part.source,figure)
     part.closed&&math&&part.source.isNotBlank()->MathBlock(part.source)
-    data!=null->ChartView(data)
+    data!=null->ChartView(data,part.source)
     part.closed&&open==null&&part.language.lowercase() in listOf("html","svg")&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),true)
     else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
    }

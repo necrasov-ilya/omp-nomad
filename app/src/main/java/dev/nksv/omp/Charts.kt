@@ -20,37 +20,34 @@ import kotlin.math.*
 
 private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").replace('.',',')+if(unit.isBlank())"" else " $unit"
 
-@Composable internal fun ChartView(data:ChartData){
+@Composable internal fun ChartView(data:ChartData,source:String){
  var full by remember(data){mutableStateOf(false)}
  var scenario by remember(data){mutableIntStateOf(0)}
  val chart=remember(data,scenario){data.copy(index=scenario)}
  val title=chart.title.ifBlank{when(chart.type){"line"->"График";"donut"->"Доли";else->"Сравнение"}}
  val selected=remember(data){mutableIntStateOf(if(chart.type=="line")chart.labels.lastIndex else chart.values.indexOf(chart.values.max()))}
- val i=selected.intValue
- FigureCard(title,R.drawable.ic_activity,open={full=true},openLabel="Развернуть график"){
-  Row(Modifier.semantics{contentDescription="${chart.labels[i]}: ${chart.value(i)}"},
-   horizontalArrangement=Arrangement.spacedBy(5.dp)){
-   val name=chart.series[scenario].name
-   val prefix=if(name.isEmpty())"" else "$name · "
-   Text(prefix+chart.labels[i],Modifier.weight(1f,fill=false),color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-   Text(chart.value(i),color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+ @Composable fun ColumnScope.plot(expanded:Boolean){
+  if(chart.series.size>1){
+   ChoiceBar(chart.series.map{it.name},scenario){scenario=it}
+   Spacer(Modifier.height(if(expanded)16.dp else 10.dp))
   }
- }
- if(full)ReaderWindow(title,{full=false}){
-  Column(Modifier.widthIn(max=760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp)){
-   if(chart.series.size>1){
-    ChoiceBar(chart.series.map{it.name},scenario){scenario=it}
-    Spacer(Modifier.height(16.dp))
-   }
-   when(chart.type){
-    "line"->{
-     LinePlot(chart,selected)
+  when(chart.type){
+   "line"->{
+    LinePlot(chart,selected,expanded)
+    if(expanded){
      HorizontalDivider(Modifier.padding(top=12.dp),color=LineColor)
      chart.labels.indices.forEach{n->Datum(chart,n,selected,if(n==selected.intValue)Sky else Quiet)}
     }
-    "donut"->RingPlot(chart,selected)
-    else->Bars(chart)
    }
+   "donut"->RingPlot(chart,selected)
+   else->Bars(chart)
+  }
+ }
+ Figure(title,source,"Развернуть график",full,{full=it},inline={
+  Column(Modifier.fillMaxWidth().padding(start=14.dp,end=14.dp,bottom=14.dp)){plot(false)}
+ }){
+  Column(Modifier.widthIn(max=760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp)){
+   plot(true)
   }
  }
 }
@@ -81,7 +78,7 @@ private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").repla
  }
 }
 
-@Composable private fun LinePlot(chart:ChartData,selected:MutableIntState){
+@Composable private fun LinePlot(chart:ChartData,selected:MutableIntState,expanded:Boolean){
  val i=selected.intValue
  val values=chart.values
  val last=values.lastIndex
@@ -98,7 +95,7 @@ private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").repla
   Text(chart.value(i),Modifier.weight(1f,false),fontSize=23.sp,lineHeight=28.sp,fontWeight=Bold,color=Ink)
   Text(chart.labels[i],Modifier.weight(1f),color=Muted,fontSize=14.sp)
  }
- Canvas(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp).height(234.dp)
+ Canvas(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp).height(if(expanded)234.dp else 152.dp)
   .semantics{
    contentDescription="${chart.labels[i]}: ${chart.value(i)}"
    progressBarRangeInfo=ProgressBarRangeInfo(i.toFloat(),0f..last.toFloat(),last-1)
