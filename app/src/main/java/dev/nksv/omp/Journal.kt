@@ -3,7 +3,6 @@ package dev.nksv.omp
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -85,7 +84,6 @@ private sealed interface Event {
  val progress=animateFloatAsState(if(open)1f else 0f,if(animate)tween(duration) else snap(),label="journal")
  val face=lerp(Panel,Surface2,.68f)
  var pillWidth by remember{mutableIntStateOf(0)}
- val press=remember{MutableInteractionSource()}
  // The painted capsule is smaller than the 48 dp hit target. As it expands,
  // only its edges move. Text and the timeline stay at their final line widths.
  Column(Modifier.fillMaxWidth().drawWithCache{
@@ -97,22 +95,21 @@ private sealed interface Event {
   val outline=Path().apply{addRoundRect(RoundRect(x,inset,x+width,size.height-inset,CornerRadius(radius)))}
   onDrawWithContent{
    drawPath(outline,face)
-   // The ripple belongs to the whole morphing surface, not the rectangular
-   // text slot. Clipping the drawing only keeps the full 48 dp touch target.
+   // The morph is the tap feedback. Keep the 48 dp header interactive
+   // without projecting a ripple over the entire expanded transcript.
    clipPath(outline){this@onDrawWithContent.drawContent()}
   }
- }.indication(press,LocalIndication.current)){
+ }){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    Box(Modifier.weight(1f,fill=open)
-    .clickable(press,null,role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{
+    .clickable(interactionSource=null,indication=null,role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{
      if(!open)onReadSteps()
      open=!open
     })
     .heightIn(min=48.dp),contentAlignment=Alignment.CenterStart){
     Row(Modifier.onSizeChanged{pillWidth=it.width}.padding(start=13.dp,end=11.dp),
      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     Glyph(R.drawable.ic_brain,Sky,18)
-     Text("Ход решения",Modifier.weight(1f,false),color=Ink,fontSize=14.sp,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+     ThinkingLabel(running,running&&row.steps.any{it.phase=="run"},face)
      TurnDuration(if(running)vm.activeRun?.turnStartedAt else null,row.took)
      Glyph(R.drawable.ic_chevron_down,Muted,16,mod=Modifier.graphicsLayer{rotationZ=180f*progress.value})
     }

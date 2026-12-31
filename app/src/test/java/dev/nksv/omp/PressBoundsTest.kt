@@ -61,7 +61,7 @@ class PressBoundsTest {
   Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888).also{view.draw(Canvas(it))}
  }
 
- private fun press(label:String,expanded:Boolean=false,release:Boolean=false){
+ private fun press(label:String,silent:Boolean=false,release:Boolean=false){
   val target=ui.onNodeWithText(label).assertHeightIsAtLeast(48.dp)
   val bounds=target.fetchSemanticsNode().boundsInWindow
   // Start in the extra touch area, just above the visible face.
@@ -69,10 +69,10 @@ class PressBoundsTest {
   ui.mainClock.advanceTimeBy(180L)
   snapshot().let{bitmap->
    fun ink(x:Float,y:Float)=bitmap.getPixel(x.roundToInt(),y.roundToInt())==Color.Magenta.toArgb()
-   check(ink(bounds.center.x,bounds.center.y)){label}
+   check(ink(bounds.center.x,bounds.center.y)!=silent){label}
    check(!ink(bounds.left+2,bounds.top+2)){label}
-   check(ink(bounds.center.x,bounds.top+2)==expanded){label}
-   check(ink(bounds.center.x,bounds.bottom-2)==expanded){label}
+   check(!ink(bounds.center.x,bounds.top+2)){label}
+   check(!ink(bounds.center.x,bounds.bottom-2)){label}
    bitmap.recycle()
   }
   target.performTouchInput{if(release)up() else cancel()}
@@ -129,7 +129,7 @@ class PressBoundsTest {
   press("Диктовка")
  }
 
- @Test fun thoughtFeedbackFollowsThePillAndTheExpandedCanvas(){
+ @Test fun thoughtHeaderTogglesFromItsTouchPaddingWithoutPaintingARipple(){
   val vm=Pocket(ui.activity)
   val line=Line("agent",thoughts=listOf(Thought("Пояснение",0,true)))
   ui.setContent{PocketTheme(vm.appearance){
@@ -137,9 +137,9 @@ class PressBoundsTest {
     Column(Modifier.padding(15.dp)){ThoughtChain(vm,line,false){}}
    }
   }}
-  press("Ход решения",release=true)
+  press("Ход решения",silent=true,release=true)
   ui.onNodeWithText("Пояснение").assertIsDisplayed()
-  press("Ход решения",expanded=true,release=true)
+  press("Ход решения",silent=true,release=true)
   ui.onNodeWithText("Пояснение").assertDoesNotExist()
  }
 }
