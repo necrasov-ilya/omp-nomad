@@ -223,8 +223,9 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
    drawLine(ink,at-Offset(r,r),at+Offset(r,r),1.7.dp.toPx(),StrokeCap.Round)
    drawLine(ink,at-Offset(-r,r),at+Offset(-r,r),1.7.dp.toPx(),StrokeCap.Round)
   }
+  fun caption(choice:SendChoice)=if(choice.orchestration&&!menu.showTitle)"Orchestration · ↑ расход" else choice.label
   if(condensed){
-   val current=menu.choices.getOrNull(picker.selected)?.label?:menu.title
+   val current=menu.choices.getOrNull(picker.selected)?.let(::caption)?:menu.title
    Text(current,Modifier.align(Alignment.CenterStart).width((width-rail-12.dp).coerceAtLeast(1.dp))
     .padding(start=12.dp),fontSize=16.sp,lineHeight=21.sp,fontWeight=Medium,color=Sky,
     maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.End)
@@ -236,7 +237,7 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
    Row(Modifier.offset{IntOffset(0,(at.y-lift.toPx()-pitch.toPx()/2).roundToInt())}
     .width(width).height(pitch),verticalAlignment=Alignment.CenterVertically){
     if(condensed)Spacer(Modifier.weight(1f))
-    else Text(choice.label,Modifier.weight(1f).padding(end=16.dp).graphicsLayer{
+    else Text(caption(choice),Modifier.weight(1f).padding(end=16.dp).graphicsLayer{
      translationX=(1-level.value)*(-4).dp.toPx()
     },color=if(active)Sky else Muted,fontWeight=if(active)Medium else null,
      fontSize=if(menu.pitch<30)13.sp else 16.sp,textAlign=TextAlign.End,maxLines=1,overflow=TextOverflow.Ellipsis)

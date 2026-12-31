@@ -42,6 +42,8 @@ import kotlinx.coroutines.withContext
  }){SourceText(source,true)}
 }
 
+internal val LocalFiguresVisible=compositionLocalOf{true}
+
 @Composable internal fun InteractiveFigure(source:String,kind:FigureKind){
  key(source,kind){
   val title=remember{figureTitle(source,kind)}
@@ -62,7 +64,7 @@ import kotlinx.coroutines.withContext
     }
    }.value
   }else null
-  val session=if(page is FigurePage.Document&&foreground&&(visible||full))remember(page,generation){
+  val session=if(page is FigurePage.Document&&foreground&&LocalFiguresVisible.current&&(visible||full))remember(page,generation){
    FigureSession(page,supported){if(!full)height=it}
   }else null
   val current by rememberUpdatedState(session)

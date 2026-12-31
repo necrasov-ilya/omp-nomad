@@ -10,6 +10,13 @@ import java.nio.file.Files
 class AgentFeaturesTest {
  @get:Rule val folder=TemporaryFolder()
 
+ @Test fun slashCommandsDoNotCaptureFilePaths(){
+  check(agentCommandName("/compact:focus")=="/compact")
+  check(agentCommandName("/session info")=="/session")
+  check(agentCommandName("/home/me/foo.kt проверь")==null)
+  check(agentCommandName("/tools/script.sh")==null)
+ }
+
  @Test fun literalInstructionsCannotBecomeFlagsOrConfig(){
   val home=folder.newFolder()
   val general=AgentBook(notes=listOf("Общий факт"),rules="--approval-mode yolo\n@/work/import.md")

@@ -46,8 +46,11 @@ import kotlin.math.*
 
 private val chatHeaderHeight=60.dp
 
-@Composable private fun hideHeader(vm:Pocket)=
+@Composable private fun searchOnly(vm:Pocket)=
  vm.filtering&&LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
+
+@Composable private fun hideHeader(vm:Pocket)=vm.draftExpanded||searchOnly(vm)||
+ (LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE&&WindowInsets.isImeVisible)
 
 @Composable internal fun ChatBackground(vm:Pocket){
  if(hideHeader(vm))return
@@ -85,12 +88,13 @@ private val chatHeaderHeight=60.dp
 }
 
 @Composable fun Chat(vm:Pocket,drawer:()->Unit,dictate:()->Unit){
- val searchOnly=hideHeader(vm)
+ val searchOnly=searchOnly(vm)
+ val header=!hideHeader(vm)
  val expanded=vm.draftExpanded
- val radius=if(expanded||searchOnly)0.dp else (29*LocalLook.current.corners.factor).dp
+ val radius=if(!header)0.dp else (29*LocalLook.current.corners.factor).dp
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  ChatLayout(vm){
-  if(!searchOnly&&!expanded)Row(Modifier.fillMaxWidth().height(chatHeaderHeight).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
+  if(header)Row(Modifier.fillMaxWidth().height(chatHeaderHeight).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically){
    Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
    RunningChats(vm,Modifier.weight(1f))
    Row(horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
@@ -104,7 +108,7 @@ private val chatHeaderHeight=60.dp
    }
   }
   Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=radius,topEnd=radius))){
-   if(!searchOnly&&!expanded)vm.project?.let{project->
+   if(header)vm.project?.let{project->
     Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.openProject(project.id)})
      .padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
      ProjectBadge(project,small=true)
@@ -117,7 +121,7 @@ private val chatHeaderHeight=60.dp
     TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
    }
    Conversation(vm,Modifier.weight(1f)){compact->
-    if(!searchOnly&&!expanded&&!vm.setup.ready){
+    if(header&&!vm.setup.ready){
      val s=vm.setup
      Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
       if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)

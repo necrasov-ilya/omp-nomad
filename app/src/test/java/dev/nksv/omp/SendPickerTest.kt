@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 package dev.nksv.omp
 
 import android.graphics.Bitmap

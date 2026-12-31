@@ -683,7 +683,7 @@ class Pocket(val ctx:Context){
   val model=run.model?:return
   val text=draft.trim()
   if(text.isBlank()&&attachments.isEmpty())return
-  if(text.startsWith('/')&&agentCommands.any{it.text.substringBefore(' ')==text.takeWhile{c->!c.isWhitespace()&&c!=':'}}){
+  if(agentCommandName(text)!=null){
    toast("Отправьте команду после завершения задачи")
    return
   }
@@ -767,8 +767,11 @@ class Pocket(val ctx:Context){
   }
   if(!setup.ready){if(setup.error.isNotBlank())sheet=PocketSheet.Runtime else toast("Подождите, пока среда запустится");return}
   // Slash commands must stay at the start of the message for the RPC parser.
-  val delegate=orchestration&&!text.startsWith('/')
-  if(delegate)orchestrationIssue?.let{toast(it);return}
+  val delegate=orchestration
+  if(delegate){
+   if(agentCommandName(text)!=null){toast("Для команды отключите Orchestration");return}
+   orchestrationIssue?.let{toast(it);return}
+  }
   val a=attachments;val original=draft
   val shown=requestBody(text,a)
   val row=Line("agent",model=model.name)
@@ -802,7 +805,8 @@ class Pocket(val ctx:Context){
      keys=sessionKeys(v,access.search,vault::read)
      val prompt=features.request(text,a,makePrompt(text,a,model,engine.folder(chat.workspaceId),delegate))
      engine.withRunHome{home->
-      val config=Connection(v,model,chat.level,keys,access,server,customIds,options(home),customLimits)
+      // Let ultrathink request the maximum for this turn without changing the saved effort.
+      val config=Connection(v,model,if(delegate)"inherit" else chat.level,keys,access,server,customIds,options(home),customLimits)
       var last=0L
       run.pipe.run({engine.session(config,chat.id,chat.workspaceId,home)},prompt){frame->
        val type=frame.optString("type")

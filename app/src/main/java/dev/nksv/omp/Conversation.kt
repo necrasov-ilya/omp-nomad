@@ -33,9 +33,11 @@ import kotlin.math.*
   val hidden=vm.draftExpanded
   val bottom=if(hidden)0.dp else footer.height.toDp()
   val page=subcompose("page"){
-   Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
-    if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
-    else key(vm.active.id){MessageThread(vm,bottom,follow){follow=it}}
+   CompositionLocalProvider(LocalFiguresVisible provides !hidden){
+    Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
+     if(vm.active.lines.isEmpty())Box(Modifier.padding(bottom=bottom)){Welcome(vm)}
+     else key(vm.active.id){MessageThread(vm,bottom,follow){follow=it}}
+    }
    }
   }.single().measure(limits)
   layout(page.width,page.height){

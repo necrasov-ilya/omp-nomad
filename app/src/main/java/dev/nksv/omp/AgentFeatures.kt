@@ -104,10 +104,14 @@ internal val agentCommands=listOf(
 
 // A named mode belongs to OMP's slash parser, not the RPC compact command's customInstructions.
 private val compactModes=setOf("remote","snapcompact","handoff","spotlight","shake","smolscan","soft")
-internal fun agentRequest(text:String,files:List<Attachment>,prompt:JSONObject):JSONObject{
- if(!text.startsWith('/'))return prompt
+internal fun agentCommandName(text:String):String?{
+ if(!text.startsWith('/'))return null
  val name=text.takeWhile{!it.isWhitespace()&&it!=':'}
- if(files.isNotEmpty()&&agentCommands.any{it.text.substringBefore(' ')==name})
+ return name.takeIf{agentCommands.any{cmd->cmd.text.substringBefore(' ')==name}}
+}
+internal fun agentRequest(text:String,files:List<Attachment>,prompt:JSONObject):JSONObject{
+ val name=agentCommandName(text)?:return prompt
+ if(files.isNotEmpty())
   error("Отправьте команду OMP отдельно от файлов")
  if(name!="/compact")return prompt
  val focus=text.drop(name.length+1).trim()
