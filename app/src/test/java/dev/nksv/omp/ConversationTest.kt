@@ -139,6 +139,37 @@ class ConversationTest{
   check(text.getUnclippedBoundsInRoot().top==top)
  }
 
+ @Test fun projectSendEntersEvenWhenTheChatWasNotMountedAndDoesNotReplay(){
+  val vm=Pocket(ui.activity)
+  val reply=Line("agent")
+  val chat=ThreadData(projectId=uuid(),running=true,lines=listOf(Line("user","Из проекта"),reply))
+  val run=LiveRun(chat,1).apply{enteringReply=reply.id}
+  vm.runs[chat.id]=run
+  vm.active=chat
+  val shown=mutableStateOf(false)
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    if(shown.value)Conversation(vm,Modifier.height(560.dp),rememberNewTurn(vm)){Spacer(Modifier.height(80.dp))}
+   }
+  }
+  ui.mainClock.autoAdvance=false
+  fun show(value:Boolean){
+   ui.runOnIdle{shown.value=value;Snapshot.sendApplyNotifications()}
+   ui.mainClock.advanceTimeBy(64)
+  }
+  show(true)
+  val row=ui.onNodeWithText("Из проекта")
+  val start=row.getUnclippedBoundsInRoot()
+  ui.mainClock.advanceTimeBy(200)
+  val during=row.getUnclippedBoundsInRoot()
+  ui.mainClock.advanceTimeBy(400)
+  val end=row.getUnclippedBoundsInRoot()
+  check(start.top>during.top&&during.top>end.top)
+  show(false)
+  show(true)
+  check(row.getUnclippedBoundsInRoot()==end)
+ }
+
  @Test fun onlyANewTurnEntersAndMotionOffSkipsIt(){
   val vm=Pocket(ui.activity)
   ui.setContent{

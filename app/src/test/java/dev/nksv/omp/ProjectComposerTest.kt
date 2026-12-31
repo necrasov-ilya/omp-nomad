@@ -90,6 +90,42 @@ class ProjectComposerTest{
   }
  }
 
+ @Test fun oledScrollsUnderTheToolbarWithoutASecondCanvasEdge(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(theme=ThemeMode.OLED,motion=Motion.OFF)}
+  val message="Начало длинного сообщения без обрезки"+"\n".repeat(50)+"Конец"
+  vm.active=ThreadData(lines=listOf(Line("user",message)))
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val list=ui.onNode(hasScrollToIndexAction())
+  val menu=ui.onNodeWithContentDescription("Меню").getUnclippedBoundsInRoot()
+  val page=list.getUnclippedBoundsInRoot()
+  check(page.top<menu.top)
+  // The blank part of the bubble spans the toolbar while pinned to the tail.
+  // Its colour must fade gradually across the old canvas boundary.
+  ui.runOnIdle{
+   val v=ui.activity.window.decorView
+   val frame=Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888)
+   v.draw(Canvas(frame))
+   fun sample(y:Int):Int{
+    val pixel=frame.getPixel(v.width/2,((page.top.value+y)*v.resources.displayMetrics.density).toInt())
+    return android.graphics.Color.red(pixel)+android.graphics.Color.green(pixel)+android.graphics.Color.blue(pixel)
+   }
+   val levels=listOf(2,34,60,95).map(::sample)
+   frame.recycle()
+   check(levels.zipWithNext().all{(a,b)->a<b}){"Unexpected OLED fade: $levels"}
+  }
+  list.performTouchInput{swipeDown()}
+  list.performScrollToIndex(0)
+  check(ui.onNodeWithText(message).getUnclippedBoundsInRoot().top>menu.bottom+16.dp)
+  ui.onNodeWithContentDescription("Действия чата").performClick()
+  ui.onNodeWithText("Найти в чате").performClick()
+  ui.onNodeWithText("Найти сообщение").assertIsDisplayed()
+  ui.onNodeWithText("Готово").performClick()
+  ui.runOnIdle{vm.appearance.update{copy(theme=ThemeMode.DARK)}}
+  val start=list.getUnclippedBoundsInRoot().top
+  check(start in menu.bottom..menu.bottom+8.dp)
+ }
+
  @Test fun darkHeaderUsesThePaletteAndCanvasMovesWithTheChat(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(theme=ThemeMode.DARK,motion=Motion.FULL)}
@@ -124,6 +160,13 @@ class ProjectComposerTest{
    val button=ui.onNodeWithContentDescription(action).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
     .getUnclippedBoundsInRoot()
    check(button.top==menu.top)
+   val first=when(tab){
+    Tabs.Projects->ui.onNodeWithText("Все")
+    Tabs.Providers->ui.onNode(hasSetTextAction())
+    Tabs.Settings->ui.onNodeWithText("Среда OMP")
+    else->continue
+   }
+   check(first.getUnclippedBoundsInRoot().top-menu.bottom>=18.dp){"Crowded header on $tab"}
   }
  }
 }

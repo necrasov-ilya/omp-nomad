@@ -3,7 +3,7 @@ package dev.nksv.omp
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,11 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -84,21 +85,26 @@ private sealed interface Event {
  val progress=animateFloatAsState(if(open)1f else 0f,if(animate)tween(duration) else snap(),label="journal")
  val face=lerp(Panel,Surface2,.68f)
  var pillWidth by remember{mutableIntStateOf(0)}
+ val press=remember{MutableInteractionSource()}
  // The painted capsule is smaller than the 48 dp hit target. As it expands,
  // only its edges move. Text and the timeline stay at their final line widths.
- Column(Modifier.fillMaxWidth().drawWithContent{
+ Column(Modifier.fillMaxWidth().drawWithCache{
   val t=progress.value
   val width=pillWidth+(size.width-pillWidth)*t
   val inset=6.dp.toPx()*(1f-t)
-  val height=size.height-2*inset
   val radius=(18+3*t).dp.toPx()
   val x=if(layoutDirection==LayoutDirection.Ltr)0f else size.width-width
-  drawRoundRect(face,Offset(x,inset),Size(width,height),CornerRadius(radius))
-  clipRect(left=x,right=x+width){this@drawWithContent.drawContent()}
- }){
+  val outline=Path().apply{addRoundRect(RoundRect(x,inset,x+width,size.height-inset,CornerRadius(radius)))}
+  onDrawWithContent{
+   drawPath(outline,face)
+   // The ripple belongs to the whole morphing surface, not the rectangular
+   // text slot. Clipping the drawing only keeps the full 48 dp touch target.
+   clipPath(outline){this@onDrawWithContent.drawContent()}
+  }
+ }.indication(press,LocalIndication.current)){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.weight(1f,fill=open).clip(CircleShape)
-    .clickable(role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{
+   Box(Modifier.weight(1f,fill=open)
+    .clickable(press,null,role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{
      if(!open)onReadSteps()
      open=!open
     })

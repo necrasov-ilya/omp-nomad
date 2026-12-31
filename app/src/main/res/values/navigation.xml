@@ -10,7 +10,7 @@
     <string name="nav_new_chat">Новый чат</string>
     <string name="nav_close_drawer">Закрыть меню</string>
     <string name="nav_search_chat">Найти чат</string>
-    <string name="nav_search_hint">Чат, сообщение, проект</string>
+    <string name="nav_search_hint">Чат или сообщение</string>
     <string name="nav_search_busy">Поиск по истории…</string>
     <string name="nav_history_empty">Здесь появятся ваши чаты</string>
     <string name="nav_no_matches">Совпадений нет</string>

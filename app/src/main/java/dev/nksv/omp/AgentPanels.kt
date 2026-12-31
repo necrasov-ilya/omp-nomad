@@ -26,7 +26,7 @@ private enum class AgentPage(val title:String){
   Head(page.title,onBack=back)
   SectionContent(page,Modifier.weight(1f)){shown->
    val scroll=if(shown==AgentPage.Main)main else rememberScrollState()
-   Column(Modifier.widthIn(max=640.dp).fillMaxSize().verticalScroll(scroll).padding(15.dp,8.dp)){
+   Column(Modifier.widthIn(max=640.dp).fillMaxSize().verticalScroll(scroll).padding(horizontal=15.dp)){
     when(shown){
      AgentPage.Notes->Books(vm)
      AgentPage.Words->WordSettings(vm)

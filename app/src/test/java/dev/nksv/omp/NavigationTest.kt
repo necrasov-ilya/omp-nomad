@@ -14,17 +14,17 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 
 class NavigationLogicTest {
- @Test fun historyMatchesProjectOrNewestMessageOnlyOnce()=runBlocking{
-  val shared=ThreadData(title="План",projectId="a")
+ @Test fun projectChatsStayOutOfHistoryEvenWhenPinnedOrMatchedByMessage()=runBlocking{
+  val shared=ThreadData(title="План",projectId="a",pinned=true,lines=listOf(Line("user","Секретная отметка")))
   val notes=ThreadData(title="Дневник",lines=listOf(Line("user","Старая отметка"),
    Line("agent","шум".repeat(3000)+"Новая\nотметка"+"текст".repeat(3000))))
   val chats=listOf(shared,notes)
-  val projects=mapOf("a" to "Дача")
-  check(historyMatches(chats,projects," даЧа ").single().chat==shared)
-  val hit=historyMatches(chats,projects,"Отметка").single()
+  check(historyMatches(chats," План ").isEmpty())
+  check(historyMatches(chats,"Секретная").isEmpty())
+  val hit=historyMatches(chats,"Отметка").single()
   check(hit.chat==notes&&"Новая отметка" in hit.excerpt.orEmpty()&&hit.excerpt.orEmpty().length<150)
-  check(historyMatches(chats,projects,"  ").map{it.chat}==chats)
-  check(historyMatches(chats,projects,"офис").isEmpty())
+  check(historyMatches(chats,"  ").map{it.chat}==listOf(notes))
+  check(historyMatches(chats,"офис").isEmpty())
  }
 
  @Test fun popupsFollowTheirAnchorInsideTheWindow(){
@@ -116,6 +116,32 @@ class NavigationTest {
   ui.runOnIdle{check(vm.active.projectId==null)}
  }
 
+ @Test @Config(qualifiers="w392dp-h860dp-port-320dpi")
+ fun projectChatsAreReachableOnlyInsideTheirProject(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.OFF)}
+  vm.saveProject("работа")
+  val project=vm.projects.single()
+  vm.projectPage=null
+  vm.tab=Tabs.Chat
+  vm.chats=List(4){ThreadData(title="Внутри $it",projectId=project.id,pinned=it==0)}+
+   ThreadData(title="Общий чат")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val dock=ui.onNodeWithContentDescription("Чат")
+  dock.performClick()
+  ui.onNodeWithText("Недавние чаты").assertIsDisplayed()
+  ui.onNodeWithText("Общий чат").assertIsDisplayed()
+  ui.onNodeWithText("Внутри 0").assertDoesNotExist()
+  dock.performClick()
+  ui.onNodeWithContentDescription("Меню").performClick()
+  ui.onNodeWithText("Общий чат").assertIsDisplayed()
+  ui.onNodeWithText("Внутри 0").assertDoesNotExist()
+  ui.onNodeWithText(project.name).assertIsDisplayed().performClick()
+  ui.onNodeWithText("Внутри 0").assertIsDisplayed()
+  ui.onNodeWithText("Внутри 3").assertIsDisplayed()
+  ui.onNodeWithText("Общий чат").assertDoesNotExist()
+ }
+
  @Test fun historyShowsMatchAndOpensItsActions(){
   val vm=Pocket(ui.activity)
   val target=ThreadData(title="Образцы",lines=listOf(Line("user","Проверить слюду")))
@@ -123,7 +149,7 @@ class NavigationTest {
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithContentDescription("Меню").performClick()
   ui.onNodeWithText("Найти чат").assertIsDisplayed().performClick()
-  ui.onNodeWithText("Чат, сообщение, проект").performTextInput("СЛЮДУ")
+  ui.onNodeWithText("Чат или сообщение").performTextInput("СЛЮДУ")
   ui.waitUntil(5000){ui.onAllNodesWithText("Образцы").fetchSemanticsNodes().isNotEmpty()}
   ui.onNodeWithText("Другой чат").assertDoesNotExist()
   ui.onNodeWithText("Проверить слюду").assertIsDisplayed()
