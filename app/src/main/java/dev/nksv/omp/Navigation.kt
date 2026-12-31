@@ -206,6 +206,7 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
    }
   }
   if(shown){
+   Ambient(Modifier.align(Alignment.BottomCenter).fillMaxWidth(),dockSpace,bottomBar)
    if(motion)androidx.compose.animation.AnimatedVisibility(tracking,modifier=Modifier.align(Alignment.Center),
     enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
     TabPreview(scrub,rtl)
@@ -309,10 +310,17 @@ private fun magnetic(x:Float):Float{
   val pill=(cell-8.dp).coerceIn(0.dp,66.dp)
   val titles=destinations.map{stringResource(it.title)}
   val recentTitle=stringResource(R.string.nav_recent)
-  val surface=Blue
+  val look=LocalLook.current
+  val dark=Ground.luminance()<.5f
+  val solid=dark&&look.graphiteAccent
   val ink=Ink
-  val track=surface.copy(alpha=if(Ground.luminance()<.5f).18f else .13f)
-  val highlight=if(Ground.luminance()<.5f)ink.copy(alpha=.062f) else ink.copy(alpha=.045f)
+  val track=if(solid)Blue else Sky.copy(alpha=if(dark).18f else .13f)
+  val highlight=OnBlue.copy(alpha=.14f)
+  if(look.ambientEnabled||solid){
+   val face=if(look.highContrast)Ground else Panel.copy(if(dark).72f else .84f)
+   val edge=Brush.verticalGradient(listOf(ink.copy(.13f),ink.copy(.04f),ink.copy(.10f)))
+   Spacer(Modifier.matchParentSize().background(face,CircleShape).border(1.dp,edge,CircleShape))
+  }
   Box(Modifier.align(Alignment.CenterStart).size(pill,38.dp).graphicsLayer{
    val gap=lead.value-tail.value
    val center=lead.value-.38f*gap
@@ -385,7 +393,7 @@ private fun magnetic(x:Float):Float{
      role=Role.Tab;selected=i==slot;contentDescription=title
      onClick(if(i==chatSlot&&i==slot)recentTitle else null){tap(i);true}
      if(i==chatSlot)onLongClick(recentTitle){onRecent(true);true}
-    },contentAlignment=Alignment.Center){DockIcon(i,i==intent,i==pressed,lead,lift)}
+    },contentAlignment=Alignment.Center){DockIcon(i,i==intent,i==pressed,lead,lift,solid)}
    }
   }
   // Keep the bubble alive during exit. Its spring trails the finger a little further than the pill.
@@ -414,11 +422,11 @@ private fun magnetic(x:Float):Float{
 }
 
 // Draw both states from the same paths so the stroke, fill and small internal shifts never pop.
-@Composable private fun DockIcon(index:Int,selected:Boolean,pressed:Boolean,position:State<Float>,lift:State<Float>){
+@Composable private fun DockIcon(index:Int,selected:Boolean,pressed:Boolean,position:State<Float>,lift:State<Float>,solid:Boolean){
  val motion=LocalLook.current.motion==Motion.FULL
  val fill=animateFloatAsState(if(selected)1f else 0f,if(motion)spring(.91f,495f,.002f) else snap(),label="glyph ink")
  val touch=animateFloatAsState(if(pressed&&motion)1f else 0f,if(motion)spring(.77f,810f) else snap(),label="glyph press")
- val ink=Blue
+ val ink=if(solid)OnBlue else Sky
  val muted=lerp(Muted,Ink,.22f)
  Spacer(Modifier.size(22.5.dp).graphicsLayer{
   val near=1f-abs(position.value-index).coerceIn(0f,1f)

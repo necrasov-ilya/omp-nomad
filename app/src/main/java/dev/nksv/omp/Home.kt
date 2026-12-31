@@ -158,7 +158,7 @@ import kotlin.math.*
  val s=vm.setup
  val status=when{
   s.error.isNotBlank()->Alarm
-  !s.ready||vm.busy||vm.engine.updates.busy->Blue
+  !s.ready||vm.busy||vm.engine.updates.busy->Sky
   else->Mint
  }
  val label=when{
@@ -170,7 +170,7 @@ import kotlin.math.*
  Row(Modifier.fillMaxWidth().settingTile().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
   .padding(horizontal=14.dp,vertical=10.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-  Glyph(R.drawable.ic_terminal,Ink,18)
+  SettingSymbol(R.drawable.ic_terminal,Ink,18)
   Dot(status,8)
   Column(Modifier.weight(1f)){
    Text("Среда OMP",fontSize=14.5.sp,lineHeight=20.sp,fontWeight=Medium,color=Ink)
@@ -215,7 +215,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     if(vm.busy)Setting("Активные задачи"){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet=PocketSheet.Runs}} else null
    ),
    listOf(
-    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение"){
+    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация выбор модели список OpenAI"){
      Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel=PocketPanel.Appearance}
     },
     Setting("Уведомления оповещения разрешения Android"){NotificationSetting(vm)},

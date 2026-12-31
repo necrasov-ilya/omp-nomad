@@ -55,9 +55,9 @@ import kotlin.math.*
  if(hideHeader(vm))return
  val dark=Ground.luminance()<.5f
  val look=LocalLook.current
- val top=Ground
+ val top=HeaderTone
  val surface=when{
-  look.theme==ThemeMode.SAVER||look.highContrast->Ground
+  look.pack==ThemePack.GRAPHITE&&dark||look.theme==ThemeMode.SAVER||look.highContrast->Ground
   dark->lerp(Ground,Panel,.86f)
   else->Panel
  }
@@ -100,7 +100,7 @@ import kotlin.math.*
    else Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
    RunningChats(vm,Modifier.weight(1f).enterTurn(turn))
    Row(Modifier.pane(Surface2,24),verticalAlignment=Alignment.CenterVertically){
-    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent){vm.newChat()}
+    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Sky){vm.newChat()}
     Spacer(Modifier.size(1.dp,22.dp).background(LineColor))
     Box{
      Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent){vm.sheet=PocketSheet.Menu}
@@ -141,8 +141,10 @@ import kotlin.math.*
 @Composable fun Welcome(vm:Pocket){
  val connected=vm.accounts.isNotEmpty()
  val ready=connected&&vm.current?.source in vm.accounts
+ val mark=LocalConfiguration.current.screenHeightDp>=560&&!WindowInsets.isImeVisible
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
   horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+  if(mark)PocketEmblem()
   if(ready)Message("Что соберём?",hero=true)
   else Message("Что соберём?",hero=true){
    EmptyAction(if(connected)"Выбрать модель" else "Подключить провайдера"){

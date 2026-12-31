@@ -44,14 +44,18 @@ internal data class Look(
  val corners:Corners=finish.corners,val spacing:Spacing=finish.spacing,
  val backdrop:Backdrop=Backdrop.NONE,val strength:Strength=Strength.NORMAL,
  val font:Lettering=Lettering.SYSTEM,val scale:Int=100,val contrast:Boolean=false,
- val motion:Motion=Motion.FULL,val colorSteps:Boolean=false
+ val motion:Motion=Motion.FULL,val colorSteps:Boolean=false,
+ val ambient:Boolean?=null,val openAiPicker:Boolean=false
 ){
  fun styled(style:Finish)=copy(finish=style,corners=style.corners,spacing=style.spacing)
  val black get()=theme==ThemeMode.OLED||theme==ThemeMode.SAVER
  val highContrast get()=contrast||pack==ThemePack.HIGH_CONTRAST
+ val graphiteAccent get()=pack==ThemePack.GRAPHITE&&accent==Accent.AUTO
+ // Until the first explicit choice each palette keeps its own default.
+ val ambientEnabled get()=ambient?:(pack==ThemePack.GRAPHITE)
  // Power saving is a temporary rendering policy, never a rewrite of the user's choices.
  fun effective(systemMotion:Boolean):Look=when{
-  theme==ThemeMode.SAVER->styled(Finish.SOLID).copy(backdrop=Backdrop.NONE,motion=Motion.OFF)
+  theme==ThemeMode.SAVER->styled(Finish.SOLID).copy(backdrop=Backdrop.NONE,motion=Motion.OFF,ambient=false)
   !systemMotion->copy(motion=Motion.OFF)
   else->this
  }
@@ -73,7 +77,9 @@ private fun SharedPreferences.readLook():Look{
   finish=finish,glass=option("glass",DefaultLook.glass),corners=option("corners",finish.corners),spacing=option("spacing",finish.spacing),
   backdrop=option("backdrop",DefaultLook.backdrop),strength=option("strength",DefaultLook.strength),
   font=option("font",DefaultLook.font),scale=getInt("appearance.scale",100).coerceIn(minScale,maxScale),
-  contrast=getBoolean("appearance.contrast",false),motion=option("motion",motion),colorSteps=getBoolean("appearance.colorSteps",false)
+  contrast=getBoolean("appearance.contrast",false),motion=option("motion",motion),colorSteps=getBoolean("appearance.colorSteps",false),
+  ambient=if(contains("appearance.ambient"))getBoolean("appearance.ambient",false) else null,
+  openAiPicker=getBoolean("appearance.openAiPicker",false)
  )
 }
 
@@ -91,7 +97,8 @@ private fun SharedPreferences.readLook():Look{
     .putString("appearance.backdrop",backdrop.name).putString("appearance.strength",strength.name)
     .putString("appearance.font",font.name).putInt("appearance.scale",scale)
     .putBoolean("appearance.contrast",contrast).putString("appearance.motion",motion.name).remove("appearance.reduceMotion")
-    .putBoolean("appearance.colorSteps",colorSteps).apply()
+    .putBoolean("appearance.colorSteps",colorSteps).putBoolean("appearance.openAiPicker",openAiPicker)
+    .also{if(ambient==null)it.remove("appearance.ambient") else it.putBoolean("appearance.ambient",ambient)}.apply()
   }
  }
 }

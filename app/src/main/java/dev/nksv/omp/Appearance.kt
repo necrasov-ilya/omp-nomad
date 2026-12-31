@@ -61,6 +61,7 @@ private val tileShape=RoundedCornerShape(14.dp)
       if(look.theme==ThemeMode.SAVER&&page in 1..2){
        Note("В режиме «Эко» используется чёрный фон без эффектов. Выбранные стиль и фон сохранены.")
        TextButton(onClick=touch{appearance.update{copy(theme=ThemeMode.OLED)}}){Text("Выключить «Эко»")}
+       if(page==1)PickerStyle(appearance)
       }else when(page){
        0->Colours(appearance)
        1->Materials(appearance)
@@ -80,7 +81,7 @@ private val tileShape=RoundedCornerShape(14.dp)
 @Composable private fun Tabs(pager:PagerState){
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
- val tint=Blue
+ val tint=Sky
  val density=LocalDensity.current
  val label=if(density.fontScale>1.45f)13.sp else 15.sp
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp)){
@@ -231,8 +232,10 @@ private val tileShape=RoundedCornerShape(14.dp)
      val partner=LocalPartner.current
      Canvas(Modifier.matchParentSize()){drawArc(partner,-45f,180f,true)}
     }
-    if(chosen)Glyph(R.drawable.ic_check,if(c.luminance()>.18f)Color.Black else Color.White,21)
-    else if(accent==Accent.AUTO)Glyph(R.drawable.ic_sparkles,OnBlue,17)
+    if(accent==Accent.AUTO)Box(Modifier.size(23.dp).background(Panel,CircleShape),contentAlignment=Alignment.Center){
+     Glyph(if(chosen)R.drawable.ic_check else R.drawable.ic_sparkles,Ink,16)
+    }
+    else if(chosen)Glyph(R.drawable.ic_check,if(c.luminance()>.18f)Color.Black else Color.White,21)
    }
   }
  }
@@ -288,6 +291,7 @@ private val tileShape=RoundedCornerShape(14.dp)
   }
  }
  if(look.finish==Finish.GLASS)Options("Поверхность стекла",Glass.entries,look.glass,{it.title}){a.update{copy(glass=it)}}
+ PickerStyle(a)
  Options("Углы",Corners.entries,look.corners,{it.title}){a.update{copy(corners=it)}}
  Options("Интервалы",Spacing.entries,look.spacing,{it.title}){a.update{copy(spacing=it)}}
  if(look.corners!=look.finish.corners||look.spacing!=look.finish.spacing){
@@ -295,9 +299,21 @@ private val tileShape=RoundedCornerShape(14.dp)
  }
 }
 
+@Composable private fun PickerStyle(a:Appearance){
+ Label("Выбор модели")
+ ChoiceBar(listOf("Список","OpenAI"),if(a.look.openAiPicker)1 else 0){a.update{copy(openAiPicker=it==1)}}
+}
+
 @Composable private fun Backgrounds(a:Appearance){
  val look=a.look
  val dark=Ground.luminance()<.5f
+ Spacer(Modifier.height(12.dp))
+ Column(Modifier.fillMaxWidth().clip(tileShape).background(Ground)){
+  Item(R.drawable.ic_sparkles,"Ambient","Пиксельное сияние под навигацией",toggle=look.ambientEnabled){
+   a.update{copy(ambient=!ambientEnabled)}
+  }
+  if(look.ambientEnabled)Ambient(Modifier.fillMaxWidth(),height=42.dp)
+ }
  if(look.backdrop!=Backdrop.NONE)Options("Насыщенность",Strength.entries,look.strength,{it.title}){a.update{copy(strength=it)}}
  Gallery("Рисунок",Backdrop.entries,look.backdrop,{it.title},{a.update{copy(backdrop=it)}},98.dp){item->
   Box(Modifier.matchParentSize().background(Ground),contentAlignment=Alignment.Center){
@@ -305,7 +321,7 @@ private val tileShape=RoundedCornerShape(14.dp)
    else BackdropArt(item,Blue,LocalPartner.current,dark,1.8f,false,Modifier.matchParentSize())
   }
  }
- if(look.backdrop!=Backdrop.NONE&&LocalLook.current.motion!=Motion.FULL)Note("Фон неподвижен. Движение можно включить на вкладке «Текст».")
+ if((look.ambientEnabled||look.backdrop!=Backdrop.NONE)&&LocalLook.current.motion!=Motion.FULL)Note("Фон неподвижен. Движение можно включить на вкладке «Текст».")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -319,9 +335,9 @@ private val tileShape=RoundedCornerShape(14.dp)
   Slider(value=scale.toFloat(),onValueChange={onScale(it.roundToInt())},onValueChangeFinished=saveScale,
    valueRange=minScale.toFloat()..maxScale.toFloat(),steps=(maxScale-minScale)/scaleStep-1,
    modifier=Modifier.weight(1f).semantics{contentDescription="Размер текста";stateDescription="$scale %"},
-   thumb={Box(Modifier.size(21.dp).background(Blue,CircleShape))},
+   thumb={Box(Modifier.size(21.dp).background(Sky,CircleShape))},
    track={
-    val color=Blue
+    val color=Sky
     val rest=Surface2
     Canvas(Modifier.fillMaxWidth().height(5.dp)){
      val rtl=layoutDirection==LayoutDirection.Rtl
