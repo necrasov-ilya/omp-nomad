@@ -4,6 +4,7 @@ package dev.nksv.omp
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,23 +17,25 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 
-internal data class HistoryMatch(val chat:ThreadData,val project:String?,val excerpt:String?=null)
+// Apply the same boundary before searching, pinning or limiting the recent list.
+// A missing project during startup must not expose its chat as a standalone one.
+internal fun List<ThreadData>.standaloneChats()=asSequence().filter{it.projectId==null}
 
-internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,String>,query:String):List<HistoryMatch>{
+internal data class HistoryMatch(val chat:ThreadData,val excerpt:String?=null)
+
+internal suspend fun historyMatches(chats:List<ThreadData>,query:String):List<HistoryMatch>{
  val term=query.trim()
  return buildList{
-  for(chat in chats){
+  for(chat in chats.standaloneChats()){
    currentCoroutineContext().ensureActive()
-   val project=projects[chat.projectId]
-   if(term.isEmpty()||chat.pretty.contains(term,true)||project?.contains(term,true)==true){
-    add(HistoryMatch(chat,project))
+   if(term.isEmpty()||chat.pretty.contains(term,true)){
+    add(HistoryMatch(chat))
     continue
    }
    for(line in chat.lines.asReversed()){
@@ -42,7 +45,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
     if(at<0)continue
     val start=(at-24).coerceAtLeast(0)
     val end=minOf(text.length,at+80)
-    add(HistoryMatch(chat,project,(if(start>0)"…" else "")+text.substring(start,end).replace('\n',' ').trim()))
+    add(HistoryMatch(chat,(if(start>0)"…" else "")+text.substring(start,end).replace('\n',' ').trim()))
     break
    }
   }
@@ -55,13 +58,12 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
  var menuId by remember(visible,query){mutableStateOf<String?>(null)}
  val term=query.trim()
  val chats=if(visible)vm.chats else emptyList()
- val projects=remember(vm.projects){vm.projects.associate{it.id to it.name}}
- val matches=if(term.isEmpty())remember(chats,projects){chats.map{HistoryMatch(it,projects[it.projectId])}}
+ val matches=if(term.isEmpty())remember(chats){chats.standaloneChats().map{HistoryMatch(it)}.toList()}
  else key(term){
-  produceState<List<HistoryMatch>?>(null,chats,projects){
+  produceState<List<HistoryMatch>?>(null,chats){
    // Search complete messages only after typing pauses, off the UI thread.
    delay(150)
-   value=withContext(Dispatchers.Default){historyMatches(chats,projects,term)}
+   value=withContext(Dispatchers.Default){historyMatches(chats,term)}
   }.value
  }
  val sections=remember(matches){matches?.partition{it.chat.pinned}}
@@ -133,21 +135,33 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
   modifier=Modifier.padding(start=12.dp,top=15.dp,bottom=6.dp).semantics{heading()})
 }
 
+// Keep a full touch target, but use the same smaller shape for selection,
+// long-press feedback and the ripple. Longer search excerpts may grow taller.
+@Composable private fun DrawerEntry(active:Boolean,highlighted:Boolean=active,tab:Boolean=false,gap:Dp=if(tab)14.dp else 7.dp,
+ onClick:()->Unit,onLongClickLabel:String?=null,onLongClick:(()->Unit)?=null,content:@Composable RowScope.()->Unit){
+ val press=remember{MutableInteractionSource()}
+ Box(Modifier.fillMaxWidth().semantics{selected=active}
+  .combinedClickable(press,null,role=Role.Button,onClick=onClick,
+   onLongClickLabel=onLongClickLabel,onLongClick=onLongClick)
+  .heightIn(min=48.dp),contentAlignment=Alignment.Center){
+  Row(Modifier.fillMaxWidth().heightIn(min=if(tab)40.dp else 38.dp).clip(RoundedCornerShape(20.dp))
+   .background(selection(highlighted)).indication(press,LocalIndication.current)
+   .padding(horizontal=if(tab)13.dp else 12.dp,vertical=5.dp),
+   verticalAlignment=Alignment.CenterVertically,
+   horizontalArrangement=Arrangement.spacedBy(gap),
+   content=content)
+ }
+}
+
 @Composable private fun PinnedProject(vm:Pocket,p:Project,close:()->Unit){
  var menu by remember{mutableStateOf(false)}
  val active=vm.tab==Tabs.Projects&&vm.projectPage==p.id&&vm.panel==PocketPanel.None
  val pulse=rememberPulse()
  Box(Modifier.fillMaxWidth()){
-  Box(Modifier.fillMaxWidth().clip(CircleShape).semantics{selected=active}
-   .combinedClickable(role=Role.Button,onClick=touch{vm.openProject(p.id);close()},
-    onLongClickLabel="Действия проекта",onLongClick={pulse(Pulse.Open);menu=true})
-   .heightIn(min=48.dp),contentAlignment=Alignment.Center){
-   Row(Modifier.fillMaxWidth().background(selection(menu||active),CircleShape).heightIn(min=38.dp)
-    .padding(horizontal=12.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
-    horizontalArrangement=Arrangement.spacedBy(10.dp)){
-    ProjectBadge(p,small=true)
-    Text(p.name,color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-   }
+  DrawerEntry(active,menu||active,gap=10.dp,onClick=touch{vm.openProject(p.id);close()},
+   onLongClickLabel="Действия проекта",onLongClick={pulse(Pulse.Open);menu=true}){
+   ProjectBadge(p,small=true)
+   Text(p.name,color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   }
   ProjectActions(vm,p,menu){menu=false}
  }
@@ -158,16 +172,12 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
   for(dest in destinations){
    val active=vm.tab==dest.tab&&vm.panel==PocketPanel.None&&
     (dest.tab!=Tabs.Projects||vm.projects.none{it.id==vm.projectPage&&it.pinned})
-   // Leave the full row tappable, with a shallower highlight around the label.
-   Box(Modifier.fillMaxWidth().semantics{selected=active}.clip(CircleShape)
-    .clickable(role=Role.Button,onClick=touch{if(!vm.leaveProject())return@touch;vm.tab=dest.tab;vm.projectPage=null;vm.panel=PocketPanel.None;close()})
-    .heightIn(min=48.dp),contentAlignment=Alignment.Center){
-    Row(Modifier.fillMaxWidth().background(selection(active),CircleShape).heightIn(min=40.dp)
-     .padding(horizontal=13.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically,
-     horizontalArrangement=Arrangement.spacedBy(14.dp)){
-     Glyph(dest.icon,if(active)Sky else Ink,18)
-     Text(stringResource(dest.title),fontSize=14.sp,fontWeight=if(active)Bold else Medium,color=Ink)
-    }
+   DrawerEntry(active,tab=true,onClick=touch{
+    if(!vm.leaveProject())return@touch
+    vm.tab=dest.tab;vm.projectPage=null;vm.panel=PocketPanel.None;close()
+   }){
+    Glyph(dest.icon,if(active)Sky else Ink,18)
+    Text(stringResource(dest.title),fontSize=14.sp,fontWeight=if(active)Bold else Medium,color=Ink)
    }
   }
   HorizontalDivider(Modifier.padding(start=12.dp,end=12.dp,top=10.dp),color=LineColor)
@@ -184,28 +194,20 @@ internal suspend fun historyMatches(chats:List<ThreadData>,projects:Map<String,S
  val actions=stringResource(R.string.nav_actions_for,chat.pretty)
  fun show(){pulse(Pulse.Open);setMenu(chat.id)}
  Box(Modifier.fillMaxWidth()){
-  Row(Modifier.fillMaxWidth().clip(CircleShape)
-   .semantics{selected=active}
-   .combinedClickable(onClick={
+  DrawerEntry(active,if(menuId==null)active else menu,onClick={
     if(vm.importing&&!active)vm.toast(vm.ctx.getString(R.string.import_wait))
     else{
      pulse(Pulse.Tick);vm.open(chat);close()
      if(match.excerpt!=null){vm.filter=term;vm.filtering=true}
     }
-   },onLongClickLabel=actions,onLongClick=::show)
-   .heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-   Row(Modifier.fillMaxWidth().background(selection(if(menuId==null)active else menu),CircleShape)
-    .heightIn(min=38.dp).padding(horizontal=12.dp,vertical=5.dp),
-    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+   },onLongClickLabel=actions,onLongClick=::show){
     if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,14)
     if(chat.parentId!=null)Glyph(R.drawable.ic_git_branch,Muted,15,"Ветка")
     Column(Modifier.weight(1f)){
      Text(chat.pretty,color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-     match.project?.let{Text(it,color=Muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
      match.excerpt?.let{Text(it,color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}
     }
     vm.runs[chat.id]?.let{RunIndicator(it)}
-   }
   }
   ActionBubble(actions,visible=menu,close={setMenu(null)}){
    val time=remember(chat.time){android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(chat.time))}
