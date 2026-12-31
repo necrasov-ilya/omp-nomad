@@ -187,18 +187,21 @@ data class Project(val name:String,val id:String=uuid()){
  }
 }
 
-data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Line> = emptyList(),val pinned:Boolean=false,val time:Long=System.currentTimeMillis(),val projectId:String?=null,val running:Boolean=false,val model:String="",val level:String="inherit"){
- // Legacy and standalone chats keep their existing private working directory.
- val workspaceId get()=projectId?:id
- fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"project" to projectId,"running" to running,"model" to model,"level" to level)
+data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Line> = emptyList(),val pinned:Boolean=false,val time:Long=System.currentTimeMillis(),val projectId:String?=null,val running:Boolean=false,val model:String="",val level:String="inherit",
+ val parentId:String?=null,val forkAt:String?=null,val inherited:Int=0,val sharedFolder:String?=null){
+ // Keep workspace ownership independent of parent links, even after deleting a middle branch.
+ val workspaceId get()=projectId?:sharedFolder?:id
+ fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"project" to projectId,"running" to running,"model" to model,"level" to level,
+  "parent" to parentId,"forkAt" to forkAt,"inherited" to inherited.takeIf{parentId!=null},"folder" to sharedFolder)
  val pretty get()=title.ifBlank{"Новый чат"}
  companion object {
   fun read(j:JSONObject):ThreadData {
    val id=UUID.fromString(j.getString("id")).toString()
    val rows=j.optJSONArray("lines").objects(Line::read).toMutableList()
    if(j.optBoolean("running")&&rows.lastOrNull()?.who=="agent") rows[rows.lastIndex]=rows.last().copy(note="Сессия прервалась. Проверьте файлы перед повтором.")
-   val project=if(j.isNull("project"))null else UUID.fromString(j.getString("project")).toString()
-   return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),project,false,j.optString("model"),j.optString("level","inherit"))
+   fun uuidField(key:String)=if(j.isNull(key))null else UUID.fromString(j.getString(key)).toString()
+   return ThreadData(id,j.optString("title"),rows,j.optBoolean("pin"),j.optLong("time"),uuidField("project"),false,j.optString("model"),j.optString("level","inherit"),
+    uuidField("parent"),j.optString("forkAt").ifBlank{null},j.optInt("inherited").coerceIn(0,rows.size),uuidField("folder"))
   }
  }
 }

@@ -135,8 +135,13 @@ import kotlin.math.*
   PocketSheet.Catalog->Catalog(vm)
  }
  }
+ ForkDialog(vm)
  vm.pendingDelete?.let{d->
-  val details=if(d.projectId==null)"История и локальные файлы будут удалены." else "Общие файлы проекта сохранятся."
+  val details=when{
+   d.projectId!=null->"Общие файлы проекта сохранятся."
+   vm.chats.any{it.id!=d.id&&it.workspaceId==d.workspaceId}->"Другие ветки и общие файлы сохранятся."
+   else->"История и локальные файлы будут удалены."
+  }
   Confirm("Удалить чат?","«${d.pretty}». $details","Удалить",{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
  }
  if(vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.sheet==PocketSheet.None&&!drawer.isOpen&&vm.activeRun?.deferred==false){

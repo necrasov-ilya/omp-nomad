@@ -116,8 +116,9 @@ import kotlin.math.*
      Round(R.drawable.ic_share_2,"Поделиться",Color.Transparent,Muted,48,18){vm.shareChat(ctx,listOf(row),single=true)}
     }
     if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,"Журнал действий",Color.Transparent,Muted,48,19){vm.openJournal(row)}
-    Round(R.drawable.ic_rotate_ccw,"Вставить запрос в поле ввода",Color.Transparent,Muted,48,18){
-     vm.insertRequest(row)
+    if(!vm.activeBusy){
+     Round(R.drawable.ic_rotate_ccw,"Создать ответ заново",Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row,true)}
+     Round(R.drawable.ic_git_branch,"Создать ветку отсюда",Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row)}
     }
     if(vm.showStats)Text(if(row.tokens>0)row.tokens.toString()+" ток." else row.model,Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
    }

@@ -65,7 +65,7 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
    }
   }
   if(user.note.isNotBlank())Text(user.note,color=Alarm,fontSize=12.sp)
-  if(message.isNotEmpty())SelectionContainer{Text(message,Modifier.pane(Bubble,22).padding(horizontal=16.dp,vertical=12.dp+RowGap),color=Ink,fontSize=16.sp,lineHeight=23.sp)}
+  if(message.isNotEmpty())SelectionContainer{Text(message,Modifier.pane(Bubble,22).padding(horizontal=14.dp,vertical=10.dp+RowGap),color=Ink,fontSize=15.sp,lineHeight=22.sp)}
  }
 }
 
@@ -74,6 +74,9 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  val rows=remember(vm.active.lines,term){
   if(term.isEmpty())vm.active.lines else vm.active.lines.filter{it.body.contains(term,true)}
  }
+ val chat=vm.active
+ val children=remember(vm.chats,chat.id){vm.chats.filter{it.parentId==chat.id}.groupBy{it.forkAt}}
+ val parents=remember(vm.chats,chat.parentId){vm.chats.filter{it.id==chat.parentId}}
  val list=rememberLazyListState()
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
@@ -121,10 +124,13 @@ private fun Modifier.fadingEdge(bottom:Dp)=graphicsLayer{compositingStrategy=Com
  LazyColumn(Modifier.fillMaxSize().fadingEdge(bottom).nestedScroll(gesture),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=10.dp,bottom=bottom+10.dp)){
   itemsIndexed(rows,key={_,r->r.id}){index,r->
    Column(Modifier.fillMaxWidth()){
-    if(index>0)Spacer(Modifier.height(19.dp+RowGap))
+    if(index>0)Spacer(Modifier.height(14.dp+RowGap))
+    if(term.isEmpty()&&index==0&&chat.inherited==0)BranchLink(vm,parents,parent=true)
     if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
      UserBubble(vm,r)
     }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy)
+    if(term.isEmpty()&&index+1==chat.inherited)BranchLink(vm,parents,parent=true)
+    children[r.id]?.let{BranchLink(vm,it)}
    }
   }
   if(rows.isEmpty())item{Message("Нет совпадений")}
