@@ -30,6 +30,29 @@ internal class SpeechEnvelope{
  }
 }
 
+// Meter time follows complete PCM windows, not the wall clock or the sizes
+// returned by READ_NON_BLOCKING. An isolated click must not light up a whole bar.
+internal class SpeechMeter{
+ private val envelope=SpeechEnvelope()
+ private var measured=0
+ fun read(samples:ShortArray,used:Int,onLevel:(VoiceMeter)->Unit){
+  val window=TinyAsr.sampleRate*MeterPeriodMs/1000
+  val block=TinyAsr.sampleRate/200 // 5 ms
+  while(used-measured>=window){
+   val end=measured+window
+   var peak=0
+   var sustained=0
+   while(measured<end){
+    var local=0
+    repeat(block){local=maxOf(local,abs(samples[measured++].toInt()))}
+    sustained=maxOf(sustained,minOf(local,peak))
+    peak=maxOf(peak,local)
+   }
+   onLevel(VoiceMeter(end/TinyAsr.sampleRate,envelope.sample(sustained)))
+  }
+ }
+}
+
 // Never send audio to the agent or create a temporary recording on disk.
 internal class VoiceRecorder(private val context: Context) : AudioInput {
  private val finished = AtomicBoolean()
@@ -54,9 +77,7 @@ internal class VoiceRecorder(private val context: Context) : AudioInput {
    var used = 0
    val start = SystemClock.elapsedRealtime()
    var lastRead = start
-   var lastMeter = 0L
-   val envelope=SpeechEnvelope()
-   var peak = 0
+   val meter=SpeechMeter()
    while (!finished.get() && used < samples.size) {
     ensureActive()
     val now = SystemClock.elapsedRealtime()
@@ -70,13 +91,8 @@ internal class VoiceRecorder(private val context: Context) : AudioInput {
      continue
     }
     lastRead = now
-    for (i in used until used + count) peak = maxOf(peak, abs(samples[i].toInt()))
     used += count
-    if (now - lastMeter >= MeterPeriodMs) {
-     onLevel(VoiceMeter(used / rate, envelope.sample(peak)))
-     peak = 0
-     lastMeter = now
-    }
+    meter.read(samples,used,onLevel)
    }
    samples.copyOf(used)
   } finally {

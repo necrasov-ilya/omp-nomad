@@ -40,8 +40,8 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  private var target:LiveRun?=null
  var phase by mutableStateOf(VoicePhase.Idle);private set
  val active get()=phase!=VoicePhase.Idle
- var meter by mutableStateOf(VoiceMeter());private set
- var levels by mutableStateOf(emptyList<Float>());private set
+ var seconds by mutableIntStateOf(0);private set
+ var wave by mutableStateOf(VoiceWave());private set
 
  fun start(){
   if(active||owner!=vm.active.id||vm.sheet!=PocketSheet.None)return
@@ -49,16 +49,16 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
   input=mic
   delivery=null
   target=null
-  meter=VoiceMeter()
-  levels=emptyList()
+  seconds=0
+  wave=VoiceWave()
   phase=VoicePhase.Recording
   job=scope.launch{
    try{
     val samples=mic.record{value->
      launch(Dispatchers.Main.immediate){
       if(input===mic&&phase==VoicePhase.Recording){
-       meter=value
-       levels=(levels+value.level.coerceIn(0f,1f)).takeLast(112)
+       seconds=value.seconds
+       wave.append(value.level)
       }
      }
     }
@@ -104,7 +104,6 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  private fun reset(){
   input=null;job=null;delivery=null;target=null
   phase=VoicePhase.Idle
-  levels=emptyList()
  }
 }
 
@@ -118,6 +117,10 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
    val language=vm.prefs.getString(LanguageKey,Locale.getDefault().language)
    engine.transcribe(audio,language?.takeIf{it in languages}?:languages.first())
   }
+ }
+ val pulse=rememberPulse()
+ LaunchedEffect(voice,voice.phase){
+  if(voice.phase==VoicePhase.Recording)pulse(Pulse.Record)
  }
  var waiting by remember(voice){mutableStateOf(false)}
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
@@ -161,10 +164,6 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
 }
 
 @Composable internal fun VoiceBar(voice:Dictation,run:LiveRun?,vm:Pocket){
- val pulse=rememberPulse()
- LaunchedEffect(voice,voice.phase){
-  if(voice.phase==VoicePhase.Recording)pulse(Pulse.Record)
- }
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
   InputButton(R.drawable.ic_x,stringResource(R.string.voice_stop),17,Panel,Ink,Pulse.Cancel,voice::cancel)
   if(voice.phase==VoicePhase.Decoding){
@@ -172,10 +171,10 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
     .semantics{liveRegion=LiveRegionMode.Polite},color=Muted,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
    CircularProgressIndicator(Modifier.padding(14.dp).size(20.dp),strokeWidth=2.dp,color=Sky)
   }else{
-   val seconds=voice.meter.seconds
+   val seconds=voice.seconds
    val duration="%d:%02d".format(Locale.ROOT,seconds/60,seconds%60)
    val label=stringResource(R.string.voice_recording,duration,"1:30")
-   Waveform(voice.levels,Modifier.weight(1f).padding(horizontal=5.dp).height(36.dp).semantics{contentDescription=label})
+   Waveform(voice.wave,Modifier.weight(1f).padding(horizontal=5.dp).height(36.dp).semantics{contentDescription=label})
    if(seconds>=VoiceSeconds-10)Text(duration,fontSize=12.sp,color=Alarm)
    InputButton(R.drawable.ic_square,stringResource(R.string.voice_finish),13,Panel,Ink,Pulse.Stop){voice.finish()}
    SendButton(run,vm){voice.finish(it)}
@@ -183,31 +182,44 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
  }
 }
 
-// Fixed pitch dots in quiet passages. Interpolate the most recent peak to avoid
-// jumping a whole column on each meter read. Only the canvas redraws on frames.
-@Composable internal fun Waveform(levels:List<Float>,modifier:Modifier){
+// A fixed-size history and an absolute cursor let the animation continue from
+// its last drawn position when the next sample arrives, even after a buffer wrap.
+internal class VoiceWave {
+ private val levels=FloatArray(128)
+ var count by mutableIntStateOf(0);private set
+ fun append(level:Float){
+  levels[count%levels.size]=level.coerceIn(0f,1f)
+  count++
+ }
+ private fun at(index:Int):Float{
+  if(index<0||index>=count||index<count-levels.size)return 0f
+  return levels[index%levels.size]
+ }
+ fun level(position:Float):Float{
+  if(position<=0f)return 0f
+  val past=position.toInt()
+  val last=at(past-1)
+  return last+(at(past)-last)*(position-past)
+ }
+}
+
+@Composable internal fun Waveform(wave:VoiceWave,modifier:Modifier){
  val ink=Ink
  val motion=LocalMotion.current
- val shift=remember{Animatable(1f)}
- LaunchedEffect(levels,motion){
-  if(motion&&levels.isNotEmpty()){
-   shift.snapTo(0f)
-   shift.animateTo(1f,tween(MeterPeriodMs,easing=LinearEasing))
-  }else shift.snapTo(1f)
- }
+ val cursor=animateFloatAsState(wave.count.toFloat(),
+  if(motion)spring(dampingRatio=1f,stiffness=1600f) else snap(),label="voice meter")
  Canvas(modifier){
   val pitch=6.dp.toPx()
   val count=max(1,(size.width/pitch).toInt())
   val width=2.7.dp.toPx()
   val origin=(size.width-(count-1)*pitch)/2
+  val head=cursor.value
   for(i in 0 until count){
-   val n=levels.size-count+i
-   val previous=levels.getOrNull(n-1)?:0f
-   val next=levels.getOrNull(n)?:0f
-   val level=(previous+(next-previous)*shift.value).coerceIn(0f,1f)
+   val position=head-(count-1-i)
+   val level=wave.level(position)
    val span=level*(size.height-width)*.5f
    val x=origin+i*pitch
-   val color=ink.copy(alpha=if(n<0).23f else (.4f+.52f*level))
+   val color=ink.copy(alpha=.23f+.17f*position.coerceIn(0f,1f)+.52f*level)
    if(span<.3f)drawCircle(color,width/2,Offset(x,center.y))
    else drawLine(color,Offset(x,center.y-span),Offset(x,center.y+span),width,StrokeCap.Round)
   }

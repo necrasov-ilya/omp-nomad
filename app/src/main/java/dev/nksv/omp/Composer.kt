@@ -108,7 +108,7 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  var layout by remember{mutableStateOf<TextLayoutResult?>(null)}
  val scroll=rememberScrollState()
  val long=(layout?.lineCount?:0)>5||scroll.canScrollForward||scroll.canScrollBackward
- val brief=compact&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!voice.active&&!expanded&&
+ val brief=compact&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!expanded&&
   vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
  val level=picker.values.firstOrNull{
   if(vm.orchestration)it.orchestration else it.effort==vm.effort
@@ -150,7 +150,7 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  @Composable fun controls(){
   val transition=Modifier.fillMaxWidth().graphicsLayer{
    alpha=enter.value.coerceIn(0f,1f)
-   translationY=(1-enter.value)*10.dp.toPx()
+   if(!recording)translationY=(1-enter.value)*10.dp.toPx()
   }
   if(recording){Box(transition){VoiceBar(voice,run,vm)};return}
   Row(transition,verticalAlignment=Alignment.CenterVertically){
@@ -214,7 +214,7 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
      }
     }
     val side=if(brief)50.dp else 12.dp
-    Box(Modifier.fillMaxWidth().weight(1f,fill=expanded).padding(start=side,end=if(expanded&&!showFiles)44.dp else side)
+    if(!brief||!recording)Box(Modifier.fillMaxWidth().weight(1f,fill=expanded).padding(start=side,end=if(expanded&&!showFiles)44.dp else side)
      .padding(top=if(brief)0.dp else 11.dp,bottom=if(brief)0.dp else 5.dp)
      .then(if(expanded)Modifier.fillMaxHeight() else Modifier.height(if(brief)48.dp else height))
      .scrollFade(scroll,if(expanded)Ground else Surface2),contentAlignment=when{brief&&project->Alignment.Center;brief->Alignment.CenterStart;else->Alignment.TopStart}){
