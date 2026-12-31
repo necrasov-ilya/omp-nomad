@@ -64,9 +64,9 @@ private enum class AgentPage(val title:String){
  val features=vm.features
  val project=vm.project
  val workspaceId=vm.active.workspaceId
- val shared=project==null&&vm.chats.any{it.id!=vm.active.id&&it.workspaceId==workspaceId}
+ val shared=fromChat&&project==null&&vm.chats.any{it.id!=vm.active.id&&it.workspaceId==workspaceId}
  var scope by rememberSaveable(workspaceId){mutableIntStateOf(0)}
- val id=if(scope==0)workspaceId else GlobalBook
+ val id=if(fromChat&&scope==0)workspaceId else GlobalBook
  val book=remember(features,id,features.bookRevision){features.book(id)}
  var editor by rememberSaveable(id){mutableStateOf<Int?>(null)}
  fun save(next:AgentBook){
@@ -74,9 +74,9 @@ private enum class AgentPage(val title:String){
   // Keep a standalone, still-empty chat reachable after switching away from its private folder.
   if(project==null&&id==workspaceId&&vm.active.lines.isEmpty()&&vm.chats.none{it.id==vm.active.id})vm.replace(vm.active)
  }
- ChoiceBar(listOf(if(project!=null)"Этот проект" else if(shared)"Все ветки" else "Этот чат","Везде"),scope){scope=it}
+ if(fromChat)ChoiceBar(listOf(if(project!=null)"Этот проект" else if(shared)"Все ветки" else "Этот чат","Везде"),scope){scope=it}
  Hint(when{
-  scope==1->"Общие записи получит выбранная модель во всех чатах и проектах."
+  id==GlobalBook->"Эти записи получит модель во всех чатах и проектах."
   project!=null->"Модель получит эти записи во всех чатах проекта «${project.name}»."
   shared->"Модель получит эти записи во всех ветках с общей папкой."
   else->"Модель получит эти записи только в чате «${vm.active.pretty}»."
@@ -127,11 +127,52 @@ private enum class AgentPage(val title:String){
  }
 }
 
+// The active chat may still belong to another workspace when a project opens.
+// Bind the saved draft and the same rule book used by chat shortcuts to the selected project.
+@Composable internal fun ProjectInstructions(vm:Pocket,p:Project,close:()->Unit)=key(p.id){
+ val features=vm.features
+ val book=remember(features,p.id,features.bookRevision){features.book(p.id)}
+ var text by rememberSaveable{mutableStateOf(book.rules)}
+ var enabled by rememberSaveable{mutableStateOf(book.rules.isBlank()||book.useRules)}
+ var deleting by rememberSaveable{mutableStateOf(false)}
+ val value=text.trim()
+ val issue=entryIssue(text,RulesLength)
+ fun save(next:String){
+  features.saveBook(p.id,book.copy(rules=next,useRules=next.isEmpty()||enabled))
+  close()
+ }
+ Sheet(vm,"Инструкции проекта",close){
+  Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())){
+   Hint("Для всех чатов проекта «${p.name}». Текущие задачи не изменятся.")
+   Field(text,"Что учитывать в этом проекте?",lines=9){text=it}
+   EntryCounter(text,RulesLength,issue)
+   if(book.rules.isNotBlank()){
+    Item(R.drawable.ic_list_checks,"Применять инструкции",toggle=enabled){enabled=!enabled}
+   }
+   if(value.isEmpty()&&book.rules.isNotEmpty()){
+    Primary("Удалить инструкции",background=Alarm){deleting=true}
+   }else{
+    Primary("Сохранить",issue==null&&value.isNotEmpty()&&(value!=book.rules||enabled!=book.useRules)){save(value)}
+   }
+  }
+ }
+ if(deleting)Confirm("Удалить инструкции?","Заметки проекта и общие правила сохранятся.","Удалить",{deleting=false}){save("")}
+}
+
+private fun entryIssue(text:String,limit:Int)=when{
+ '\u0000' in text->"Удалите нулевой символ из текста"
+ text.length>limit->"Сократите текст до $limit символов"
+ else->null
+}
+@Composable private fun EntryCounter(text:String,limit:Int,issue:String?){
+ Text(issue?:"${text.length} / $limit",color=if(issue!=null)Alarm else Muted,fontSize=13.sp,modifier=Modifier.padding(6.dp))
+}
+
 @Composable private fun BookEditor(rule:Boolean,original:String,draft:String,close:()->Unit,save:(String)->Unit){
  var text by rememberSaveable{mutableStateOf(original)}
  var deleting by rememberSaveable{mutableStateOf(false)}
  val limit=if(rule)RulesLength else NoteLength
- val invalid='\u0000' in text||text.length>limit
+ val issue=entryIssue(text,limit)
  if(deleting){
   Confirm(if(rule)"Удалить правила?" else "Удалить заметку?","Уже отправленные сообщения и ответы модели не изменятся.",
    "Удалить",{deleting=false}){save("")}
@@ -141,15 +182,11 @@ private enum class AgentPage(val title:String){
   text={
    Column(Modifier.verticalScroll(rememberScrollState())){
     Field(text,if(rule)"Например, отвечай по-русски и приводи команды проверки" else "Что учесть в следующих ответах?",lines=if(rule)9 else 6){text=it}
-    Text(when{
-     '\u0000' in text->"Удалите нулевой символ из текста"
-     text.length>limit->"Сократите текст до $limit символов"
-     else->"${text.length} / $limit"
-    },color=if(invalid)Alarm else Muted,fontSize=13.sp,modifier=Modifier.padding(6.dp))
+    EntryCounter(text,limit,issue)
     if(draft.isNotBlank()&&text.isBlank())TextButton({text=draft.trim()}){Text("Вставить черновик",color=Sky)}
     if(original.isNotEmpty())TextButton({deleting=true}){Text(if(rule)"Удалить правила" else "Удалить заметку",color=Alarm)}
    }
-  },confirmButton={TextButton({save(text.trim())},enabled=!invalid&&text.isNotBlank()&&text.trim()!=original){Text("Сохранить")}},
+  },confirmButton={TextButton({save(text.trim())},enabled=issue==null&&text.isNotBlank()&&text.trim()!=original){Text("Сохранить")}},
   dismissButton={TextButton(close){Text("Отмена")}})
 }
 
