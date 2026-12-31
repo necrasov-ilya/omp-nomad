@@ -87,6 +87,7 @@ import kotlin.math.*
 }
 
 @Composable fun Chat(vm:Pocket,drawer:()->Unit,dictate:()->Unit){
+ val turn=rememberNewTurn(vm)
  val searchOnly=searchOnly(vm)
  val header=!hideHeader(vm)
  val expanded=vm.draftExpanded
@@ -97,7 +98,7 @@ import kotlin.math.*
    val parent=vm.active.projectId
    if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,"Назад в проект"){vm.openProject(parent,focusInput=false)}
    else Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
-   RunningChats(vm,Modifier.weight(1f))
+   RunningChats(vm,Modifier.weight(1f).enterTurn(turn))
    Row(Modifier.pane(Surface2,24),verticalAlignment=Alignment.CenterVertically){
     Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent){vm.newChat()}
     Spacer(Modifier.size(1.dp,22.dp).background(LineColor))
@@ -120,7 +121,7 @@ import kotlin.math.*
     Box(Modifier.weight(1f)){Field(vm.filter,"Найти сообщение",R.drawable.ic_search){vm.filter=it}}
     TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
    }
-   Conversation(vm,Modifier.weight(1f)){compact->
+   Conversation(vm,Modifier.weight(1f),turn){compact->
     if(header&&!vm.setup.ready){
      val s=vm.setup
      Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -154,12 +155,19 @@ import kotlin.math.*
 @Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean){
  val ctx=LocalContext.current
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  if(row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking})ThoughtChain(vm,row,running)
+  val chain=row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking}
+  if(chain)ThoughtChain(vm,row,running)
   if(row.body.isNotBlank())Markdown(row.body,running,row.interruptedTurn){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
     TextButton(onClick=touch{run.deferred=false}){Text("Ответить OMP",color=Sky)}
+   }else if(!chain&&row.body.isBlank()){
+    Row(Modifier.height(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+     Dot(Sky,6)
+     Dot(Sky.copy(alpha=.65f),6)
+     Dot(Sky.copy(alpha=.35f),6)
+    }
    }
   }else{
    if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}

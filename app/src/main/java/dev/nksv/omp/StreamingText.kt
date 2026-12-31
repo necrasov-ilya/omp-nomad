@@ -14,10 +14,9 @@ import kotlinx.coroutines.*
 
 // A streaming run can append several chunks inside one fade. Keep their clocks
 // independent; using animated spans would remeasure every preceding paragraph.
-private class InkTail{
+private class InkTail(private var length:Int){
  private class Chunk(val from:Int,val to:Int,var born:Long=-1){lateinit var path:Path}
  private val chunks=ArrayDeque<Chunk>()
- private var length=0
  private var frame by mutableLongStateOf(0L)
  private var job:Job?=null
  private val layer=Paint()
@@ -60,7 +59,9 @@ private class InkTail{
 @Composable internal fun StreamText(text:AnnotatedString,running:Boolean,color:Color,fontSize:TextUnit,lineHeight:TextUnit,
  modifier:Modifier=Modifier,family:FontFamily?=null){
  val animate=running&&LocalLook.current.motion==Motion.FULL
- val ink=if(animate)remember{InkTail()} else null
+ // A paragraph may already be long when the lazy list brings it back on screen.
+ // Only ink added after that first layout should fade in.
+ val ink=if(animate)remember{InkTail(text.length)} else null
  val scope=rememberCoroutineScope()
  Text(text,if(ink==null)modifier else modifier.drawWithContent{ink.draw(this)},fontFamily=family,
   color=color,fontSize=fontSize,lineHeight=lineHeight,onTextLayout={layout->ink?.accept(layout,scope)})
