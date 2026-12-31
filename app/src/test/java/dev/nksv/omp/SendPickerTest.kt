@@ -17,7 +17,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35], qualifiers="w392dp-h860dp-420dpi")
@@ -89,9 +88,6 @@ class SendPickerTest {
   ui.onNodeWithText("Интеллект").assertDoesNotExist()
   check(sent.size==1&&vm.effort=="low")
   preview()
-  val screen=File("build/screens/Intelligence.png")
-  screen.parentFile?.mkdirs()
-  screen.outputStream().use{snapshot().compress(Bitmap.CompressFormat.PNG,95,it)}
   send.performTouchInput{up()}
   ui.onNodeWithText("Интеллект").assertDoesNotExist()
   check(sent==listOf("low","high")&&vm.effort=="high")
@@ -108,7 +104,14 @@ class SendPickerTest {
   vm.runs[busy.id]=LiveRun(busy,1) // Skip starting a native Linux environment.
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.runOnIdle{vm.boot()}
-  ui.waitUntil(10000){vm.active.id==original.active.id&&vm.draft==text}
+  // Boot resumes on the paused Android looper after the disk read.
+  ui.waitUntil(10000){
+   org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+   vm.active.id==original.active.id&&vm.draft==text
+  }
+  androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+  ui.mainClock.advanceTimeByFrame()
+  ui.onNodeWithContentDescription("Отправить").assertIsDisplayed()
   val field=ui.onNode(hasSetTextAction()).assertIsDisplayed().assertIsNotFocused().assertTextContains(text)
   val rect=field.fetchSemanticsNode().boundsInWindow
   val image=snapshot()

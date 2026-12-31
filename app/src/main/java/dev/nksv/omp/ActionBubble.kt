@@ -18,12 +18,12 @@ import androidx.compose.ui.window.*
 
 // Prefer the free space next to the pressed row. The visible frame can shrink
 // while the IME is open, or become narrower than the menu in split-screen.
-internal class ActionPosition(private val end:Boolean, private val gap:Int):PopupPositionProvider {
+internal class ActionPosition(private val end:Boolean, private val gap:Int,private val anchorGap:Int=gap):PopupPositionProvider {
  override fun calculatePosition(anchorBounds:IntRect,windowSize:IntSize,layoutDirection:LayoutDirection,popupContentSize:IntSize):IntOffset {
   val right=end==(layoutDirection==LayoutDirection.Ltr)
   val x=if(right)anchorBounds.right-popupContentSize.width else anchorBounds.left
-  val above=anchorBounds.top-gap-popupContentSize.height
-  val below=anchorBounds.bottom+gap
+  val above=anchorBounds.top-anchorGap-popupContentSize.height
+  val below=anchorBounds.bottom+anchorGap
   val lastY=windowSize.height-popupContentSize.height-gap
   val y=when {
    below<=lastY -> below
@@ -36,14 +36,15 @@ internal class ActionPosition(private val end:Boolean, private val gap:Int):Popu
  }
 }
 
-@Composable internal fun ActionBubble(title:String,end:Boolean=false,close:()->Unit,content:@Composable ColumnScope.()->Unit){
+@Composable internal fun ActionBubble(title:String,end:Boolean=false,anchorGap:Dp=8.dp,close:()->Unit,content:@Composable ColumnScope.()->Unit){
  val density=LocalDensity.current
  val gap=with(density){8.dp.roundToPx()}
  val config=LocalConfiguration.current
  val width=minOf((config.screenWidthDp-24).coerceAtLeast(1).dp,(244+64*(density.fontScale-1f).coerceIn(0f,1f)).dp)
  val height=(config.screenHeightDp-64).coerceAtLeast(48).dp
  val shape=RoundedCornerShape(22.dp)
- Popup(remember(end,gap){ActionPosition(end,gap)},onDismissRequest=close,
+ val inset=with(density){anchorGap.roundToPx()}
+ Popup(remember(end,gap,inset){ActionPosition(end,gap,inset)},onDismissRequest=close,
   properties=PopupProperties(focusable=true,dismissOnBackPress=true,dismissOnClickOutside=true)){
   Surface(Modifier.width(width).heightIn(max=height).semantics{paneTitle=title},
    shape=shape,color=Ink.copy(alpha=.065f).compositeOver(Panel),

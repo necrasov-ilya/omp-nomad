@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 
 @Composable internal fun rememberImport(vm: Pocket): (String) -> Unit {
  var owner by rememberSaveable { mutableStateOf<String?>(null) }
@@ -39,7 +40,7 @@ internal val LocalAttachmentPicker = staticCompositionLocalOf<(String)->Unit> { 
 @Composable internal fun AddBubble(vm:Pocket) {
  val pick=LocalAttachmentPicker.current
  val close={vm.sheet=PocketSheet.None}
- ActionBubble(stringResource(R.string.add_title),close=close) {
+ ActionBubble(stringResource(R.string.add_title),anchorGap=0.dp,close=close) {
   BubbleAction(R.drawable.ic_image,stringResource(R.string.add_photo)){close();pick("image/*")}
   BubbleAction(R.drawable.ic_paperclip,stringResource(R.string.add_files)){close();pick("*/*")}
   BubbleAction(R.drawable.ic_folder_open,stringResource(R.string.add_workspace)){close();vm.panel=PocketPanel.Files}

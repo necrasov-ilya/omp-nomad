@@ -245,7 +245,20 @@ class ScreensTest {
   val control=ui.onNodeWithContentDescription("Изменить уровень рассуждения")
   val editor=ui.onNode(hasSetTextAction())
   check(control.fetchSemanticsNode().boundsInRoot.top>=editor.fetchSemanticsNode().boundsInRoot.bottom)
+  ui.runOnIdle{vm.setAccess(Approval.Full)}
+  ui.onNodeWithContentDescription("Добавить · полный доступ").assertIsDisplayed()
   save("Composer")
+  val send=ui.onNodeWithContentDescription("Отправить")
+  send.performTouchInput{down(center)}
+  ui.mainClock.advanceTimeBy(400)
+  ui.onNodeWithText("Интеллект").assertIsDisplayed()
+  val high=ui.onNodeWithText("Высокий").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+  val centerY=send.fetchSemanticsNode().boundsInRoot.center.y
+  send.performTouchInput{moveBy(androidx.compose.ui.geometry.Offset(0f,high.center.y-centerY))}
+  save("Intelligence")
+  send.performTouchInput{moveTo(center);up()}
+  ui.onNodeWithText("Интеллект").assertDoesNotExist()
+  ui.runOnIdle{check(vm.effort=="medium"&&vm.draft=="Сверь размеры и сохрани результат"&&!vm.busy)}
   control.performClick()
   val track=ui.onNodeWithContentDescription("Уровень рассуждения")
   track.performTouchInput{swipeLeft()}
@@ -460,6 +473,7 @@ class ScreensTest {
   save("ChatActions",true)
   ui.runOnIdle{vm.sheet=PocketSheet.None}
   ui.onNodeWithContentDescription("Меню").performClick()
+  save("Drawer")
   ui.onNodeWithText(target.pretty).performTouchInput{longClick()}
   ui.onNodeWithText("Закрепить").assertIsDisplayed()
   ui.onNodeWithText("Рассуждения").assertDoesNotExist()
@@ -614,7 +628,7 @@ class ScreensTest {
   ui.onNodeWithText("Отклонить").assertIsDisplayed()
   ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
-  save("Drawer")
+  ui.onNodeWithText("Здесь появятся ваши чаты").assertIsDisplayed()
  }
  @Test fun dictationAndFilesStayAvailableWithAnUnsentMessage(){
   val vm=Pocket(ui.activity)

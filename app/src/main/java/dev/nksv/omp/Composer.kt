@@ -86,7 +86,9 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
 
 @Composable internal fun Composer(vm:Pocket,dictate:()->Unit,compact:Boolean=false){
  val (voice,begin)=rememberDictation(vm,dictate)
- ComposerBody(vm,voice,begin,compact)
+ // The constraints subcomposition captures both the draft and the send state.
+ // Replace them together when a saved conversation arrives after the first frame.
+ key(vm.active.id){ComposerBody(vm,voice,begin,compact)}
 }
 
 @Composable internal fun ComposerBody(vm:Pocket,voice:Dictation,begin:()->Unit,compact:Boolean=false){
@@ -95,18 +97,18 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
  val picker=LocalEffortPicker.current
  val delivery=LocalSendPicker.current
  val run=vm.activeRun
- var focused by remember(vm.active.id){mutableStateOf(false)}
- var expanded by remember(vm.active.id){mutableStateOf(false)}
- var editing by remember(vm.active.id){mutableStateOf(TextFieldValue(vm.draft,TextRange(vm.draft.length)))}
+ var focused by remember{mutableStateOf(false)}
+ var expanded by remember{mutableStateOf(false)}
+ var editing by remember{mutableStateOf(TextFieldValue(vm.draft,TextRange(vm.draft.length)))}
  val value=if(editing.text==vm.draft)editing else TextFieldValue(vm.draft,TextRange(vm.draft.length))
  SideEffect{if(editing!=value)editing=value}
- var layout by remember(vm.active.id){mutableStateOf<TextLayoutResult?>(null)}
- val scroll=key(vm.active.id){rememberScrollState()}
+ var layout by remember{mutableStateOf<TextLayoutResult?>(null)}
+ val scroll=rememberScrollState()
  val long=(layout?.lineCount?:0)>5||scroll.canScrollForward||scroll.canScrollBackward
  val brief=compact&&run==null&&!vm.importing&&!focused&&!picker.open&&!voice.active&&!expanded&&
   vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
  val level=if(picker.values.size>1)vm.effort.takeIf{it in picker.values}?:"inherit" else null
- val hasContent=vm.draft.isNotBlank()||vm.attachments.isNotEmpty()
+ val hasContent=value.text.isNotBlank()||vm.attachments.isNotEmpty()
  val waiting=run?.waiting.orEmpty()
  val motion=LocalMotion.current
  val pulse=rememberPulse()
@@ -200,25 +202,21 @@ private val LocalEffortPicker=staticCompositionLocalOf<EffortPicker>{error("Comp
     Box(Modifier.fillMaxWidth().weight(1f,fill=false).padding(horizontal=if(brief)50.dp else 12.dp)
      .padding(top=if(brief)0.dp else 7.dp,bottom=if(brief)0.dp else 1.dp)
      .height(if(brief)48.dp else height).scrollFade(scroll,Surface2),contentAlignment=if(brief)Alignment.CenterStart else Alignment.TopStart){
-     if(vm.draft.isEmpty())Text(stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
+     if(value.text.isEmpty())Text(stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
       color=Muted,fontSize=15.sp,lineHeight=21.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-     // A cold boot installs the saved chat after an initially empty composition.
-     // Give each chat its own internal text layout, selection and scroll state.
-     key(vm.active.id){
-      BasicTextField(value,{next->
-       picker.open=false
-       editing=next
-       if(next.text!=vm.draft)vm.updateDraft(next.text)
-      },Modifier.fillMaxSize().verticalScroll(scroll).onPreviewKeyEvent{
-       if(it.key==Key.Enter&&(it.isCtrlPressed||it.isMetaPressed)){
-        if(it.type==KeyEventType.KeyDown&&it.nativeKeyEvent.repeatCount==0)send(if(it.isShiftPressed)Delivery.Queue else Delivery.Steer)
-        true
-       }else false
-      }.onFocusChanged{focused=it.isFocused},onTextLayout={layout=it},
-       textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.sp,lineHeight=21.sp),cursorBrush=SolidColor(Sky),
-       decorationBox={inner->Box(Modifier.fillMaxWidth().then(if(brief)Modifier.heightIn(min=48.dp) else Modifier),
-        contentAlignment=if(brief)Alignment.CenterStart else Alignment.TopStart){inner()}})
-     }
+     BasicTextField(value,{next->
+      picker.open=false
+      editing=next
+      if(next.text!=vm.draft)vm.updateDraft(next.text)
+     },Modifier.fillMaxSize().verticalScroll(scroll).onPreviewKeyEvent{
+      if(it.key==Key.Enter&&(it.isCtrlPressed||it.isMetaPressed)){
+       if(it.type==KeyEventType.KeyDown&&it.nativeKeyEvent.repeatCount==0)send(if(it.isShiftPressed)Delivery.Queue else Delivery.Steer)
+       true
+      }else false
+     }.onFocusChanged{focused=it.isFocused},onTextLayout={layout=it},
+      textStyle=LocalTextStyle.current.copy(color=Ink,fontSize=15.sp,lineHeight=21.sp),cursorBrush=SolidColor(Sky),
+      decorationBox={inner->Box(Modifier.fillMaxWidth().then(if(brief)Modifier.heightIn(min=48.dp) else Modifier),
+       contentAlignment=if(brief)Alignment.CenterStart else Alignment.TopStart){inner()}})
     }
     if(!brief)controls()
    }

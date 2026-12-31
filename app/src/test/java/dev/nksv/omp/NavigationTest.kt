@@ -31,6 +31,7 @@ class NavigationLogicTest {
   val bounds=IntSize(320,544)
   val card=IntSize(240,260)
   val pos=ActionPosition(false,8)
+  check(ActionPosition(false,8,0).calculatePosition(IntRect(16,445,64,493),bounds,LayoutDirection.Ltr,card)==IntOffset(16,185))
   check(pos.calculatePosition(IntRect(16,445,284,493),bounds,LayoutDirection.Ltr,card)==IntOffset(16,177))
   check(pos.calculatePosition(IntRect(16,10,284,58),bounds,LayoutDirection.Ltr,card)==IntOffset(16,66))
   check(pos.calculatePosition(IntRect(16,10,284,58),bounds,LayoutDirection.Rtl,card)==IntOffset(44,66))
