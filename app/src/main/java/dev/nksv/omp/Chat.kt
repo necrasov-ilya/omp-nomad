@@ -152,11 +152,11 @@ import kotlin.math.*
   }
  }
 }
-@Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean){
+@Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean,onReadSteps:()->Unit){
  val ctx=LocalContext.current
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
   val chain=row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking}
-  if(chain)ThoughtChain(vm,row,running)
+  if(chain)ThoughtChain(vm,row,running,onReadSteps)
   if(row.body.isNotBlank())Markdown(row.body,running,row.interruptedTurn){vm.openFile(it)}
   if(running){
    val run=vm.activeRun

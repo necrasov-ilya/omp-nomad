@@ -76,7 +76,7 @@ private sealed interface Event {
  Text(if(start==null&&seconds==0L)"<1 с" else "$seconds с",color=Muted,fontSize=13.sp,maxLines=1)
 }
 
-@Composable internal fun ThoughtChain(vm:Pocket,row:Line,running:Boolean){
+@Composable internal fun ThoughtChain(vm:Pocket,row:Line,running:Boolean,onReadSteps:()->Unit){
  var open by rememberSaveable(row.id,vm.showSteps){mutableStateOf(vm.showSteps)}
  val motion=LocalLook.current.motion
  val animate=motion==Motion.FULL
@@ -98,7 +98,10 @@ private sealed interface Event {
  }){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    Box(Modifier.weight(1f,fill=open).clip(CircleShape)
-    .clickable(role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{open=!open})
+    .clickable(role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{
+     if(!open)onReadSteps()
+     open=!open
+    })
     .heightIn(min=48.dp),contentAlignment=Alignment.CenterStart){
     Row(Modifier.onSizeChanged{pillWidth=it.width}.padding(start=13.dp,end=11.dp),
      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){

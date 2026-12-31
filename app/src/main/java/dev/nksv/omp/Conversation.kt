@@ -227,7 +227,11 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
     if(term.isEmpty()&&index==0&&chat.inherited==0)BranchLink(vm,parents,parent=true)
     if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
      UserBubble(vm,r)
-    }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy)
+    }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy){
+     // The user opened the journal to read from its header. Its growing
+     // height is not a new token and must not pull the header offscreen.
+     if(mode==Reading.Follow)mode=Reading.Paused
+    }
     if(term.isEmpty()&&index+1==chat.inherited)BranchLink(vm,parents,parent=true)
     children[r.id]?.let{BranchLink(vm,it)}
    }
@@ -235,7 +239,7 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
   if(rows.isEmpty())item{Message("Нет совпадений")}
   item("end"){Spacer(Modifier.height(1.dp))}
  }
- if(mode!=Reading.Follow&&term.isEmpty())Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
+ if(mode!=Reading.Follow&&term.isEmpty()&&(list.canScrollBackward||list.canScrollForward))Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
   Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
    scope.launch{
     val layout=list.layoutInfo

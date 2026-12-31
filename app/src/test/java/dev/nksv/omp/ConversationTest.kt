@@ -25,6 +25,25 @@ import kotlin.math.abs
 class ConversationTest{
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
+ @Test fun unfoldingLongJournalKeepsItsHeaderVisible(){
+  val vm=Pocket(ui.activity)
+  val reply=Line("agent","Краткий ответ",thoughts=listOf(Thought("Разбор шага\n".repeat(55),0,true)))
+  vm.active=ThreadData(lines=listOf(Line("user","Поясни"),reply))
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    Conversation(vm,Modifier.height(580.dp),rememberNewTurn(vm)){Spacer(Modifier.height(86.dp))}
+   }
+  }
+  val pill=ui.onNodeWithText("Ход решения")
+  val start=pill.getUnclippedBoundsInRoot().top
+  pill.performClick()
+  ui.waitForIdle()
+  pill.assertIsDisplayed()
+  check(abs((pill.getUnclippedBoundsInRoot().top-start).value)<1f)
+  ui.onNodeWithContentDescription("В конец").performClick()
+  ui.onNodeWithText("Краткий ответ").assertIsDisplayed()
+ }
+
  @Test fun smallDragPausesEvenWhenTheEditorShrinksAndAQueuedTurnArrives()=readHistory(true)
  @Test fun smallDragOnFinishedReplyDoesNotSnapBack()=readHistory(false)
 
