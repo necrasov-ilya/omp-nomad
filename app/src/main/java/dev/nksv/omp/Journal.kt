@@ -48,7 +48,7 @@ private sealed interface Event {
  val lastPlan=remember(row.steps){row.steps.indexOfLast{it.name=="todo"&&it.phase=="done"}}
  Column(Modifier.fillMaxWidth()){
   Row(Modifier.clip(rounded(12)).clickable(role=Role.Button,onClick=touch{open=!open})
-   .heightIn(min=44.dp).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+   .heightIn(min=48.dp).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
    Glyph(R.drawable.ic_brain,Sky,19)
    Text("Ход решения",Modifier.weight(1f,false),color=Ink,fontSize=14.sp,fontWeight=Medium)
    Text(if(row.took>=1000)"${row.took/1000} с" else chain.size.toString(),color=Muted,fontSize=13.sp)

@@ -40,7 +40,7 @@ private val tileShape=RoundedCornerShape(14.dp)
  val close={vm.panel=PocketPanel.None}
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
   Head("Оформление",onBack=close){
-   IconButton(onClick=touch{reset=true},enabled=look!=DefaultLook){
+   IconButton(onClick=touch{reset=true},modifier=Modifier.pane(Surface2,24),enabled=look!=DefaultLook){
     Glyph(R.drawable.ic_rotate_ccw,if(look==DefaultLook)Quiet.copy(.45f) else Ink,21,"Сбросить оформление")
    }
   }

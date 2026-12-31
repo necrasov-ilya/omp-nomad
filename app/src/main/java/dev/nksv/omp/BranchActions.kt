@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.*
  Box{
   Row(Modifier.clip(CircleShape).clickable(role=Role.Button,onClick=touch{
    if(targets.size==1)vm.open(targets.first()) else expanded=true
-  }).heightIn(min=40.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,
+  }).heightIn(min=48.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,
    horizontalArrangement=Arrangement.spacedBy(6.dp)){
    Glyph(R.drawable.ic_git_branch,Muted,15)
    Text(when{

@@ -60,7 +60,7 @@ internal fun Step.tasks():List<PlanPhase>{
  val complete=current==null&&done+skipped==tasks.size
  val tone=if(complete)Mint else Sky
  Column(if(inline)Modifier.fillMaxWidth() else Modifier.fillMaxWidth().pane(Panel,20)){
-  Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{expanded=!expanded}).padding(horizontal=14.dp,vertical=13.dp),
+  Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{expanded=!expanded}).heightIn(min=48.dp).padding(horizontal=14.dp,vertical=13.dp),
    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
    Glyph(R.drawable.ic_list_checks,tone,19)
    Text("План",Modifier.weight(1f),fontWeight=Medium,color=Ink,fontSize=15.sp)

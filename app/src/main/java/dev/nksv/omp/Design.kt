@@ -224,12 +224,12 @@ private val LocalHeader=compositionLocalOf{false}
 @Composable fun Tag(label:String,selected:Boolean=false,icon:Int=0,onTap:()->Unit){
  Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clip(rounded(20))
   .selectable(selected,role=Role.RadioButton,onClick=touch(onTap)),contentAlignment=Alignment.Center){
- Row(Modifier.heightIn(min=40.dp).background(if(selected)Blue else Surface2,rounded(20)).padding(horizontal=15.dp,vertical=8.dp),
-  horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
-  val c=if(selected)OnBlue else Ink
-  if(icon!=0)Glyph(icon,c,16)
-  Text(label,color=c,fontSize=14.sp,maxLines=1,fontWeight=Medium)
- }
+  Row(Modifier.heightIn(min=40.dp).background(if(selected)Blue else Surface2,rounded(20)).padding(horizontal=15.dp,vertical=8.dp),
+   horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
+   val c=if(selected)OnBlue else Ink
+   if(icon!=0)Glyph(icon,c,16)
+   Text(label,color=c,fontSize=14.sp,maxLines=1,fontWeight=Medium)
+  }
  }
 }
 

@@ -75,7 +75,7 @@ import kotlin.math.*
      keyboard?.hide()
      if(!vm.editing)vm.sheet=PocketSheet.Access else vm.panel=PocketPanel.Agent
     })
-   Row(Modifier.fillMaxWidth().heightIn(min=if(short)24.dp else 40.dp).then(configure),
+   Row(Modifier.fillMaxWidth().heightIn(min=48.dp).then(configure),
     horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
     if(choice.orchestration){
      Text(issue?:"Расходует лимит быстрее",Modifier.weight(1f,false),color=if(issue==null)Muted else Sky,

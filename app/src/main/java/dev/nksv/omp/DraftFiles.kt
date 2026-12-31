@@ -51,16 +51,16 @@ internal fun draftPreview(dir:File,name:String):ImageBitmap?{
    val image=bitmap
    val h=if(file.image&&photos)height else minOf(56.dp,height)
    val ratio=if(image==null)1f else (image.width.toFloat()/image.height).coerceIn(.8f,1.3f)
-   val size=if(file.image)Modifier.width(h*ratio) else Modifier.widthIn(max=206.dp)
+   val size=if(file.image)Modifier.width(maxOf(96.dp,h*ratio)) else Modifier.widthIn(min=96.dp,max=206.dp)
    Box(Modifier.then(size).height(h).clip(rounded(16)).background(Panel)){
     val view=Modifier.clickable(role=Role.Button,onClickLabel="Открыть файл",onClick=touch{open(file.name)})
     if(image!=null)Image(image,file.name,view.fillMaxSize(),contentScale=ContentScale.Crop)
-    else Row(view.fillMaxHeight().padding(start=11.dp,end=42.dp),verticalAlignment=Alignment.CenterVertically,
+    else Row(view.fillMaxHeight().padding(start=11.dp,end=48.dp),verticalAlignment=Alignment.CenterVertically,
      horizontalArrangement=Arrangement.spacedBy(7.dp)){
      Glyph(fileIcon(file.name.substringAfterLast('.',"")),Sky,17)
      Text(file.name,color=Ink,fontSize=13.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
-    Box(Modifier.align(Alignment.TopEnd).size(40.dp).clickable(role=Role.Button,onClick=touch{vm.attachments=vm.attachments-file}),
+    Box(Modifier.align(Alignment.TopEnd).size(48.dp).clickable(role=Role.Button,onClick=touch{vm.attachments=vm.attachments-file}),
      contentAlignment=Alignment.Center){
      Box(Modifier.size(24.dp).background(Color.Black.copy(.7f),CircleShape),contentAlignment=Alignment.Center){
       Glyph(R.drawable.ic_x,Color.White,16,"Убрать "+file.name)

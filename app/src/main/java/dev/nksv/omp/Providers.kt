@@ -64,19 +64,30 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  active:Boolean=false,settings:(()->Unit)?=null,open:()->Unit){
  val brand=v.tileColor()
  val light=Ground.luminance()>.5f
+ val look=LocalLook.current
+ val glass=look.finish==Finish.GLASS&&!look.highContrast
+ // Keep glass text on the same side of the contrast range as the wallpaper.
+ // A bright brand with black lettering would become unreadable on a clear dark lens.
  val bg=when{
   light->lerp(Color.White,brand,if(settings==null).17f else .34f)
-  settings!=null->brand
-  else->lerp(Color(0xFF101116),brand,.275f)
+  settings==null->lerp(Color(0xFF101116),brand,.275f)
+  glass||look.highContrast->lerp(Color(0xFF101116),brand,.42f)
+  else->brand
  }
  val fg=when{
+  light&&look.highContrast->Color.Black
   light->lerp(Color(0xFF10121B),brand,.14f)
-  settings==null||bg.luminance()<=.179f->Color.White
+  bg.luminance()<=.179f->Color.White
   else->Color.Black
  }
- val logo=if(light)lerp(Color(0xFF10121B),brand,.40f) else fg
+ val logo=when{
+  look.highContrast->fg
+  light->lerp(Color(0xFF10121B),brand,.40f)
+  glass->lerp(Color.White,brand,.40f)
+  else->fg
+ }
  val title=if(settings==null&&v.id in openCodeIds)"OpenCode" else v.name
- val tile=modifier.clip(rounded(22)).background(bg)
+ val tile=modifier.pane(bg,22)
   .clickable(role=Role.Button,onClickLabel=if(settings==null)"Подключить" else "Выбрать модель",onClick=touch(open))
   .padding(start=15.dp,end=if(settings==null)15.dp else 5.dp,top=15.dp,bottom=15.dp)
  @Composable fun Labels(mod:Modifier){
@@ -390,7 +401,8 @@ private fun LoginRoute.description()=when(providerId){
     items(rows,key={it.key}){m->
      val v=vendor(m.source)
      val checked=choice==m
-     Row(Modifier.fillMaxWidth().padding(vertical=2.dp).clip(rounded(17)).background(if(checked)Surface2 else Color.Transparent)
+     val face=if(checked)Modifier.pane(Surface2,17) else Modifier.clip(rounded(17))
+     Row(Modifier.fillMaxWidth().padding(vertical=2.dp).then(face)
       .selectable(checked,role=Role.RadioButton,onClick=touch{choice=m})
       .padding(start=10.dp,end=3.dp,top=7.dp,bottom=7.dp),
       verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){

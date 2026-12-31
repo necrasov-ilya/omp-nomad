@@ -39,7 +39,7 @@ internal const val maxScale=130
 internal const val scaleStep=5
 
 internal data class Look(
- val theme:ThemeMode=ThemeMode.OLED,val pack:ThemePack=ThemePack.GRAPHITE,val accent:Accent=Accent.AUTO,
+ val theme:ThemeMode=ThemeMode.DARK,val pack:ThemePack=ThemePack.GRAPHITE,val accent:Accent=Accent.AUTO,
  val finish:Finish=Finish.SOLID,val glass:Glass=Glass.GLOSSY,
  val corners:Corners=finish.corners,val spacing:Spacing=finish.spacing,
  val backdrop:Backdrop=Backdrop.NONE,val strength:Strength=Strength.NORMAL,
