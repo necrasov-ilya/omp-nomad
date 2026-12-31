@@ -26,11 +26,7 @@ internal enum class Spacing(val title:String,val delta:Int){TIGHT("Плотно"
 internal enum class Finish(val title:String,val corners:Corners,val spacing:Spacing){
  SOLID("Базовый",Corners.ROUND,Spacing.NORMAL),
  GLASS("Стекло",Corners.ROUND,Spacing.NORMAL),
- SOFT("Мягкий",Corners.ROUND,Spacing.LOOSE),
- BRUTAL("Брутализм",Corners.SMALL,Spacing.NORMAL),
- PAPER("Бумага",Corners.MEDIUM,Spacing.LOOSE),
- SIGNAL("Сигнал",Corners.SMALL,Spacing.TIGHT),
- NACRE("Перламутр",Corners.ROUND,Spacing.NORMAL)
+ SOFT("Мягкий",Corners.ROUND,Spacing.LOOSE)
 }
 internal enum class Glass(val title:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
 internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}

@@ -99,7 +99,6 @@ class ScreensTest {
   for(style in Finish.entries){
    ui.onNodeWithText(style.title).performScrollTo().performClick()
    ui.runOnIdle{check(vm.appearance.look.finish==style)}
-   if(style==Finish.PAPER)save("Paper")
   }
   ui.onNodeWithText("Стекло").performScrollTo().performClick()
   ui.onNodeWithText("Матовое").performScrollTo().performClick()
@@ -147,10 +146,12 @@ class ScreensTest {
    .putBoolean("appearance.reduceMotion",true).putInt("appearance.scale",130).apply()
   val a=Appearance(prefs)
   check(a.look.motion==Motion.OFF&&a.look.finish==Finish.SOFT&&a.look.accent==Accent.ORANGE&&a.look.scale==130)
-  for(retired in listOf("LINEN","PRISM")){
+  prefs.edit().putString("appearance.pack","PAPER").putString("appearance.corners","MEDIUM")
+   .putString("appearance.spacing","TIGHT").apply()
+  for(retired in listOf("LINEN","PRISM","BRUTAL","PAPER","SIGNAL","NACRE")){
    prefs.edit().putString("appearance.finish",retired).apply()
    val updated=Appearance(prefs)
-   check(updated.look==a.look.styled(Finish.SOLID))
+   check(updated.look==a.look.copy(finish=Finish.SOLID,pack=ThemePack.PAPER,corners=Corners.MEDIUM,spacing=Spacing.TIGHT))
    check(prefs.getString("appearance.finish",null)==retired)
   }
   a.update{DefaultLook}

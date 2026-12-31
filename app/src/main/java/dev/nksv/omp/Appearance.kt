@@ -47,7 +47,7 @@ private val tileShape=RoundedCornerShape(14.dp)
   if(pin)ChatSample(sampleScale)
   val corner=(26*LocalLook.current.corners.factor).dp
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=corner,topEnd=corner))
-   .background(Panel).materialCoat(strength=.5f)){
+   .background(Panel)){
    ProvideTextStyle(LocalTextStyle.current.copy(fontFamily=FontFamily.Default,letterSpacing=0.sp)){
     Tabs(pager)
     HorizontalPager(pager,Modifier.fillMaxWidth().weight(1f),verticalAlignment=Alignment.Top){page->
@@ -282,11 +282,7 @@ private val tileShape=RoundedCornerShape(14.dp)
     }else Box(Modifier.offset((-9).dp,(-4).dp).rotate(-12f).size(55.dp,33.dp)
      .background(Blue,RoundedCornerShape((radius*style.corners.factor).dp)))
     Box(Modifier.offset(6.dp,4.dp).size(62.dp,38.dp).pane(Surface2,radius,sample=style),contentAlignment=Alignment.Center){
-     when(style){
-      Finish.PAPER->Glyph(R.drawable.ic_file_text,Ink,20)
-      Finish.SIGNAL->Glyph(R.drawable.ic_activity,Blue,22)
-      else->Glyph(R.drawable.ic_code_xml,Ink,20)
-     }
+     Glyph(R.drawable.ic_code_xml,Ink,20)
     }
    }
   }

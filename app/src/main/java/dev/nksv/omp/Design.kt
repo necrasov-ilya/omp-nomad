@@ -86,10 +86,6 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
   Finish.SOLID->base
   Finish.GLASS->accent.copy(alpha=.055f*amount).compositeOver(base)
   Finish.SOFT->accent.copy(alpha=.105f*amount).compositeOver(base)
-  Finish.BRUTAL->edge.copy(alpha=.045f*amount).compositeOver(base)
-  Finish.PAPER->shade(0xFFFFECC8,0xFF3B2918).copy(alpha=.41f).compositeOver(base)
-  Finish.SIGNAL->accent.copy(alpha=.094f*amount).compositeOver(base)
-  Finish.NACRE->shade(0xFFF9F2FC,0xFF302D44).copy(alpha=.39f*amount).compositeOver(base)
  }
  val ground=if(look.black)Color.Black else tone(pack.ground,.62f)
  val surface=tone(if(look.black&&look.pack==ThemePack.GRAPHITE)Color(0xFF19191C) else pack.panel,1f)
@@ -98,15 +94,14 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
  val baseTone=limiting(ground,limiting(surface,raised))
  // Allow for highlights in the finish, not just the unpainted swatch.
  val lift=when(look.finish){
-  Finish.SOLID,Finish.SIGNAL,Finish.BRUTAL->0f
+  Finish.SOLID->0f
   Finish.SOFT,Finish.GLASS->if(dark).05f else 0f
-  Finish.PAPER,Finish.NACRE->.065f
  }
  val backdrop=if(lift==0f)baseTone else edge.copy(alpha=lift).compositeOver(baseTone)
  val primary=accent.readableOn(backdrop,dark)
  val onAccent=if(dark)Color.Black else Color.White
  val bubble=primary.copy(alpha=if(dark).24f else .14f).compositeOver(surface)
- val ink=if(contrast||look.finish==Finish.BRUTAL)edge else pack.ink.readableOn(limiting(bubble,backdrop),dark)
+ val ink=if(contrast)edge else pack.ink.readableOn(limiting(bubble,backdrop),dark)
  val base=if(dark)darkColorScheme() else lightColorScheme()
  fun label(opacity:Float)=ink.copy(alpha=opacity).compositeOver(surface).readableOn(backdrop,dark)
  val partner=pack.partner.readableOn(backdrop,dark)
@@ -180,30 +175,40 @@ private fun typography(family:FontFamily):Typography{
 @Composable fun Glyph(icon:Int,tint:Color=Ink,size:Int=21,label:String?=null,mod:Modifier=Modifier){
  Icon(painterResource(icon),label,mod.size(size.dp),tint=tint)
 }
+internal val HeaderHeight=60.dp
+private val LocalHeader=compositionLocalOf{false}
+
 @Composable fun Round(icon:Int,label:String,bg:Color=Surface2,tint:Color=Ink,size:Int=48,glyph:Int=22,onTap:()->Unit){
+ val header=LocalHeader.current
  val compact=LocalCompactUi.current
- val visual=if(compact)minOf(size,41) else size
+ val visual=when{header->48;compact->minOf(size,41);else->size}
  val face=if(bg==Surface2)Modifier.pane(bg,visual/2) else Modifier.clip(CircleShape).background(bg)
  val pulse=rememberPulse()
  val press=if(icon==R.drawable.ic_ellipsis_vertical||icon==R.drawable.ic_panel_left)Pulse.Open else Pulse.Tick
+ val source=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
  TooltipBox(positionProvider=TooltipDefaults.rememberPlainTooltipPositionProvider(),
   tooltip={PlainTooltip{Text(label)}},state=rememberTooltipState()){
-  // Reserve independent touch targets even on dense rows of small glyphs.
-  Box(Modifier.minimumInteractiveComponentSize().size(visual.dp).then(face)
-   .clickable(role=Role.Button){pulse(press);onTap()},contentAlignment=Alignment.Center){
-   Glyph(icon,tint,if(compact)minOf(glyph,19) else glyph,label)
+  // Keep the entire cell clickable, including the space outside the painted circle.
+  Box(Modifier.size(maxOf(48,visual).dp).clickable(source,null,role=Role.Button){pulse(press);onTap()},
+   contentAlignment=Alignment.Center){
+   Box(Modifier.size(visual.dp).then(face).indication(source,LocalIndication.current),contentAlignment=Alignment.Center){
+    Glyph(icon,tint,when{header->20;compact->minOf(glyph,19);else->glyph},label)
+   }
   }
  }
 }
+@Composable internal fun HeaderRow(content:@Composable RowScope.()->Unit){
+ CompositionLocalProvider(LocalHeader provides true){
+  Row(Modifier.fillMaxWidth().padding(horizontal=13.dp).heightIn(min=HeaderHeight),
+   verticalAlignment=Alignment.CenterVertically,content=content)
+ }
+}
 @Composable fun Head(title:String,leftIcon:Int=R.drawable.ic_arrow_left,onBack:()->Unit,right:@Composable ()->Unit={}){
- val compact=LocalCompactUi.current
- Box(Modifier.fillMaxWidth().padding(horizontal=if(compact)13.dp else 18.dp,vertical=if(compact)5.dp else 9.dp).heightIn(min=48.dp)){
-  Box(Modifier.align(Alignment.CenterStart)){Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)"Назад" else "Меню",onTap=onBack)}
-  val style=LocalLook.current.finish
-  Text(title,Modifier.align(Alignment.Center).padding(horizontal=55.dp).semantics{heading()},color=Ink,fontSize=if(compact)16.sp else 18.sp,lineHeight=if(compact)22.sp else 23.sp,
-   fontWeight=if(style==Finish.BRUTAL)FontWeight.ExtraBold else Medium,fontFamily=if(style==Finish.SIGNAL)Mono else null,
-   maxLines=2,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
-  Box(Modifier.align(Alignment.CenterEnd)){right()}
+ HeaderRow{
+  Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)"Назад" else "Меню",onTap=onBack)
+  Text(title,Modifier.weight(1f).padding(horizontal=7.dp).semantics{heading()},color=Ink,fontSize=16.sp,lineHeight=22.sp,
+   fontWeight=Medium,maxLines=2,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
+  Box(Modifier.widthIn(min=48.dp),contentAlignment=Alignment.CenterEnd){right()}
  }
 }
 @Composable fun Dot(color:Color,size:Int=7){Box(Modifier.size(size.dp).background(color,CircleShape))}
@@ -217,12 +222,14 @@ private fun typography(family:FontFamily):Typography{
  }
 }
 @Composable fun Tag(label:String,selected:Boolean=false,icon:Int=0,onTap:()->Unit){
- Row(Modifier.heightIn(min=40.dp).clip(rounded(20)).background(if(selected)Blue else Surface2)
-  .selectable(selected,role=Role.RadioButton,onClick=touch(onTap)).padding(horizontal=15.dp,vertical=8.dp),
+ Box(Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).clip(rounded(20))
+  .selectable(selected,role=Role.RadioButton,onClick=touch(onTap)),contentAlignment=Alignment.Center){
+ Row(Modifier.heightIn(min=40.dp).background(if(selected)Blue else Surface2,rounded(20)).padding(horizontal=15.dp,vertical=8.dp),
   horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
   val c=if(selected)OnBlue else Ink
   if(icon!=0)Glyph(icon,c,16)
   Text(label,color=c,fontSize=14.sp,maxLines=1,fontWeight=Medium)
+ }
  }
 }
 
@@ -378,8 +385,8 @@ private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
   CompositionLocalProvider(LocalFrost provides null){
    val insets=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom)
    val face=if(floating)Modifier.windowInsetsPadding(insets).padding(horizontal=10.dp).padding(bottom=8.dp)
-    .clip(shape).background(Panel).border(1.dp,Ink.copy(.065f),shape).materialCoat(strength=.45f).padding(horizontal=14.dp)
-   else Modifier.materialCoat(strength=.65f).windowInsetsPadding(insets).padding(horizontal=18.dp)
+    .clip(shape).background(Panel).border(1.dp,Ink.copy(.065f),shape).padding(horizontal=14.dp)
+   else Modifier.windowInsetsPadding(insets).padding(horizontal=18.dp)
    BoxWithConstraints(Modifier.fillMaxWidth().then(face)){
     val compact=maxHeight<520.dp
     // Keep the header fixed. Short windows need room for forms and footers; lists must
