@@ -72,7 +72,7 @@ for path in "$bundle/Helpers/BivakLogin" "$bundle/Resources/bivak-bridge" "$app"
 done
 codesign --verify --deep --strict --verbose=2 "$app"
 archive="Bivak-Bridge-macOS-Preview-10.zip"
-ditto -c -k --keepParent "$app" "$stage/$archive"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/$archive"
 ditto -x -k "$stage/$archive" "$stage/check"
 codesign --verify --deep --strict --verbose=2 "$stage/check/Bivak Bridge.app"
 mv "$stage/$archive" "$dest/$archive"
