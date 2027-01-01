@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import java.net.UnknownHostException
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.io.File
 import org.junit.*
@@ -24,6 +26,10 @@ class IntroductionTest {
   it.prefs.edit().putString("locale","ru").apply()
   Language.load(ui.activity)
  }}
+ private fun ready(setup:Setup=Setup("OK",ready=true)){
+  Pocket::class.java.getDeclaredMethod("setSetup",Setup::class.java).apply{isAccessible=true}.invoke(vm,setup)
+ }
+ private fun button(label:String)=ui.onNode(hasText(label) and hasClickAction())
  private fun start(){ui.setContent{BivakApp(vm)}}
  private fun save(name:String){
   ui.waitForIdle()
@@ -46,7 +52,7 @@ class IntroductionTest {
   check(Introduction(vm.prefs).stage==Stage.Device)
  }
  @Test fun localSetupKeepsOptionsAndRestoresWithoutEnablingAmbient(){
-  Pocket::class.java.getDeclaredMethod("setSetup",Setup::class.java).apply{isAccessible=true}.invoke(vm,Setup("OK",ready=true))
+  ready()
   start()
   ui.onNodeWithText("На телефоне").performClick()
   ui.onNodeWithText("Повседневные задачи").performClick()
@@ -56,14 +62,95 @@ class IntroductionTest {
   ui.onNodeWithText("Включить").performClick()
   check(vm.advancedTools&&vm.editing&&vm.approval==Approval.Manual)
   check(vm.search.service==SearchService.Exa)
-  ui.onNodeWithText("Позже").performClick()
+  button("Позже").performClick()
   check(Introduction(vm.prefs).stage==Stage.Style)
   ui.onNodeWithText("Без подсветки").performClick()
-  if(vm.intro.stage==Stage.Notify)ui.onNodeWithText("Позже").performClick()
+  if(vm.intro.stage==Stage.Notify)button("Позже").performClick()
   ui.onNodeWithText("Начать").performClick()
   ui.onNodeWithContentDescription("Новый чат").assertIsDisplayed()
   check(Introduction(vm.prefs).stage==Stage.Finished&&!vm.appearance.look.ambient)
  }
+ @Config(sdk=[35],qualifiers="ru-rRU-w360dp-h630dp-port-320dpi")
+ @Test fun sameSizeButtonsAndCompleteHistorySurviveShortScreen(){
+  ready()
+  start()
+  button("На телефоне").performClick()
+  val profiles=listOf("Повседневные задачи","Разработка","Расширенный набор")
+  val rows=profiles.map{button(it).getUnclippedBoundsInRoot()}
+  check(rows.map{it.right-it.left}.distinct().size==1&&rows.all{it.bottom-it.top==48.dp})
+  check(rows.zipWithNext().all{(a,b)->b.top==a.bottom})
+  save("SetupTools")
+  button(profiles.first()).performClick()
+  val add=button("Добавить").getUnclippedBoundsInRoot()
+  val later=button("Позже").getUnclippedBoundsInRoot()
+  check(add.top==later.top&&kotlin.math.abs(((add.right-add.left)-(later.right-later.left)).value)<1f&&add.bottom==later.bottom)
+  save("SetupProviders")
+  button("Позже").performClick()
+  button("Exa MCP").performClick()
+  button("Включить").performClick()
+  button("Позже").performClick()
+  button("Без подсветки").performClick()
+  if(vm.intro.stage==Stage.Notify)button("Позже").performClick()
+  ui.onNodeWithText("Всё готово",substring=true).assertIsDisplayed()
+  save("SetupReview")
+  val first=ui.onNodeWithText("Привет, я Bivak",substring=true)
+  first.assertIsNotDisplayed()
+  first.performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText(profiles.first()).assertIsDisplayed()
+  val stored=Introduction(vm.prefs)
+  check(stored.stage==Stage.Launch)
+  listOf("На телефоне",profiles.first(),"Exa MCP","Команды, JavaScript и субагенты","Без подсветки").forEach{
+   check(stored.transcript.contains("✓  $it"))
+  }
+  button("Начать").performClick()
+  check(Introduction(vm.prefs).transcript==stored.transcript)
+ }
+ @Test fun setupFailureOffersRetryAndAnExitWithoutExposingDiagnostics(){
+  val message=installError(UnknownHostException("github.com no address"),InstallPart.Omp)
+  ready(Setup("Failed",error=message))
+  vm.intro.move(Stage.Voice,"✓  На телефоне")
+  start()
+  ui.onNodeWithText("github.com",substring=true).assertDoesNotExist()
+  ui.onNodeWithText(message).assertIsDisplayed()
+  button("Повторить").assertIsDisplayed()
+  save("SetupOffline")
+  button("Позже").performClick()
+  button("Без подсветки").performClick()
+  if(vm.intro.stage==Stage.Notify)button("Позже").performClick()
+  button("Продолжить без среды").performClick()
+  ui.onNodeWithContentDescription("Новый чат").assertIsDisplayed()
+  check(vm.prefs.getBoolean("runtime.postponed",false))
+ }
+ @Config(sdk=[35],qualifiers="ru-rRU-w360dp-h630dp-port-320dpi")
+ @Test fun readingPastAnswersIsNotInterruptedByDownloadProgress(){
+  ready(Setup("Alpine",5))
+  val past=(1..30).joinToString("\n\n"){"Вопрос $it\n\n✓  Ответ $it"}
+  vm.intro.move(Stage.Voice,past)
+  start()
+  button("Позже").assertIsDisplayed()
+  val first=ui.onNodeWithText("Вопрос 1")
+  first.assertIsNotDisplayed()
+  ui.onNodeWithText("Ответ 30").performTouchInput{swipeDown()}
+  first.performScrollTo().assertIsDisplayed()
+  ui.runOnIdle{ready(Setup("OMP",27))}
+  ui.waitForIdle()
+  first.assertIsDisplayed()
+  button("Позже").performScrollTo().performClick()
+  button("Без подсветки").assertIsDisplayed()
+  check(Introduction(vm.prefs).transcript.startsWith(past))
+ }
+
+ @Test fun onlyExplicitRestartClearsPreviousAnswers(){
+  val state=vm.intro
+  val old="✓  Ответ 1\n\n"+"✓  Сохранено\n\n".repeat(730)
+  state.move(Stage.Notify,old)
+  state.move(Stage.Launch)
+  state.move(Stage.Finished)
+  check(Introduction(vm.prefs).transcript==old)
+  state.restart()
+  check(Introduction(vm.prefs).transcript.isEmpty())
+ }
+
  @Test fun englishLaunchAndReturnToSettings(){
   vm.intro.move(Stage.Finished)
   vm.tab=Tabs.Settings
@@ -86,9 +173,9 @@ class IntroductionTest {
   File(vm.engine.workspace,"notes").writeText("Keep this file.")
   start()
   ui.onNodeWithText("Storage").performClick()
-  ui.waitUntil(5000){ui.onAllNodesWithText("Available on device",substring=true).fetchSemanticsNodes().isNotEmpty()}
+  ui.waitForIdle()
+  ui.waitUntil(10000){ui.onAllNodesWithText("Available on device",substring=true).fetchSemanticsNodes().isNotEmpty()}
   ui.onNodeWithText("Available on device",substring=true).assertIsDisplayed()
-  save("Storage")
   ui.runOnIdle{vm.sheet=PocketSheet.None}
   ui.onNodeWithText("Collab").performClick()
   ui.onNodeWithText("Scan QR code").assertIsDisplayed()

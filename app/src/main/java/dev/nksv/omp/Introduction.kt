@@ -19,7 +19,9 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
@@ -37,13 +39,13 @@ internal class Introduction(private val prefs:SharedPreferences){
   private set
  var transcript by mutableStateOf(prefs.getString("intro.log","").orEmpty())
   private set
- fun move(next:Stage,log:String="",connected:Boolean=remote){
+ fun move(next:Stage,log:String=transcript,connected:Boolean=remote){
   remote=connected
-  transcript=log.takeLast(8192)
+  transcript=log
   stage=next
   prefs.edit().putString("intro.step",stage.name).putString("intro.log",transcript).putBoolean("intro.remote",remote).apply()
  }
- fun restart()=move(Stage.Hello,connected=false)
+ fun restart()=move(Stage.Hello,log="",connected=false)
 }
 
 @Composable internal fun BivakApp(vm:Pocket){
@@ -119,40 +121,44 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  val asr=remember{TinyAsr(vm.ctx)}
  var installed by remember{mutableStateOf(false)}
  var downloading by remember{mutableIntStateOf(-1)}
- var voiceError by remember{mutableStateOf(false)}
+ var voiceError by remember{mutableStateOf("")}
+ var voiceJob by remember{mutableStateOf<Job?>(null)}
  var modal by rememberSaveable{mutableStateOf("")}
  val scope=rememberCoroutineScope()
  val scroll=rememberScrollState()
  val pulse=rememberPulse()
  LaunchedEffect(Unit){
   installed=withContext(Dispatchers.IO){asr.installed()}
-  if(step !in listOf(Stage.Hello,Stage.Device,Stage.Finished)&&!flow.remote&&!vm.setup.ready&&!vm.setup.active)vm.prepare()
+  if(step !in listOf(Stage.Hello,Stage.Device,Stage.Finished)&&!flow.remote&&!vm.setup.ready&&!vm.setup.active&&vm.setup.error.isEmpty())vm.prepare()
  }
  var prompt=""
  fun advance(target:Stage,reply:String="",remote:Boolean=flow.remote){
   if(flow.stage!=step||!enabled)return
-  val old=if(scroll.maxValue>0&&scroll.maxValue<Int.MAX_VALUE)"" else flow.transcript
-  val log=if(target==Stage.Launch)"" else listOf(old,prompt,if(reply.isBlank())"" else "✓  $reply").filter{it.isNotBlank()}.joinToString("\n\n")
+  val log=listOf(flow.transcript,prompt,if(reply.isBlank())"" else "✓  $reply").filter{it.isNotBlank()}.joinToString("\n\n")
   flow.move(target,log,remote)
   pulse(Pulse.Tick)
  }
- val notify=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){advance(Stage.Launch)}
  val later=bi("Позже","Later")
+ val notify=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+  advance(Stage.Launch,if(granted)bi("Уведомления включены","Notifications on") else bi("Без уведомлений","Notifications off"))
+ }
  val next=bi("Дальше","Continue")
+ val version=BuildConfig.VERSION_NAME.substringBefore('-')
+ val downloadSize=if(BuildConfig.DEBUG||'-' in BuildConfig.VERSION_NAME)"360–400" else "190–400"
  val scenes=linkedMapOf(
-  Stage.Device to Scene(bi(", я Bivak ${BuildConfig.VERSION_NAME}.\n\nДавайте настроим ваше рабочее окружение. Где будем работать?",", I’m Bivak ${BuildConfig.VERSION_NAME}.\n\nLet’s set up your workspace. Where should we work?"), listOf(
-   Choice(if(vm.setup.ready)bi("На телефоне","On this phone") else bi("Скачать среду · 190–400 МБ","Download runtime · 190–400 MB")){
+  Stage.Device to Scene(bi(", я Bivak $version.\n\nГде будем работать?",", I’m Bivak $version.\n\nWhere should we work?"), listOf(
+   Choice(if(vm.setup.ready)bi("На телефоне","On this phone") else bi("Скачать среду · $downloadSize МБ","Download runtime · $downloadSize MB")){
     if(!vm.setup.ready)vm.prepare()
     advance(Stage.Tools,bi("На телефоне","On this phone"),false)
    },
    Choice(bi("Подключить компьютер","Connect a computer")){modal="remote"})),
-  Stage.Tools to Scene(bi("Чем будем заниматься? Инструменты можно поменять позже.","What will we do? You can change the tools later."),listOf(
+  Stage.Tools to Scene(bi("Какие инструменты установить?","Which tools should I install?"),listOf(
    "basic" to bi("Повседневные задачи","Everyday tasks"),"dev" to bi("Разработка","Development"),
-   "advanced" to bi("Расширенный набор · Python, Node.js, FFmpeg","Advanced · Python, Node.js, FFmpeg")
+   "advanced" to bi("Расширенный набор","Advanced")
   ).map{(profile,label)->Choice(label){vm.selectToolProfile(profile);advance(Stage.Providers,label)}}),
   Stage.Providers to Scene(bi("Давайте подключим первого провайдера.","Let’s connect a model provider."),listOf(
    Choice(bi("Добавить","Add")){modal="providers"},Choice(later){advance(Stage.Search,later)})),
-  Stage.Search to Scene(bi("Как мне искать информацию в интернете?","How should I search the web?"),buildList{
+  Stage.Search to Scene(bi("Где искать информацию?","How should I search the web?"),buildList{
    add(Choice("Exa MCP"){vm.chooseSearch(SearchChoice(SearchService.Exa));advance(Stage.Agent,"Exa MCP")})
    vm.searchAccounts.forEach{account->
     add(Choice(account.title){vm.chooseSearch(SearchChoice(SearchService.ModelAccount,source=account.source));advance(Stage.Agent,account.title)})
@@ -160,31 +166,35 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
    add(Choice(bi("Другой сервис","Other service")){vm.sheet=PocketSheet.Search;modal="search"})
    add(Choice(later){advance(Stage.Agent,later)})
   }),
-  Stage.Agent to Scene(bi("С вашим подтверждением могу выполнять команды и JavaScript, подключать субагентов для параллельной работы. Это может увеличить расход токенов. Включим?",
-   "With your approval I can run commands and JavaScript and delegate work to parallel agents. This can use more tokens. Enable both?"),listOf(
-   Choice(bi("Включить","Enable")){vm.toggle("editing",true);vm.toggle("advanced",true);advance(Stage.Voice,"JavaScript + "+bi("субагенты","subagents"))},
+  Stage.Agent to Scene(bi("Включить команды, JavaScript и субагентов для графиков и параллельной работы? На это может уйти больше токенов.",
+   "Enable commands, JavaScript and subagents for charts and parallel tasks? This can use more tokens."),listOf(
+   Choice(bi("Включить","Enable")){vm.toggle("editing",true);vm.toggle("advanced",true);advance(Stage.Voice,bi("Команды, JavaScript и субагенты","Commands, JavaScript and subagents"))},
    Choice(later){advance(Stage.Voice,later)})),
-  Stage.Voice to Scene(bi("О, а ещё я могу расшифровывать ваш голос прямо на телефоне. Скачать голосовой пакет?",
+  Stage.Voice to Scene(bi("Могу расшифровывать речь прямо на телефоне. Скачать голосовой пакет?",
    "I can also transcribe your voice on this phone. Download the voice pack?"),listOf(
-   Choice(bi("Скачать · ${TinyAsr.downloadMb} МБ","Download · ${TinyAsr.downloadMb} MB")){
+   Choice(if(voiceError.isNotBlank())bi("Скачать снова","Try again") else bi("Скачать · ${TinyAsr.downloadMb} МБ","Download · ${TinyAsr.downloadMb} MB")){
     if(downloading<0){
-     downloading=0;voiceError=false
-     scope.launch{
-      try{asr.install{downloading=it};installed=true;advance(Stage.Style,"TinyASR")}
+     downloading=0;voiceError=""
+     voiceJob=scope.launch{
+      try{asr.install{downloading=it};installed=true;advance(Stage.Style,bi("Голосовой пакет установлен","Voice pack installed"))}
       catch(e:CancellationException){throw e}
-      catch(_:Exception){voiceError=true}
+      catch(e:Exception){voiceError=installError(e,InstallPart.Voice)}
       finally{downloading=-1}
      }
     }
    },Choice(later){advance(Stage.Style,later)})){!installed},
   Stage.Style to Scene(bi("Добавим фоновую пиксельную подсветку?","Would you like pixel lighting in the background?"),listOf(
-   Choice(bi("Включить Ambient","Enable Ambient")){vm.appearance.update{copy(ambient=true)};advance(Stage.Notify,"Ambient")},
-   Choice(bi("Без подсветки","Keep it off")){vm.appearance.update{copy(ambient=false)};advance(Stage.Notify)})),
+   Choice(bi("Включить Ambient","Enable Ambient")){vm.appearance.update{copy(ambient=true)};advance(Stage.Notify,bi("Ambient включён","Ambient on"))},
+   Choice(bi("Без подсветки","Keep it off")){vm.appearance.update{copy(ambient=false)};advance(Stage.Notify,bi("Без подсветки","Keep it off"))})),
   Stage.Notify to Scene(bi("Сообщать о завершении задач?","Notify you when tasks finish?"),listOf(
    Choice(bi("Разрешить","Allow")){vm.prefs.edit().putBoolean("askedNotifications",true).apply();notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)},
    Choice(later){advance(Stage.Launch,later)})){Build.VERSION.SDK_INT>=33&&!flow.remote&&
     vm.ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED},
-  Stage.Launch to Scene(bi("Ну вот и всё.\n\nЧто-нибудь соберём?","All set.\n\nShall we build something?"),emptyList())
+  Stage.Launch to Scene(when{
+   flow.remote||vm.setup.ready->bi("Всё готово. Что-нибудь соберём?","All set. Shall we build something?")
+   vm.setup.error.isNotEmpty()->bi("Можно продолжить без локальной среды и скачать её позже в настройках.","You can continue and install the local environment later in Settings.")
+   else->bi("Осталось дождаться установки среды.","Just waiting for the environment to finish installing.")
+  },emptyList())
  )
  val scene=scenes[step]
  prompt=scene?.text.orEmpty()
@@ -197,8 +207,13 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
   BackHandler{close()}
   Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()){
    when(modal){
-    "remote"->CollabPanel(vm,done={close();advance(Stage.Voice,"Collab",true)})
-    "providers"->Providers(vm,{close();advance(Stage.Search,vm.accounts.joinToString{vendor(it).name})},true)
+    "remote"->CollabPanel(vm,done={
+     close()
+     if(vm.setup.error.isNotBlank())vm.prefs.edit().putBoolean("runtime.postponed",true).apply()
+     if(step==Stage.Launch)flow.move(Stage.Launch,flow.transcript+"\n\n✓  Collab",true)
+     else advance(Stage.Voice,"Collab",true)
+    })
+    "providers"->Providers(vm,{close();advance(Stage.Search,vm.accounts.joinToString{vendor(it).name}.ifBlank{later})},true)
     "search"->Column(Modifier.padding(24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
      Text(bi("Поиск в интернете","Web search"),fontSize=22.sp,fontWeight=Medium)
      TextButton(onClick={vm.sheet=PocketSheet.Search}){Text(vm.searchSummary)}
@@ -215,47 +230,121 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
   return
  }
  val start=step==Stage.Device
- var shown by remember(step){mutableIntStateOf(if(motion)0 else prompt.length)}
+ var shown by remember(step,prompt){mutableIntStateOf(if(motion)0 else prompt.length)}
  LaunchedEffect(step,prompt){
   if(motion)while(shown<prompt.length){delay(14);shown++}
   else shown=prompt.length
  }
- LaunchedEffect(shown,step,scroll.maxValue){if(scroll.maxValue in 1 until Int.MAX_VALUE)scroll.scrollTo(scroll.maxValue)}
- BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp)){
+ // Follow newly revealed lines, but leave the viewport alone while the user
+ // reads earlier answers. Each new choice resumes following the conversation.
+ val follow=remember(step){mutableStateOf(true)}
+ val reading=remember(scroll,follow){
+  object:NestedScrollConnection{
+   override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset{
+    if(source==NestedScrollSource.UserInput&&available.y>0f)follow.value=false
+    return Offset.Zero
+   }
+   override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset{
+    if(consumed.y<0f&&!scroll.canScrollForward)follow.value=true
+    return Offset.Zero
+   }
+  }
+ }
+ LaunchedEffect(step,scroll.maxValue,follow.value){
+  val bottom=scroll.maxValue
+  if(follow.value&&bottom in 1 until Int.MAX_VALUE&&bottom!=scroll.value){
+   if(motion)scroll.animateScrollTo(bottom,tween(180)) else scroll.scrollTo(bottom)
+  }
+ }
+ BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=20.dp,vertical=14.dp)){
   if(step==Stage.Hello){
    Greeting(hello,opening.value,motion)
   }else if(scene!=null&&visible){
-   Column(Modifier.fillMaxSize()){
-    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(18.dp)){
-     if(flow.transcript.isNotEmpty())Text(hello+flow.transcript.let{if(it.startsWith(","))it else "\n\n$it"},color=Muted,fontSize=17.sp,lineHeight=24.sp)
-     Text((if(start)hello else "")+prompt.take(shown),color=Color.White,fontWeight=FontWeight.Medium,fontSize=21.sp,lineHeight=29.sp)
-     if(shown<prompt.length||vm.setup.active)Row{ThinkingLabel(true,false,Color.Black,"")}
-     if(shown>=prompt.length&&downloading<0)scene.choices.forEachIndexed{i,item->
-      Text(item.text,Modifier.clip(CircleShape).background(if(i==0)Color.White else Color(0xFF1E1E23))
-       .clickable(enabled=enabled,onClick=item.select).padding(18.dp,13.dp),
-       color=if(i==0)Color.Black else Color.White,fontWeight=Medium,fontSize=15.sp)
+   Column(Modifier.align(Alignment.TopCenter).widthIn(max=540.dp).fillMaxSize()){
+    Column(Modifier.fillMaxWidth().weight(1f).scrollFade(scroll,Color.Black).nestedScroll(reading).verticalScroll(scroll).padding(vertical=4.dp)){
+     IntroHistory(flow.transcript,hello)
+     Text((if(start)hello else "")+prompt.take(shown),color=Color.White,fontWeight=Medium,fontSize=20.sp,lineHeight=26.sp)
+     if(shown<prompt.length)Row(Modifier.padding(top=6.dp)){ThinkingLabel(true,false,Color.Black,"")}
+     else if(downloading>=0){
+      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+       Text("TinyASR · $downloading%",Modifier.weight(1f),fontSize=14.sp,color=Muted)
+       TextButton(onClick={voiceJob?.cancel();advance(Stage.Style,later)}){Text(later)}
+      }
+     }else{
+      if(step==Stage.Tools)Text(bi("Для разработки добавлю Python и Node.js. В расширенном наборе есть ещё компиляторы и FFmpeg.",
+       "Development includes Python and Node.js. Advanced adds compilers and FFmpeg."),
+       Modifier.padding(top=6.dp),color=Muted,fontSize=14.sp,lineHeight=19.sp)
+      if(step==Stage.Voice&&voiceError.isNotBlank())Text(voiceError,Modifier.padding(top=8.dp),color=Alarm,fontSize=14.sp,lineHeight=19.sp)
+      if(step==Stage.Launch&&!flow.remote&&vm.setup.error.isNotBlank()){
+       IntroChoices(listOf(
+        Choice(bi("Продолжить без среды","Continue without installing")){
+         vm.prefs.edit().putBoolean("runtime.postponed",true).apply()
+         launch()
+        },
+        Choice(bi("Подключить компьютер","Connect a computer")){modal="remote"}
+       ),false,enabled)
+      }else if(scene.choices.isNotEmpty())IntroChoices(scene.choices,step in listOf(Stage.Providers,Stage.Agent,Stage.Voice,Stage.Style,Stage.Notify),enabled)
      }
-     if(downloading>=0)Text("TinyASR · $downloading%",color=Ink)
-     if(voiceError)Text(androidx.compose.ui.res.stringResource(R.string.voice_download_error),color=Alarm)
     }
-    if(!flow.remote&&step!=Stage.Device&&!vm.setup.ready){
-     Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-      PreparationMark(vm.setup.active&&motion)
-      Text(vm.setup.error.ifEmpty{vm.setup.label+" · "+vm.setup.percent+"%"},Modifier.weight(1f).padding(10.dp),color=Muted,fontSize=13.sp,maxLines=3)
-      if(!vm.setup.active)TextButton(onClick={vm.prepare()}){Text(bi("Повторить","Retry"))}
+    if(!flow.remote&&step!=Stage.Device){
+     val setup=vm.setup
+     if(!setup.ready){
+      InstallStatus(if(setup.active)setup.label+" · "+setup.percent+"%" else setup.error.ifBlank{bi("Установка приостановлена","Installation paused")},
+       setup.active,motion,enabled){vm.prepare()}
+     }else if(vm.engine.packagesBusy||vm.engine.packageError.isNotBlank()){
+      val active=vm.engine.packagesBusy
+      InstallStatus(if(active)bi("Устанавливаю инструменты…","Installing tools…") else vm.engine.packageError,active,motion,enabled){
+       vm.selectToolProfile(vm.prefs.getString("tool.profile","basic")?:"basic")
+      }
      }
-    }
-    if(!flow.remote&&vm.setup.error.isNotEmpty()){
-     TextButton(onClick={modal="remote"}){Text(bi("Подключить компьютер","Connect a computer"))}
-    }
-    if(!flow.remote&&vm.engine.packagesBusy)Text(bi("Устанавливаю инструменты…","Installing tools…"),color=Muted)
-    if(!flow.remote&&vm.engine.packageError.isNotBlank()){
-     Text(vm.engine.packageError,color=Alarm,maxLines=2)
-     TextButton(onClick={vm.selectToolProfile(vm.prefs.getString("tool.profile","basic")?:"basic")}){Text(bi("Повторить","Retry"))}
     }
     if(step==Stage.Launch&&(flow.remote||vm.setup.ready&&!vm.engine.packagesBusy)&&shown==prompt.length)LaunchButton(enabled,launch)
    }
   }
+ }
+}
+
+@Composable private fun IntroHistory(log:String,hello:String){
+ if(log.isBlank())return
+ val entries=remember(log,hello){(if(log.startsWith(","))hello+log else log).split("\n\n").filter{it.isNotBlank()}}
+ entries.forEachIndexed{i,line->
+  val answer=line.startsWith("✓  ")
+  if(i!=0)Spacer(Modifier.height(if(answer)4.dp else 12.dp))
+  if(answer)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top){
+   Text("✓",color=Sky,fontSize=15.sp,lineHeight=21.sp,fontWeight=Medium)
+   Spacer(Modifier.width(8.dp))
+   Text(line.removePrefix("✓  "),color=Color(0xFFE6E6EB),fontSize=15.sp,lineHeight=21.sp,fontWeight=Medium)
+  }else Text(line,color=Color(0xFFABAAB3),fontSize=15.sp,lineHeight=21.sp)
+ }
+ Spacer(Modifier.height(18.dp))
+}
+
+@Composable private fun IntroChoices(options:List<Choice>,pair:Boolean,enabled:Boolean){
+ BoxWithConstraints(Modifier.fillMaxWidth().padding(top=10.dp)){
+  val split=pair&&options.size==2&&maxWidth>=310.dp*LocalDensity.current.fontScale
+  if(split)Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   options.forEachIndexed{i,option->IntroChoice(option,i==0,enabled,Modifier.weight(1f).fillMaxHeight())}
+  }else Column(Modifier.fillMaxWidth()){
+   options.forEachIndexed{i,option->IntroChoice(option,i==0&&options.size==2,enabled,Modifier.fillMaxWidth())}
+  }
+ }
+}
+
+@Composable private fun IntroChoice(option:Choice,primary:Boolean,enabled:Boolean,modifier:Modifier){
+ // Keep a 48 dp touch target, including the 3 dp margin above and below the visible button.
+ Box(modifier.heightIn(min=48.dp).clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClick=option.select)){
+  Spacer(Modifier.matchParentSize().padding(vertical=3.dp).background(if(primary)Color.White else Color(0xFF1E1E23),CircleShape))
+  Text(option.text,Modifier.align(Alignment.Center).padding(horizontal=12.dp,vertical=10.dp),textAlign=TextAlign.Center,
+   color=if(primary)Color.Black else Color.White,fontWeight=Medium,fontSize=15.sp,lineHeight=19.sp)
+ }
+}
+
+@Composable private fun InstallStatus(text:String,active:Boolean,motion:Boolean,enabled:Boolean,retry:()->Unit){
+ Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,
+  horizontalArrangement=Arrangement.spacedBy(8.dp)){
+  if(active)PreparationMark(motion) else Glyph(R.drawable.ic_circle_alert,Muted,17)
+  Text(text,Modifier.weight(1f),color=Muted,fontSize=13.sp,lineHeight=18.sp)
+  if(!active)TextButton(onClick=retry,enabled=enabled,contentPadding=PaddingValues(horizontal=4.dp)){Text(bi("Повторить","Retry"),fontSize=14.sp)}
  }
 }
 
@@ -300,7 +389,7 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  }
  val distance=animateFloatAsState(lift,if(motion)spring(.87f,1000f) else snap(),label="release")
  val armed=lift>=max*.77f
- Box(Modifier.fillMaxWidth().height(150.dp),contentAlignment=Alignment.BottomCenter){
+ Box(Modifier.fillMaxWidth().height(if(motion)125.dp else 62.dp),contentAlignment=Alignment.BottomCenter){
   if(motion)Canvas(Modifier.matchParentSize()){
    val k=distance.value/max
    val c=Offset(size.width/2,size.height)

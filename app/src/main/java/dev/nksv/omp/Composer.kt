@@ -358,7 +358,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  }
 }
 
-private fun Modifier.scrollFade(scroll:ScrollState,surface:Color)=drawWithCache{
+internal fun Modifier.scrollFade(scroll:ScrollState,surface:Color)=drawWithCache{
  val edge=minOf(19.dp.toPx(),size.height*.25f)
  val clear=surface.copy(alpha=0f)
  val top=Brush.verticalGradient(listOf(surface,clear),0f,edge)
