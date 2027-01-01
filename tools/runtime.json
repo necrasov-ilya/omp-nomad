@@ -2,6 +2,10 @@
   "omp": {
     "repo": "can1357/oh-my-pi",
     "version": "19.8.9",
+    "assets": {
+      "arm64-v8a": 919062630,
+      "x86_64": 919062622
+    },
     "sha256": {
       "arm64-v8a": "5f932e1f86bcdc42945a37419fe5ad691d510bce813e909c6ff252a9145f63bc",
       "x86_64": "fdec2830049043309c3d3a9ae7942f7e5bb404945834390c7bfc0ff5b4463703"

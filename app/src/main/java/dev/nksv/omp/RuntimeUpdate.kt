@@ -22,7 +22,7 @@ internal enum class GuestArch(val abi:String,val label:String,val asset:String,v
  ARM64("arm64-v8a","ARM64","omp-linux-musl-arm64",183,""),
  X64("x86_64","x86_64","omp-linux-musl-x64",62,"-x86_64");
  companion object{
-  fun select(variant:String,abis:Array<String>,machine:String=System.getProperty("os.arch","")):GuestArch{
+  fun select(variant:String,abis:Array<String>,machine:String=System.getProperty("os.arch").orEmpty()):GuestArch{
    if(variant!="universal")return entries.single{it.abi==variant}
    // Some virtual devices report only legacy 32-bit names in the 64-bit list.
    return abis.firstNotNullOfOrNull{abi->entries.find{it.abi==abi}}?:when(machine){
