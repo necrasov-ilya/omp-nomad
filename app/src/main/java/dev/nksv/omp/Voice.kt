@@ -65,11 +65,8 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
   }
  } }
  var installed by remember { mutableStateOf(false) }
- var legacy by remember { mutableStateOf(false) }
  suspend fun refreshPack() {
-  val state = withContext(Dispatchers.IO) { engine.installed() to engine.legacyPack() }
-  installed = state.first
-  legacy = state.second
+  installed = withContext(Dispatchers.IO) { engine.installed() }
  }
  var stage by remember { mutableStateOf(VoiceStage.Checking) }
  var job by remember { mutableStateOf<Job?>(null) }
@@ -121,9 +118,9 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
     Column(Modifier.weight(1f)) {
      Text(stringResource(R.string.voice_local), color=Ink, fontWeight=Medium, fontSize=15.sp)
      if (installed) Text(stringResource(R.string.voice_installed), color=Mint, fontSize=13.sp)
-     else Text(stringResource(if(legacy)R.string.voice_upgrade else R.string.voice_description), color=Muted, fontSize=12.5.sp)
+     else Text(stringResource(R.string.voice_description), color=Muted, fontSize=12.5.sp)
     }
-    if(!inChat&&(installed||legacy)&&stage==VoiceStage.Ready){
+    if(!inChat&&installed&&stage==VoiceStage.Ready){
      Round(R.drawable.ic_trash_2,stringResource(R.string.voice_delete),androidx.compose.ui.graphics.Color.Transparent,Alarm,36,17){confirmRemove=true}
     }
    }

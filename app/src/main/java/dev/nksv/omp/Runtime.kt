@@ -1,10 +1,12 @@
 package dev.nksv.omp
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
-import android.system.Os
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -12,86 +14,32 @@ import java.io.*
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.DigestInputStream
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.zip.GZIPInputStream
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 
-data class Setup(val label:String="Подготовка OMP",val percent:Int=0,val error:String="",val ready:Boolean=false)
+data class Setup(val label:String="",val percent:Int=0,val error:String="",val ready:Boolean=false){
+ val active get()=label.isNotBlank()&&!ready&&error.isBlank()
+}
 
 fun erase(dir:File){
  if(!Files.isSymbolicLink(dir.toPath()) && dir.isDirectory)dir.listFiles()?.forEach(::erase)
  dir.delete()
 }
 
-object Image {
- private fun header(input:DataInputStream):Pair<Int,Long>{
-  check(input.readInt()==0x4f4d5031){"Неизвестный формат среды"}
-  val count=input.readInt()
-  val total=input.readLong()
-  check(count in 1..100000 && total in 1..1_500_000_000L)
-  return count to total
- }
- internal fun unpackedBytes(source:InputStream)=DataInputStream(GZIPInputStream(source)).use{header(it).second}
- fun unpack(source:InputStream,dir:File,expected:String,link:(String,String)->Unit,update:(Int)->Unit){
-  val md=MessageDigest.getInstance("SHA-256")
-  val digest=DigestInputStream(BufferedInputStream(source,262144),md)
-  val input=DataInputStream(BufferedInputStream(GZIPInputStream(digest,131072),131072))
-  val (count,total)=header(input)
-  val required=total+96L*1024*1024
-  check(dir.usableSpace>=required){"Для распаковки нужно ${(required+999999)/1000000} МБ свободного места."}
-  var done=0L
-  var last=-1
-  val block=ByteArray(131072)
-  val symlinks=ArrayList<Pair<String,String>>()
-  repeat(count){
-   val kind=input.readUnsignedByte().toChar()
-   val length=input.readUnsignedShort()
-   var rest=input.readInt()
-   check(length in 1..4096 && rest>=0 && rest+done<=total)
-   val name=String(ByteArray(length).also{input.readFully(it)},Charsets.UTF_8)
-   check(name.split('/').none{it==""||it=="."||it==".."} && '\u0000' !in name)
-   val f=File(dir,name)
-   f.parentFile!!.mkdirs()
-   when(kind){
-    'D'->{check(rest==0);f.mkdirs()}
-    'L'->{
-     check(rest<=4096)
-     symlinks.add(String(ByteArray(rest).also{input.readFully(it)},Charsets.UTF_8) to f.path)
-     done+=rest
-    }
-    'X','F'->{
-     f.outputStream().use{out->
-      while(rest>0){
-       val n=minOf(block.size,rest)
-       input.readFully(block,0,n)
-       out.write(block,0,n)
-       rest-=n; done+=n
-       val pct=(done*96/total).toInt()
-       if(pct!=last){last=pct; update(pct)}
-      }
-     }
-     if(kind=='X')f.setExecutable(true,true)
-    }
-    else-> error("Ошибка записи образа")
-   }
-  }
-  check(done==total && input.read()==-1)
-  check(md.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==expected){"Образ повреждён"}
-  symlinks.forEach{(target,name)->link(target,name)}
-  input.close()
- }
-}
-
 class PocketRuntime(val ctx:Context){
  private val parent=File(ctx.noBackupFilesDir,"runtime").apply{mkdirs()}
  internal val arch by lazy{GuestArch.select(BuildConfig.POCKET_ABI,android.os.Build.SUPPORTED_64_BIT_ABIS)}
- private val version by lazy {ctx.assets.open("image${arch.suffix}.sha256").bufferedReader().use{it.readText().trim()}}
- private val imageAsset get()="alpine${arch.suffix}.opm"
- private val root get()=File(parent,"linux-"+version.take(12))
+ private val version by lazy{"${BuildConfig.ALPINE_VERSION}-$BUNDLED_OMP-${arch.abi}"}
+ internal val root get()=File(parent,"linux-$version")
+ internal val downloads=File(parent,"downloads")
+ internal val toolCaches=File(ctx.noBackupFilesDir,"tools-cache")
+ internal var packagesBusy by mutableStateOf(false)
+ internal var installedTools by mutableStateOf<Set<ToolSet>>(emptySet())
+ internal var packageError by mutableStateOf("")
+ internal fun canResume()=installed()||File(parent,"previous/.installed").isFile||File(parent,"installing").isFile
+ private fun bumpRevision(){File(parent,"revision").writeText(uuid())}
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
  private val instances=File(parent,"instances").apply{mkdirs()}
  val workspace=File(ctx.filesDir,"projects").apply{mkdirs()}
@@ -107,49 +55,75 @@ class PocketRuntime(val ctx:Context){
    if(installed()&&safeProjectEntry(root,release)&&release.length() in 1..48L)
     release.readText().trim().takeIf{it.matches(Regex("""\d+\.\d+\.\d+"""))} else null
   }.getOrNull()
-  val size=runCatching{ctx.assets.open(imageAsset).use(Image::unpackedBytes)}.getOrNull()
+  val size=if(installed())storageSize(root) else null
   return alpine to size
  }
  @Synchronized fun prepare(force:Boolean,show:(Setup)->Unit){
-  // Preparation only runs with no active turns; remove scratch left by Android process death.
-  instances.listFiles()?.forEach(::erase)
   val stage=File(parent,"next")
   val old=File(parent,"previous")
   val marker=File(old,".installed")
   if(!root.exists() && marker.length()==version.length.toLong() && marker.readText()==version){
-   check(old.renameTo(root)){"Не удалось восстановить предыдущую среду"}
+   check(old.renameTo(root)){bi("Не удалось восстановить предыдущую среду","Could not restore the previous environment")}
   }
   if(installed()&&!force){
    updates.reset(OmpBinary(root).recover())
-   show(Setup("Готово",100,ready=true))
+   installedTools=installedToolsIn(root)
+   File(parent,"installing").delete()
+   show(Setup(bi("Готово","Ready"),100,ready=true))
    return
   }
+  File(parent,"installing").writeText(version)
   erase(stage)
-  check(stage.mkdirs()){"Не удалось подготовить каталог Linux"}
+  check(stage.mkdirs()){bi("Не удалось подготовить каталог Linux","Could not prepare the Linux folder")}
   try {
-   ctx.assets.open(imageAsset).use{stream->
-    Image.unpack(stream,stage,version,{to,name->Os.symlink(to,name)}){show(Setup("Подготовка среды",it))}
+   downloadBase(stage,show)
+   show(Setup(bi("Установка инструментов","Installing tools"),89))
+   apk(stage,basePackages,true)
+   packageError=""
+   val extras=toolProfile(ctx.getSharedPreferences("prefs",Context.MODE_PRIVATE).getString("tool.profile",null).orEmpty())
+   if(extras.isNotEmpty()){
+    show(Setup(bi("Дополнительные пакеты","Optional packages"),94))
+    try{apk(stage,extras.flatMap{it.names},true)}
+    catch(e:Exception){packageError=e.message?:bi("Ошибка установки","Installation failed")}
    }
-   show(Setup("Проверка OMP и Git",97))
+   show(Setup(bi("Проверка OMP и Git","Checking OMP and Git"),97))
    writeDNS(stage)
    val proc=launch(stage,user,listOf("/bin/sh","-ec","printf 'ok' > /tmp/health && test -r /tmp/health && git --version && omp --version"),emptyMap(),true)
    val log=StringBuffer()
    val read=thread(isDaemon=true){runCatching{ proc.inputStream.bufferedReader().useLines{lines->lines.forEach { log.append(it.take(500)).append('\n') }} }}
-   if(!proc.waitFor(150,TimeUnit.SECONDS)){proc.destroyForcibly();error("Время запуска OMP истекло")}
+   if(!proc.waitFor(150,TimeUnit.SECONDS)){proc.destroyForcibly();error(bi("Время запуска OMP истекло","OMP startup timed out"))}
    read.join(2000)
-   check(proc.exitValue()==0 && log.contains(BUNDLED_OMP) && log.contains("git version")){log.toString().takeLast(460).ifBlank{"Сбой запуска OMP. Код "+proc.exitValue()}}
+   check(proc.exitValue()==0 && log.contains(BUNDLED_OMP) && log.contains("git version")){log.toString().takeLast(460).ifBlank{bi("Сбой запуска OMP. Код ","OMP failed to start with code ")+proc.exitValue()}}
    File(stage,".installed").writeText(version)
    erase(old)
    if(root.exists())check(root.renameTo(old))
-   if(!stage.renameTo(root)){old.renameTo(root); error("Не удалось активировать среду")}
+   if(!stage.renameTo(root)){old.renameTo(root); error(bi("Не удалось активировать среду","Could not activate the environment"))}
    updates.reset(BUNDLED_OMP)
+   installedTools=installedToolsIn(root)
+   bumpRevision()
+   File(parent,"installing").delete()
+   erase(downloads)
    erase(old)
    parent.listFiles()?.filter{it.name.startsWith("linux-")&&it.name!=root.name}?.forEach(::erase)
-   show(Setup("Готово",100,ready=true))
+   show(Setup(bi("Готово","Ready"),100,ready=true))
   } catch(e:Exception){erase(stage);throw e}
  }
+ private fun apk(where:File,names:List<String>,add:Boolean){
+  writeDNS(where)
+  val args=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR",
+   "/sbin/apk","--no-progress","--no-cache",if(add)"add" else "del")+names
+  pkgScratch{scratch->runApk(launch(where,scratch,args,emptyMap(),true,home=scratch))}
+ }
+ @Synchronized internal fun modifyTools(changes:Set<ToolSet>,add:Boolean){
+  check(installed()&&changes.isNotEmpty())
+  try{apk(root,changes.flatMap{it.names},add)}
+  finally{
+   bumpRevision()
+   installedTools=installedToolsIn(root)
+  }
+ }
  @Synchronized private fun installOmp(release:OmpRelease,progress:(Int)->Unit){
-  check(installed()){"Среда ещё не готова."}
+  check(installed()){bi("Среда ещё не готова.","Environment is not ready yet.")}
   OmpBinary(root).install(release,progress){path->
    progress(100)
    val scratch=Files.createTempDirectory(ctx.cacheDir.toPath(),"omp-check-").toFile()
@@ -158,8 +132,8 @@ class PocketRuntime(val ctx:Context){
     val proc=launch(root,scratch,args,emptyMap(),home=scratch)
     try{
      proc.outputStream.close()
-     check(proc.waitFor(120,TimeUnit.SECONDS)){"Новая версия OMP не запустилась за две минуты."}
-     check(proc.exitValue()==0){"Новая версия OMP не запустилась. Код ${proc.exitValue()}."}
+     check(proc.waitFor(120,TimeUnit.SECONDS)){bi("Новая версия OMP не запустилась за две минуты.","The new OMP version failed to start within two minutes.")}
+     check(proc.exitValue()==0){bi("Новая версия OMP не запустилась. Код ${proc.exitValue()}.","The new OMP version exited with code ${proc.exitValue()}.")}
      val output=proc.inputStream
      val bytes=ByteArray(128)
      var count=0
@@ -168,7 +142,7 @@ class PocketRuntime(val ctx:Context){
       if(n<0)break
       count+=n
      }
-     check(count<bytes.size){"Не удалось прочитать версию OMP."}
+     check(count<bytes.size){bi("Не удалось прочитать версию OMP.","Could not read the OMP version.")}
      String(bytes,0,count,Charsets.UTF_8)
     }finally{
      if(proc.isAlive)proc.destroyForcibly()
@@ -177,6 +151,7 @@ class PocketRuntime(val ctx:Context){
     }
    }finally{erase(scratch)}
   }
+  bumpRevision()
  }
  private fun dnsServers():List<InetAddress>{
   val cm=ctx.getSystemService(ConnectivityManager::class.java)
@@ -219,7 +194,7 @@ class PocketRuntime(val ctx:Context){
  private val rpc=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR","/usr/local/bin/omp",
   "--mode","rpc-ui","--no-title","--no-extensions","--no-lsp","--no-pty","--no-context-files","--no-rules","--no-skills")
  fun authProcess(route:LoginRoute):Process{
-  check(installed()){"Среда ещё не готова"}
+  check(installed()){bi("Среда ещё не готова","Environment is not ready yet")}
   writeDNS(root)
   val home=File(ctx.noBackupFilesDir,"accounts/${route.id}/home").apply{mkdirs()}
   val work=File(home,"empty").apply{mkdirs()}
@@ -227,7 +202,11 @@ class PocketRuntime(val ctx:Context){
   // selector. This ephemeral process handles only login, logout and inventory, never prompts.
   return launch(root,work,rpc+listOf("--offline","--no-tools","--no-session","--model","openai/gpt-4o"),emptyMap(),home=home,login=route)
  }
- internal fun withRunHome(block:(File)->Unit){
+ internal fun withRunHome(block:(File)->Unit)=openRunHome().use{block(it.dir)}
+ internal class RunHome(val dir:File,val release:()->Unit):Closeable{
+  override fun close()=release()
+ }
+ internal fun openRunHome():RunHome{
   val dir=Files.createTempDirectory(instances.toPath(),"turn-").toFile()
   try{
    File(dir,"etc").mkdirs()
@@ -251,14 +230,15 @@ class PocketRuntime(val ctx:Context){
     @Synchronized fun close(){closed=true}
    }
    val watching=runCatching{manager.registerDefaultNetworkCallback(callback)}.isSuccess
-   try{block(File(dir,"home").apply{mkdirs()})}finally{
+   return RunHome(File(dir,"home").apply{mkdirs()}){
     callback.close()
     if(watching)runCatching{manager.unregisterNetworkCallback(callback)}
+    erase(dir)
    }
-  }finally{erase(dir)}
+  }catch(e:Throwable){erase(dir);throw e}
  }
  internal fun session(c:Connection,chatId:String,workspaceId:String,home:File):Process {
-  check(installed()){"Среда ещё не готова"}
+  check(installed()){bi("Среда ещё не готова","Environment is not ready yet")}
   val dir=home.parentFile!!
   val binds=mutableListOf<String>()
   fun persist(relative:String){
@@ -270,6 +250,12 @@ class PocketRuntime(val ctx:Context){
   // endpoints, temporary files or resolv.conf between concurrent processes.
   binds.add("${dir.path}/etc/resolv.conf:/etc/resolv.conf")
   binds.add(File(dir,"tmp").apply{mkdirs()}.path+":/tmp")
+  // Cache package artifacts per workspace; never share profile files or credentials.
+  val cache=File(toolCaches,workspaceId)
+  check(cache.mkdirs()||cache.isDirectory)
+  check(cache.canonicalFile==File(toolCaches.canonicalFile,workspaceId)&&!Files.isSymbolicLink(toolCaches.toPath()))
+  File(home,".cache/bivak").mkdirs()
+  binds.add("${cache.path}:/home/pocket/.cache/bivak")
   persist("chats/$chatId")
   if(c.access.enableMemory)persist("memory/$workspaceId")
   val login=sessionLogin(c.model,c.access.search)
@@ -295,7 +281,7 @@ class PocketRuntime(val ctx:Context){
   args.addAll(listOf("--config","/home/pocket/approval.yml","--tools",access.tools(c.options.tools).joinToString(","),"--approval-mode",access.mode.mode))
   if(access.mode==Approval.Full)args.add("--auto-approve")
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
-  return launch(root,folder(workspaceId),args,c.keys,home=home,login=login,binds=binds)
+  return launch(root,folder(workspaceId),args,c.keys+mapOf("PIP_CACHE_DIR" to "/home/pocket/.cache/bivak/pip","npm_config_cache" to "/home/pocket/.cache/bivak/npm"),home=home,login=login,binds=binds)
  }
 }
 
@@ -342,7 +328,7 @@ internal class RpcLines(private val input:Reader,private val limit:Int=1_100_000
    val from=start
    while(start<end&&buffer[start]!='\n')start++
    val size=start-from
-   check(size<=limit-(pending?.length?:0)){"Слишком большой ответ OMP"}
+   check(size<=limit-(pending?.length?:0)){bi("Слишком большой ответ OMP","OMP response too large")}
    if(start<end){
     start++
     return pending?.append(buffer,from,size)?.toString()?:String(buffer,from,size)
@@ -350,6 +336,31 @@ internal class RpcLines(private val input:Reader,private val limit:Int=1_100_000
    if(pending==null)pending=StringBuilder()
    pending.append(buffer,from,size)
   }
+ }
+}
+
+// Keep the reader (including buffered bytes), stderr drain and stdin together
+// across turns. Reopening readers would silently consume part of the next frame.
+internal class RpcWorker(val p:Process):Closeable{
+ val reader=RpcLines(p.inputStream.reader())
+ val writer=p.outputStream.bufferedWriter()
+ var ready=false
+  val logs=StringBuffer()
+  val errReader=thread(isDaemon=true){runCatching{
+   p.errorStream.reader().use{stream->
+    val block=CharArray(DEFAULT_BUFFER_SIZE)
+    while(true){
+     val n=stream.read(block)
+     if(n<0)break
+     if(logs.length<3072)logs.append(block,0,minOf(n,3072-logs.length))
+    }
+   }
+  }}
+ override fun close(){
+  runCatching{writer.close()}
+  if(p.isAlive&&!p.waitFor(3,TimeUnit.SECONDS))p.destroyForcibly().waitFor()
+  runCatching{p.inputStream.close()}
+  runCatching{p.errorStream.close()}
  }
 }
 
@@ -393,7 +404,10 @@ class Pipe {
  }
  fun run(start:()->Process,request:JSONObject,handler:(JSONObject)->Unit) {
   if(stopped.get())return
-  val p=start()
+  RpcWorker(start()).use{exchange(it,request,false,handler)}
+ }
+ internal fun exchange(worker:RpcWorker,request:JSONObject,reuse:Boolean,handler:(JSONObject)->Unit):Boolean{
+  val p=worker.p
   process=p
   var finished=false
   var sent=false
@@ -405,25 +419,19 @@ class Pipe {
   var localAck=false
   var hasOutput=false
   var error=""
-  val logs=StringBuffer()
-  val errReader=thread(isDaemon=true){runCatching{
-   p.errorStream.reader().use{stream->
-    val block=CharArray(DEFAULT_BUFFER_SIZE)
-    while(true){
-     val n=stream.read(block)
-     if(n<0)break
-     if(logs.length<3072)logs.append(block,0,minOf(n,3072-logs.length))
-    }
-   }
-  }}
+  val logs=worker.logs
+  val errReader=worker.errReader
+  var released=false
   val started=AtomicBoolean(false)
   val timer=thread(isDaemon=true){try{Thread.sleep(150000); if(!started.get())p.destroyForcibly()}catch(_:InterruptedException){}}
   try {
-   val writer=p.outputStream.bufferedWriter()
+   val writer=worker.writer
    output=writer
-   if(stopped.get()){p.destroyForcibly();return}
-   p.inputStream.reader().use{input->
-    val r=RpcLines(input)
+   if(stopped.get()){p.destroyForcibly();return false}
+   if(worker.ready){sent=true;write(request)}
+   val barrier="settle-"+uuid()
+   var draining=false
+   val r=worker.reader
     while(true){
      val line=r.next()?:break
      val a=runCatching{JSONObject(line)}.getOrNull()?:continue
@@ -433,11 +441,21 @@ class Pipe {
       if(a.optBoolean("success"))handler(a)
       continue
      }
+     if(draining){
+      if(t=="response"&&a.optString("id")==barrier){
+       // A command issued *after* settlement fences off trailing stats and
+       // session_settled frames. Never replay a prompt after a broken fence.
+       released=a.optBoolean("success")&&a.optJSONObject("data")?.optBoolean("isSettled")==true&&!stopped.get()
+       break
+      }
+      continue
+     }
      if(finished)continue
      when(t){
       "ready"->if(!sent){
-       sent=true
+       sent=true;worker.ready=true
        write(json("type" to "set_event_filter","id" to "stream","events" to JSONObject.NULL,"messageUpdates" to "delta"))
+       write(json("type" to "set_subagent_subscription","id" to "agents","level" to "progress"))
        write(request)
       }
       "agent_start"->{
@@ -447,7 +465,7 @@ class Pipe {
       }
       "response"->if(a.optString("id")=="turn"){
        started.set(true)
-       if(!a.optBoolean("success")){error=a.optString("error","OMP отклонил запрос");finished=true}
+       if(!a.optBoolean("success")){error=a.optString("error",bi("OMP отклонил запрос","OMP rejected the request"));finished=true}
        else if(compact||a.optJSONObject("data")?.optBoolean("agentInvoked",true)==false) {
         localAck=true
         if(!slashCompact||hasOutput){handler(a);finished=true}
@@ -467,7 +485,7 @@ class Pipe {
        hasOutput=true
        if(slashCompact&&localAck)finished=true
       }
-      "session_settled"->if(sent&&!compact&&!slashCompact){settled=true;finished=settle()}
+      "session_settled"->if(sent&&(!reuse||primaryReturned)&&!compact&&!slashCompact){settled=true;finished=settle()}
       "prompt_result"->if(!compact&&!slashCompact){
        // A yield can precede OMP's automatic recovery. Settle the attempt with the collector.
        handler(a)
@@ -486,25 +504,32 @@ class Pipe {
        finished&&localAck)){
       write(json("type" to "get_session_stats","id" to "usage"))
      }
+     if(finished&&reuse&&!compact&&!slashCompact&&!localAck&&primaryReturned&&error.isBlank()&&!stopped.get()){
+      draining=true
+      write(json("type" to "get_state","id" to barrier))
+      continue
+     }
      if(finished){
       output=null
       runCatching {writer.close()}
       thread(isDaemon=true){if(!p.waitFor(35,TimeUnit.SECONDS))p.destroyForcibly()}
      }
     }
-   }
+   if(released)return true
+   if(draining)return false
    errReader.join(1000)
    if(!stopped.get()){
     if(error.isNotBlank())error(error)
     if(!finished || !p.waitFor(10,TimeUnit.SECONDS) || p.exitValue()!=0)
-     error(logs.toString().takeLast(600).ifBlank{"Процесс OMP прервался до сохранения сессии"})
+     error(logs.toString().takeLast(600).ifBlank{bi("Процесс OMP прервался до сохранения сессии","OMP stopped before saving the session")})
    }
   } finally{
    endInput()
    timer.interrupt();output=null
    synchronized(this){accepting=false;outstanding.clear()}
-   if(p.isAlive)p.destroyForcibly().waitFor()
+   if(!released&&p.isAlive)p.destroyForcibly().waitFor()
    process=null
   }
+  return false
  }
 }

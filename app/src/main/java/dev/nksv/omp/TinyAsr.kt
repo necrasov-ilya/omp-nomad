@@ -50,10 +50,6 @@ internal class TinyAsr(
 
     private val staging = File(dir.parentFile, "${dir.name}.part")
 
-    // 0.1.7 stored the stock model with exactly the same decompressed length.
-    // Keep it until both replacement files have passed verification.
-    fun legacyPack():Boolean = Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS) &&
-        Files.isRegularFile(File(dir, "en-ru-uk.tzf").toPath(), NOFOLLOW_LINKS)
 
     fun installed():Boolean = Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS) && files.all {
         val path = File(dir, it.name)

@@ -89,14 +89,12 @@ class TinyAsrTest {
         val models = listOf(file.copy(name = next.getString("name")), vad)
         val engine = TinyAsr(dir, models) { _, read -> read(compressed.inputStream()) }
         assertFalse(engine.installed())
-        assertTrue(engine.legacyPack())
         assertThrows(CancellationException::class.java) {
             runBlocking { engine.install { if (it > 0) throw CancellationException() } }
         }
         assertArrayEquals(data, legacy.readBytes())
         runBlocking { engine.install() }
         assertTrue(engine.installed())
-        assertFalse(engine.legacyPack())
     }
 
     @Test fun onlyHttpsHuggingFaceRedirects() {
