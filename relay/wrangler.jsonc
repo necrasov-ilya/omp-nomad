@@ -1,5 +1,5 @@
 {
-  "name": "bivak-relay",
+  "name": "relay",
   "main": "worker.mjs",
   "compatibility_date": "2025-11-01",
   "workers_dev": true,
