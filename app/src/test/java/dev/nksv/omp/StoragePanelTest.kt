@@ -3,7 +3,6 @@ package dev.nksv.omp
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -20,22 +19,17 @@ import org.robolectric.annotation.LooperMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class StoragePanelTest {
- @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+ @get:Rule(order=0) internal val snapshotUpdates=PausedSnapshotRule()
+ @get:Rule(order=1) val ui=createAndroidComposeRule<ComponentActivity>()
  private val vm by lazy{Pocket(ui.activity).also{
   it.appearance.update{copy(motion=Motion.OFF)}
   it.prefs.edit().putString("locale","ru").apply()
   Language.load(ui.activity)
   it.panel=PocketPanel.Storage
  }}
- private val attached=mutableStateOf(true)
- @After fun dispose(){
-  ui.runOnIdle{attached.value=false}
-  ui.waitForIdle()
-  androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
- }
  private fun start(){
   val pocket=vm
-  ui.setContent{if(attached.value)PocketTheme(pocket.appearance){StoragePanel(pocket)}}
+  ui.setContent{PocketTheme(pocket.appearance){StoragePanel(pocket)}}
   ui.waitUntil(10000){ui.onAllNodesWithTag("storage-chart").fetchSemanticsNodes().isNotEmpty()}
  }
  private fun save(name:String){
