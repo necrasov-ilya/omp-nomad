@@ -41,7 +41,9 @@ func symbol(text string) [][]bool {
 		for dx := -r; dx <= r; dx++ {
 			for dy := -r; dy <= r; dy++ {
 				d := max(dx, -dx, dy, -dy)
-				mark(cx+dx, cy+dy, d != r-1 && (r == 2 || d != r))
+				// Finder: black outer ring, white inner ring, black 3x3 core.
+				// Its fourth ring is the white separator. Alignment uses 5x5.
+				mark(cx+dx, cy+dy, (r == 4 && (d == 3 || d <= 1)) || (r == 2 && d != 1))
 			}
 		}
 	}
