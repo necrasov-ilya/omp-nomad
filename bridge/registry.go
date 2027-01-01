@@ -17,6 +17,7 @@ type registry struct {
 	name    string
 	control bool
 	invoke  func(context.Context, ...string) ([]byte, error)
+	manager *sessionManager
 }
 
 type request struct {
@@ -96,16 +97,29 @@ func (r registry) sessions(ctx context.Context) ([]session, error) {
 			RelayConnected                                  bool
 			Model                                           struct{ Provider, ID string }
 			Busy                                            *bool
+			PID, Participants                               int
+			InputRequired                                   *bool
 		}
 	}
 	if json.Unmarshal(b, &raw) != nil || raw.Version != 1 || raw.Hosts == nil {
 		return nil, errors.New("unknown OMP registry")
 	}
 	available := make([]session, 0, len(raw.Hosts))
+	seen := make(map[string]bool)
 	for _, h := range raw.Hosts {
 		if !h.RelayConnected || h.Generation < 1 || !instanceID.MatchString(h.InstanceID) || strings.TrimSpace(h.SessionID) == "" || h.Access != "control" && h.Access != "view" {
 			continue
 		}
+		if r.manager != nil && r.manager.restricted && r.manager.allowed(h.CWD) == "" {
+			continue
+		}
+		if r.manager != nil {
+			r.manager.observe(h.SessionID, h.PID, h.Participants == 1 && h.Busy != nil && !*h.Busy && h.InputRequired != nil && !*h.InputRequired)
+		}
+		if seen[h.SessionID] {
+			continue
+		}
+		seen[h.SessionID] = true
 		if !r.control {
 			h.Access = "view"
 		}
@@ -132,10 +146,29 @@ func validLink(raw, access string) bool {
 
 func (r registry) respond(ctx context.Context, data []byte) any {
 	var q request
-	if json.Unmarshal(data, &q) != nil || q.Op != "list" && q.Op != "link" {
+	if json.Unmarshal(data, &q) != nil {
 		return replyError{"denied"}
 	}
-	if q.Op == "link" && q.Access != "view" && !(q.Access == "control" && r.control) {
+	switch q.Op {
+	case "create", "resume":
+		if r.manager == nil || !r.control || !r.manager.enabled() {
+			return replyError{"denied"}
+		}
+		var stamp struct{ At int64 }
+		if json.Unmarshal(data, &stamp) != nil || !sessionUUID.MatchString(q.SessionID) {
+			return replyError{"invalid"}
+		}
+		now := time.Now().Unix()
+		if stamp.At < now-90 || stamp.At > now+90 {
+			return replyError{"stale"}
+		}
+		return r.openSession(ctx, q)
+	case "link":
+		if q.Access != "view" && !(q.Access == "control" && r.control) {
+			return replyError{"denied"}
+		}
+	case "list":
+	default:
 		return replyError{"denied"}
 	}
 	// Re-query before each link, including after a reconnect or a /resume.
@@ -144,6 +177,9 @@ func (r registry) respond(ctx context.Context, data []byte) any {
 		return replyError{"offline"}
 	}
 	if q.Op == "list" {
+		if r.manager != nil {
+			return r.catalog(ctx, live)
+		}
 		return listing{r.name, live}
 	}
 	for _, s := range live {
