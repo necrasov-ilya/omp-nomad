@@ -1,10 +1,7 @@
 package dev.nksv.omp
 
-import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -111,13 +108,6 @@ private enum class CollabInput { Scan, Manual, Review }
  var joining by remember{mutableStateOf<CollabSession?>(null)}
  var remove by remember{mutableStateOf<CollabSession?>(null)}
  var inspecting by remember{mutableStateOf<CollabSession?>(null)}
- val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-  scan=granted
-  if(!granted){
-   input=CollabInput.Manual
-   vm.toast(bi("Нет доступа к камере. Вставьте ссылку.","No camera access. Paste a link."))
-  }
- }
  val valid=remember(link){CollabLink.parse(link)}
  val pending=joining
  val previous=hub.all.filter{it!=pending}
@@ -186,7 +176,7 @@ private enum class CollabInput { Scan, Manual, Review }
     Spacer(Modifier.height(18.dp))
     val scanLabel=bi("Сканировать QR-код","Scan QR code")
     val manualLabel=bi("Ввести ссылку или код","Enter link or code")
-    val startScan={permission.launch(Manifest.permission.CAMERA)}
+    val startScan={scan=true}
     if(input==CollabInput.Scan){
      Primary(scanLabel,icon=R.drawable.ic_scan_text,onTap=startScan)
     }else{
