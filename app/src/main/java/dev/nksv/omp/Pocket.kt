@@ -89,13 +89,21 @@ class Pocket(val ctx:Context){
  }
  val engine=PocketRuntime(ctx)
  val oauth=OAuthController(this)
+ private val bundledModels by lazy{catalog(ctx)}
+ internal val nanoProOnly get()=prefs.contains(NanoProKey)
  private val archive=Archive(File(ctx.filesDir,"messages"))
  private var finishingRuns=0
  var setup by mutableStateOf(Setup());private set
  var readyUi by mutableStateOf(false)
  var models by mutableStateOf<List<Model>>(emptyList())
  var accounts by mutableStateOf(vendors.filter{vault.has(it.id)}.map{it.id}.toSet())
- var favourites by mutableStateOf(prefs.getStringSet("fav",emptySet()).orEmpty().toSet())
+ // Store provider/model keys in display order. Older builds used an unordered star set.
+ var favourites by mutableStateOf(readModelPins(prefs))
+  private set
+ var pinnedOnly by mutableStateOf(prefs.getBoolean("modelPinsOnly",false)&&favourites.isNotEmpty())
+  private set
+ internal var pickerEfforts=false
+  private set
  var recent by mutableStateOf(prefs.getString("recent","").orEmpty().split('\n').filter{it.isNotBlank()})
  var chosen by mutableStateOf(prefs.getString("chosen","").orEmpty())
  var effort by mutableStateOf(prefs.getString("effort","inherit").orEmpty())
@@ -212,7 +220,7 @@ class Pocket(val ctx:Context){
     val stored=loginRoutes.flatMap{route->
      savedModels(prefs.getString("models.${route.id}",null),route.id)
     }
-    (catalog(ctx)+stored) to archive.read()
+    (bundledModels.withNanoFilter(prefs.getStringSet(NanoProKey,null))+stored) to archive.read()
    }
    models=m
    accounts=accounts+m.mapNotNull{loginBySource[it.source]?.id}
@@ -284,7 +292,7 @@ class Pocket(val ctx:Context){
    else if(connected)pickModels(route.id) else sheet=PocketSheet.None
   }
  }
- fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,limits:ServerLimits=customLimits,after:(String?)->Unit){
+ fun saveProvider(v:Vendor,secret:String,base:String,ids:List<String>,forget:Boolean=false,limits:ServerLimits=customLimits,proOnly:Boolean=false,after:(String?)->Unit){
   scope.launch{
    try{
     if(v==customVendor&&!forget) {
@@ -294,9 +302,19 @@ class Pocket(val ctx:Context){
     val replacing=v==customVendor&&server!=base
     if(!forget&&v!=customVendor&&secret.isBlank()&&!vault.has(v.id))error("Введите ключ API")
     require(secret.none{it.isISOControl()}){"Проверьте ключ"}
+    // Fetch before writing anything. A failed refresh must keep the previous key,
+    // model selection and Pro list, without blocking chat persistence on disk.
+    val usePro=v.id=="nanogpt"&&!forget&&proOnly
+    val proIds=if(usePro)withContext(Dispatchers.IO){loadNanoProIds(bundledModels)} else null
+    if(busy)error("Дождитесь окончания задачи")
     if((forget||secret.isNotBlank())&&fastFor?.substringBefore('/')==v.id)fastFor=null
     withContext(disk){
      if(forget||secret.isNotBlank()||replacing)vault.write(v.id,if(forget)"" else secret)
+     if(v.id=="nanogpt"){
+      val edit=prefs.edit()
+      if(proIds!=null)edit.putStringSet(NanoProKey,proIds) else edit.remove(NanoProKey)
+      check(edit.commit())
+     }
      if(v==customVendor){
       val edit=prefs.edit()
       if(forget)edit.remove("server").remove("ids").remove(ServerContextKey).remove(ServerReplyKey)
@@ -304,6 +322,10 @@ class Pocket(val ctx:Context){
        .putString(ServerContextKey,limits.contextWindow.toString()).putString(ServerReplyKey,limits.maxTokens.toString())
       check(edit.commit())
      }
+    }
+    if(v.id=="nanogpt"){
+     val extra=models.filter{it.source in loginBySource||it.source==customVendor.id}
+     models=bundledModels.withNanoFilter(proIds)+extra
     }
     if(v==customVendor)reloadCustom()
     accounts=if(forget)accounts-v.id else accounts+v.id
@@ -314,8 +336,20 @@ class Pocket(val ctx:Context){
   }
  }
  fun favorite(m:Model){
-  favourites=if(m.key in favourites)favourites-m.key else favourites+m.key
-  prefs.edit().putStringSet("fav",favourites).apply()
+  savePins(if(m.key in favourites)favourites-m.key else favourites+m.key,pinnedOnly)
+ }
+ private fun savePins(keys:List<String>,only:Boolean){
+  favourites=keys
+  pinnedOnly=only&&keys.isNotEmpty()
+  prefs.edit().putString("modelPins",JSONArray(keys).toString())
+   .putBoolean("modelPinsOnly",pinnedOnly).remove("fav").apply()
+ }
+ internal fun showPinnedOnly(only:Boolean)=savePins(favourites,only)
+ internal fun swapPins(first:Model,second:Model){
+  val a=favourites.indexOf(first.key)
+  val b=favourites.indexOf(second.key)
+  if(a<0||b<0||a==b)return
+  savePins(favourites.toMutableList().apply{set(a,second.key);set(b,first.key)},pinnedOnly)
  }
  fun select(m:Model,lvl:String){
   if(activeBusy){toast("Дождитесь окончания задачи в этом чате");return}
@@ -335,9 +369,9 @@ class Pocket(val ctx:Context){
   }
   picked=v;sheet=PocketSheet.Connection
  }
- fun pickModels(source:String=""){
+ fun pickModels(source:String="",efforts:Boolean=false){
   if(accounts.isEmpty()){if(!leaveProject())return;panel=PocketPanel.None;sheet=PocketSheet.None;tab=Tabs.Providers;return}
-  pickerSource=source;sheet=PocketSheet.Models
+  pickerEfforts=efforts;pickerSource=source;sheet=PocketSheet.Models
  }
  fun updateDraft(text:String){
   draft=text.take(DraftLimit)

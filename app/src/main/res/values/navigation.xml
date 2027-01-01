@@ -33,6 +33,6 @@
     <string name="nav_no_models">Нет моделей</string>
     <string name="nav_model_hint">Попробуйте другое название или ID</string>
     <string name="nav_connect_provider">Подключить провайдера</string>
-    <string name="nav_favorite">В избранное · %1$s</string>
-    <string name="nav_unfavorite">Убрать из избранного · %1$s</string>
+    <string name="nav_favorite">Закрепить · %1$s</string>
+    <string name="nav_unfavorite">Открепить · %1$s</string>
 </resources>

@@ -97,6 +97,7 @@ class SendPickerTest {
 
  @Test fun fastRequiresDirectGptAndConfirmationAndDoesNotChangeEffort(){
   val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(openAiPicker=true)}
   val direct=model.copy(id="gpt-6.3-astra")
   val subscription=direct.copy(source="oauth-openai-codex")
   val routed=direct.copy(source="openrouter")
@@ -138,6 +139,7 @@ class SendPickerTest {
 
  @Test fun horizontalPickerGatesToolsWithoutChangingProviderLevels(){
   val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(openAiPicker=true)}
   vm.models=listOf(model)
   vm.accounts=setOf(model.source)
   vm.select(model,"low")

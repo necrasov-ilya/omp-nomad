@@ -87,8 +87,8 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
  Column(Modifier.fillMaxWidth().padding(bottom=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
   Text(status,modifier=if(updates.busy)Modifier else Modifier.semantics{liveRegion=LiveRegionMode.Polite},color=Ink,fontSize=15.sp,lineHeight=21.sp)
   if(updates.busy){
-   if(updates.percent in 0..99)LinearProgressIndicator(progress={updates.percent/100f},modifier=Modifier.fillMaxWidth(),color=Blue,trackColor=Surface2)
-   else if(LocalMotion.current)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Blue,trackColor=Surface2)
+   if(updates.percent in 0..99)LinearProgressIndicator(progress={updates.percent/100f},modifier=Modifier.fillMaxWidth(),color=Sky,trackColor=Surface2)
+   else if(LocalMotion.current)LinearProgressIndicator(Modifier.fillMaxWidth(),color=Sky,trackColor=Surface2)
   }else{
    if(updates.error.isNotEmpty())Text(updates.error,Modifier.semantics{liveRegion=LiveRegionMode.Polite},color=Alarm,fontSize=14.sp,lineHeight=20.sp)
    if(offer==null){

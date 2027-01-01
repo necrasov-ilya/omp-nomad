@@ -44,14 +44,14 @@ private val tileShape=RoundedCornerShape(14.dp)
     Glyph(R.drawable.ic_rotate_ccw,if(look==DefaultLook)Quiet.copy(.45f) else Ink,21,"Сбросить оформление")
    }
   }
-  if(pin)ChatSample(sampleScale)
-  val corner=(26*LocalLook.current.corners.factor).dp
+  val corner=(22*LocalLook.current.corners.factor).dp
+  if(pin)ChatSample(sampleScale,corner+2.dp)
   Column(Modifier.widthIn(max=640.dp).fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart=corner,topEnd=corner))
    .background(Panel)){
    ProvideTextStyle(LocalTextStyle.current.copy(fontFamily=FontFamily.Default,letterSpacing=0.sp)){
     Tabs(pager)
     HorizontalPager(pager,Modifier.fillMaxWidth().weight(1f),verticalAlignment=Alignment.Top){page->
-     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp)){
+     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=15.dp)){
       if(!pin)Box(Modifier.fillMaxWidth().padding(top=8.dp).clip(tileShape).background(Ground)){
        val effective=LocalLook.current
        if(effective.backdrop!=Backdrop.NONE)BackdropArt(effective.backdrop,Blue,LocalPartner.current,Ground.luminance()<.5f,
@@ -59,8 +59,9 @@ private val tileShape=RoundedCornerShape(14.dp)
        CompositionLocalProvider(LocalFrost provides null){ChatSample(sampleScale)}
       }
       if(look.theme==ThemeMode.SAVER&&page in 1..2){
-       Note("В режиме «Эко» используется чёрный фон без эффектов. Выбранные стиль и фон сохранены.")
+       Note("«Эко» временно отключает эффекты. Ваши настройки сохранены.")
        TextButton(onClick=touch{appearance.update{copy(theme=ThemeMode.OLED)}}){Text("Выключить «Эко»")}
+       if(page==1)PickerStyle(appearance)
       }else when(page){
        0->Colours(appearance)
        1->Materials(appearance)
@@ -80,10 +81,10 @@ private val tileShape=RoundedCornerShape(14.dp)
 @Composable private fun Tabs(pager:PagerState){
  val scope=rememberCoroutineScope()
  val motion=LocalLook.current.motion
- val tint=Blue
  val density=LocalDensity.current
- val label=if(density.fontScale>1.45f)13.sp else 15.sp
- BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp)){
+ val label=if(density.fontScale>1.45f)13.sp else 14.sp
+ val tab=Bubble
+ BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=10.dp).padding(top=5.dp)){
   val viewport=maxWidth
   val cell=with(density){label.toDp()}*4
   val track=if(cell*tabs.size<=viewport)Modifier.fillMaxWidth() else{
@@ -95,18 +96,18 @@ private val tileShape=RoundedCornerShape(14.dp)
    }
    Modifier.horizontalScroll(scroll).width(cell*tabs.size)
   }
-  Row(track.selectableGroup().drawBehind{
-   val step=size.width/tabs.size
-   val slot=pager.currentPage+pager.currentPageOffsetFraction
-   val x=if(layoutDirection==LayoutDirection.Rtl)size.width-(slot+.5f)*step else (slot+.5f)*step
-   drawRoundRect(tint,Offset(x-16.dp.toPx(),size.height-3.dp.toPx()),Size(32.dp.toPx(),3.dp.toPx()),CornerRadius(3.dp.toPx()))
-  }){
+  Row(track.selectableGroup()){
    tabs.forEachIndexed{i,title->
     val selected=pager.currentPage==i
-    SelectableCell(selected,Modifier.weight(1f).heightIn(min=54.dp),Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=6.dp).heightIn(min=42.dp),
+    SelectableCell(selected,Modifier.weight(1f).heightIn(min=48.dp),Modifier.fillMaxWidth().padding(3.dp).heightIn(min=42.dp),
      rounded(21),role=Role.Tab,onClick={
      scope.launch{if(motion==Motion.FULL)pager.animateScrollToPage(i) else pager.scrollToPage(i)}
     }){
+     // Keep the fill and press ink inside the very same measured tab outline.
+     Spacer(Modifier.matchParentSize().drawBehind{
+      val distance=kotlin.math.abs(pager.currentPage-i+pager.currentPageOffsetFraction)
+      if(distance<1f)drawRect(tab,alpha=1f-distance)
+     })
      Text(title,Modifier.padding(vertical=7.dp),color=if(selected)Sky else Muted,fontWeight=if(selected)Bold else Medium,fontSize=label,lineHeight=20.sp,textAlign=TextAlign.Center)
     }
    }
@@ -114,33 +115,38 @@ private val tileShape=RoundedCornerShape(14.dp)
  }
 }
 
-@Composable private fun ChatSample(scale:Int){
+@Composable private fun ChatSample(scale:Int,overlap:Dp=0.dp){
  val look=LocalLook.current
  val base=LocalDensity.current
  val density=remember(base,scale,look.scale){Density(base.density,base.fontScale*scale/look.scale)}
  CompositionLocalProvider(LocalDensity provides density){
-  Column(Modifier.widthIn(max=600.dp).fillMaxWidth().clearAndSetSemantics{contentDescription="Пример чата, размер текста $scale %"}
-   .padding(horizontal=20.dp).padding(top=6.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(12.dp+RowGap)){
-   Text("Где лежат тесты?",Modifier.align(Alignment.End).pane(Bubble,22).padding(horizontal=15.dp,vertical=9.dp+RowGap/2),
-    fontSize=16.sp,lineHeight=22.sp,fontFamily=look.font.family,color=Ink)
-   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-    Wordmark(Modifier.width(44.dp))
-    Text(buildAnnotatedString{append("В папке ");withStyle(SpanStyle(fontFamily=Mono,color=Sky)){append("app/src/test")}},
-     color=Ink,fontFamily=look.font.family,fontSize=15.sp,lineHeight=21.sp)
-   }
-   Row(Modifier.fillMaxWidth().pane(Surface2,26).padding(start=13.dp,end=6.dp,top=6.dp,bottom=6.dp),
-    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-    Glyph(R.drawable.ic_plus,Muted,20)
-    Text("Открой папку",Modifier.weight(1f),color=Ink,fontFamily=look.font.family,fontSize=15.sp,lineHeight=21.sp)
-    Box(Modifier.size(34.dp).background(Blue,CircleShape),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_arrow_up,OnBlue,19)}
+  Box(Modifier.widthIn(max=640.dp).fillMaxWidth().clearAndSetSemantics{contentDescription="Пример чата, размер текста $scale %"}){
+   // Continue behind the sheet's rounded shoulders. The inline sample is
+   // already clipped by its own tile and needs no overlap.
+   Ambient(Modifier.align(Alignment.BottomCenter).fillMaxWidth().offset(y=overlap),height=80.dp+overlap)
+   Column(Modifier.align(Alignment.TopCenter).widthIn(max=600.dp).fillMaxWidth().padding(horizontal=17.dp).padding(top=2.dp,bottom=14.dp),
+    verticalArrangement=Arrangement.spacedBy(9.dp+RowGap)){
+    Text("Где лежат тесты?",Modifier.align(Alignment.End).pane(Bubble,22).padding(horizontal=15.dp,vertical=9.dp+RowGap/2),
+     fontSize=16.sp,lineHeight=22.sp,fontFamily=look.font.family,color=Ink)
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Wordmark(Modifier.width(44.dp))
+     Text(buildAnnotatedString{append("В папке ");withStyle(SpanStyle(fontFamily=Mono,color=Sky)){append("app/src/test")}},
+      color=Ink,fontFamily=look.font.family,fontSize=15.sp,lineHeight=21.sp)
+    }
+    Row(Modifier.fillMaxWidth().pane(Surface2,22).padding(start=13.dp,end=6.dp,top=5.dp,bottom=5.dp),
+     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+     Glyph(R.drawable.ic_plus,Muted,20)
+     Text("Открой папку",Modifier.weight(1f),color=Ink,fontFamily=look.font.family,fontSize=15.sp,lineHeight=21.sp)
+     Box(Modifier.size(32.dp).background(Blue,CircleShape),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_arrow_up,OnBlue,18)}
+    }
    }
   }
  }
 }
 
 @Composable private fun Label(title:String,action:@Composable ()->Unit={}){
- Row(Modifier.fillMaxWidth().padding(top=9.dp).heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
-  Text(title,Modifier.weight(1f).semantics{heading()},color=Ink,fontWeight=Bold,fontSize=16.sp,lineHeight=21.sp)
+ Row(Modifier.fillMaxWidth().padding(top=4.dp,start=4.dp).heightIn(min=31.dp),verticalAlignment=Alignment.CenterVertically){
+  Text(title,Modifier.weight(1f).semantics{heading()},color=Muted,fontWeight=Medium,fontSize=14.sp,lineHeight=19.sp)
   action()
  }
 }
@@ -197,7 +203,7 @@ private val tileShape=RoundedCornerShape(14.dp)
 @Composable private fun Colours(a:Appearance){
  val look=a.look
  val dark=Ground.luminance()<.5f
- Spacer(Modifier.height(14.dp))
+ Spacer(Modifier.height(7.dp))
  Grid(ThemeMode.entries,5,60.dp,4.dp){mode->
   val chosen=mode==look.theme
   val color=if(chosen)Sky else Muted
@@ -208,7 +214,7 @@ private val tileShape=RoundedCornerShape(14.dp)
    Text(mode.title,fontSize=13.sp,lineHeight=17.sp,color=if(chosen)Ink else Muted,fontWeight=if(chosen)Bold else Medium)
   }
  }
- if(look.theme==ThemeMode.SAVER)Note("Чёрный фон, базовый стиль и никаких анимаций. Остальные настройки сохранятся.")
+ if(look.theme==ThemeMode.SAVER)Note("Чёрный фон без эффектов. Ваши настройки сохранены.")
  Gallery("Палитра",ThemePack.available,look.pack,{it.title},{a.update{copy(pack=it)}},54.dp){pack->
   val swatch=pack.swatch(dark)
   Canvas(Modifier.matchParentSize()){
@@ -231,12 +237,12 @@ private val tileShape=RoundedCornerShape(14.dp)
      val partner=LocalPartner.current
      Canvas(Modifier.matchParentSize()){drawArc(partner,-45f,180f,true)}
     }
-    if(chosen)Glyph(R.drawable.ic_check,if(c.luminance()>.18f)Color.Black else Color.White,21)
-    else if(accent==Accent.AUTO)Glyph(R.drawable.ic_sparkles,OnBlue,17)
+    if(accent==Accent.AUTO)Box(Modifier.size(23.dp).background(Panel,CircleShape),contentAlignment=Alignment.Center){
+     Glyph(if(chosen)R.drawable.ic_check else R.drawable.ic_sparkles,Ink,16)
+    }
+    else if(chosen)Glyph(R.drawable.ic_check,if(c.luminance()>.18f)Color.Black else Color.White,21)
   }
  }
- Spacer(Modifier.height(10.dp))
- Item(R.drawable.ic_activity,"Цветные статусы",detail="Выделять действия агента в чате",toggle=look.colorSteps){a.update{copy(colorSteps=!colorSteps)}}
 }
 
 @Composable private fun ModeIcon(mode:ThemeMode,ink:Color){
@@ -270,8 +276,8 @@ private val tileShape=RoundedCornerShape(14.dp)
  val look=a.look
  val dark=Ground.luminance()<.5f
  val pack=look.pack.swatch(dark)
- Label("Материал")
- Swatches(Finish.entries,look.finish,{it.title},{if(it!=look.finish)a.update{styled(it)}},60.dp,92.dp,8.dp){style->
+ Spacer(Modifier.height(10.dp))
+ Swatches(Finish.entries,look.finish,{it.title},{if(it!=look.finish)a.update{styled(it)}},56.dp,92.dp,8.dp){style->
   val scheme=remember(pack,dark,look.accent,style,look.contrast,look.theme){palette(pack,dark,look.styled(style))}
   MaterialTheme(colorScheme=scheme){
    Box(Modifier.matchParentSize().background(Ground),contentAlignment=Alignment.Center){
@@ -286,12 +292,30 @@ private val tileShape=RoundedCornerShape(14.dp)
    }
   }
  }
- if(look.finish==Finish.GLASS)Options("Поверхность стекла",Glass.entries,look.glass,{it.title}){a.update{copy(glass=it)}}
+ if(look.finish==Finish.GLASS){
+  Column(Modifier.fillMaxWidth().padding(top=3.dp).semantics{contentDescription="Поверхность стекла"}){
+   ChoiceBar(Glass.entries.map{it.title},look.glass.ordinal){a.update{copy(glass=Glass.entries[it])}}
+  }
+ }
+ Spacer(Modifier.height(10.dp))
+ SettingGroup(Surface2,symbols=true){
+  Item(R.drawable.ic_sparkles,"Ambient",toggle=look.ambient){a.update{copy(ambient=!ambient)}}
+  Rule()
+  Item(R.drawable.ic_layout_grid,"Цветные значки",toggle=look.colorIcons){a.update{copy(colorIcons=!colorIcons)}}
+  Rule()
+  Item(R.drawable.ic_activity,"Цветные статусы",toggle=look.colorSteps){a.update{copy(colorSteps=!colorSteps)}}
+ }
+ PickerStyle(a)
  Options("Углы",Corners.entries,look.corners,{it.title}){a.update{copy(corners=it)}}
  Options("Интервалы",Spacing.entries,look.spacing,{it.title}){a.update{copy(spacing=it)}}
  if(look.corners!=look.finish.corners||look.spacing!=look.finish.spacing){
-  TextButton(onClick=touch{a.update{styled(finish)}}){Text("Вернуть форму стиля «${look.finish.title}»",color=Sky)}
+  TextButton(onClick=touch{a.update{styled(finish)}}){Text("Сбросить углы и интервалы",color=Sky)}
  }
+}
+
+@Composable private fun PickerStyle(a:Appearance){
+ Label("Выбор модели")
+ ChoiceBar(listOf("Список","OpenAI"),if(a.look.openAiPicker)1 else 0){a.update{copy(openAiPicker=it==1)}}
 }
 
 @Composable private fun Backgrounds(a:Appearance){
@@ -304,7 +328,7 @@ private val tileShape=RoundedCornerShape(14.dp)
    else BackdropArt(item,Blue,LocalPartner.current,dark,1.8f,false,Modifier.matchParentSize())
   }
  }
- if(look.backdrop!=Backdrop.NONE&&LocalLook.current.motion!=Motion.FULL)Note("Фон неподвижен. Движение можно включить на вкладке «Текст».")
+ if(look.backdrop!=Backdrop.NONE&&LocalLook.current.motion!=Motion.FULL)Note("Движение фона отключено.")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -318,9 +342,9 @@ private val tileShape=RoundedCornerShape(14.dp)
   Slider(value=scale.toFloat(),onValueChange={onScale(it.roundToInt())},onValueChangeFinished=saveScale,
    valueRange=minScale.toFloat()..maxScale.toFloat(),steps=(maxScale-minScale)/scaleStep-1,
    modifier=Modifier.weight(1f).semantics{contentDescription="Размер текста";stateDescription="$scale %"},
-   thumb={Box(Modifier.size(21.dp).background(Blue,CircleShape))},
+   thumb={Box(Modifier.size(21.dp).background(Sky,CircleShape))},
    track={
-    val color=Blue
+    val color=Sky
     val rest=Surface2
     Canvas(Modifier.fillMaxWidth().height(5.dp)){
      val rtl=layoutDirection==LayoutDirection.Rtl
@@ -349,16 +373,12 @@ private val tileShape=RoundedCornerShape(14.dp)
   if(look.motion!=Motion.OFF&&!LocalMotion.current)Note("Анимация отключена в настройках Android.")
  }
  Spacer(Modifier.height(14.dp))
- Item(R.drawable.ic_type,"Контрастный текст",toggle=look.contrast){a.update{copy(contrast=!contrast)}}
+ SettingGroup(Surface2,symbols=true){
+  Item(R.drawable.ic_type,"Контрастный текст",toggle=look.contrast){a.update{copy(contrast=!contrast)}}
+ }
 }
 
 @Composable private fun <T> Options(title:String,entries:List<T>,current:T,name:(T)->String,select:(T)->Unit){
  Label(title)
- Grid(entries,3,104.dp,5.dp){item->
-  val checked=current==item
-  Box(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(rounded(14)).background(if(checked)Blue else Surface2)
-   .selectable(checked,role=Role.RadioButton,onClick=touch{select(item)}).padding(horizontal=5.dp,vertical=9.dp),contentAlignment=Alignment.Center){
-   Text(name(item),fontSize=13.sp,lineHeight=18.sp,color=if(checked)OnBlue else Ink,fontWeight=if(checked)Bold else Medium,textAlign=TextAlign.Center)
-  }
- }
+ ChoiceBar(entries.map(name),entries.indexOf(current)){select(entries[it])}
 }

@@ -110,31 +110,68 @@ internal class TinyAsr(
         }
     }
 
-    // Keep at most one model in memory. Audio stays in RAM, with no temp files.
-    suspend fun transcribe(samples:ShortArray, language:String):String = withContext(Dispatchers.Default) {
+    suspend fun transcribe(samples:ShortArray, language:String) = recognize(samples, language, null)
+
+    suspend fun transcribe(feed:SpeechFeed, language:String) = recognize(feed.samples, language, feed)
+
+    // Load once, in parallel with microphone capture. All JNI calls for this
+    // recording run sequentially under the same lock as pack removal/install.
+    private suspend fun recognize(samples:ShortArray, language:String, feed:SpeechFeed?):String =
+      withContext(Dispatchers.Default) {
         lock.withLock {
             if (language !in languages) throw TinyAsrError(R.string.asr_language)
             if (!installed()) throw TinyAsrError(R.string.asr_missing)
             if (samples.isEmpty()) return@withLock ""
-            val result = StringBuilder()
             try {
-                val ok = TinyAsrNative.decode(File(dir, speech.name).path, File(dir, activity.name).path,
-                    language, samples) { piece ->
+                val handle = TinyAsrNative.load(File(dir, speech.name).path, File(dir, activity.name).path)
+                if (handle == 0L) throw TinyAsrError(R.string.asr_open)
+                try {
                     ensureActive()
-                    if (piece != null) appendWords(result, JSONArray(piece.toString(Charsets.UTF_8)))
+                    if (feed != null) preview(handle, language, feed)
+                    val size = feed?.size() ?: samples.size
+                    ensureActive()
+                    if (size == 0) return@withLock ""
+                    // The file pass is authoritative, even if the stream
+                    // dropped behind or returned no usable preview.
+                    val result = StringBuilder()
+                    val ok = TinyAsrNative.decode(handle, language, samples, size) { piece ->
+                        ensureActive()
+                        if (piece != null) appendWords(result, JSONArray(piece.toString(Charsets.UTF_8)))
+                    }
+                    if (!ok) throw TinyAsrError(R.string.asr_open)
+                    result.toString().trim()
+                } finally {
+                    TinyAsrNative.free(handle)
                 }
-                if (!ok) throw TinyAsrError(R.string.asr_open)
             } catch (e:LinkageError) {
                 throw TinyAsrError(R.string.asr_engine, cause = e)
             }
-            result.toString().trim()
+        }
+    }
+
+    private suspend fun preview(handle:Long, language:String, feed:SpeechFeed) {
+        val session = TinyAsrNative.start(handle, language)
+        if (session == 0L) return
+        try {
+            feed.listen { offset, count ->
+                TinyAsrNative.push(session, feed.samples, offset, count)
+            }
+        } catch (_:org.json.JSONException) {
+            // A malformed partial must not cost the user the whole recording.
+        } finally {
+            TinyAsrNative.stop(session)
         }
     }
 }
 
 private object TinyAsrNative {
     init { System.loadLibrary("pocket_asr") }
-    external fun decode(model:String, vad:String, language:String, pcm:ShortArray, sink:Consumer<ByteArray?>):Boolean
+    external fun load(model:String, vad:String):Long
+    external fun free(models:Long)
+    external fun start(models:Long, language:String):Long
+    external fun push(session:Long, pcm:ShortArray, offset:Int, count:Int):ByteArray?
+    external fun stop(session:Long)
+    external fun decode(models:Long, language:String, pcm:ShortArray, size:Int, sink:Consumer<ByteArray?>):Boolean
 }
 
 internal fun appendWords(out:StringBuilder, words:JSONArray) {

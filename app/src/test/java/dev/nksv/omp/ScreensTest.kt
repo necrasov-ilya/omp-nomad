@@ -3,8 +3,13 @@ package dev.nksv.omp
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import org.junit.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -256,8 +261,116 @@ class ScreensTest {
    check(vm.current==code&&vm.searchRoute()==null&&Pocket(ui.activity).search==SearchChoice())
   }
  }
+ @Test fun listPickerKeepsSuggestionRowsUntilReopened(){
+  val vm=Pocket(ui.activity)
+  val (a,pin,c,d,other)=listOf("A","B","C","D","E").map{
+   Model(if(it=="E")"openrouter" else "openai",it,"Model $it",thinking=listOf("high"))
+  }
+  vm.models=listOf(a,pin,c,d,other)
+  vm.accounts=setOf(a.source,other.source)
+  vm.favorite(pin)
+  vm.select(d,"inherit")
+  vm.pickModels()
+  ui.setContent{PocketTheme(vm.appearance){if(vm.sheet==PocketSheet.Models)Models(vm)}}
+  fun row(m:Model)=ui.onNodeWithText(m.name)
+  fun order(vararg models:Model)=models.map{row(it).assertIsDisplayed().fetchSemanticsNode().boundsInWindow.top}
+   .also{tops->check(tops.zipWithNext().all{(x,y)->x<y}){"Unexpected picker order: $tops"}}
+  val positions=order(pin,d,a,c)
+  row(c).performClick().assertIsSelected()
+  check(order(pin,d,a,c)==positions)
+  ui.onNodeWithText("Уровень усилий").performClick()
+  ui.onNodeWithText("Высокий").performClick()
+  check(order(pin,d,a,c)==positions)
+  ui.runOnIdle{check(vm.current==d)}
+  ui.onNodeWithText("Готово").performClick()
+  ui.runOnIdle{check(vm.current==c&&vm.effort=="high");vm.pickModels()}
+  order(pin,c,d,a)
+  ui.onNodeWithText("Другие модели").performClick()
+  row(other).performClick()
+  row(other).assertIsSelected()
+  val extended=order(pin,c,d,a,other)
+  row(d).performClick().assertIsSelected()
+  check(order(pin,c,d,a,other)==extended)
+  ui.runOnIdle{vm.accounts=setOf(a.source)}
+  row(other).assertDoesNotExist()
+  order(pin,c,d,a)
+ }
+
+ @Test fun listPickerFiltersPinsAndCommitsOnlyOnDone(){
+  val vm=Pocket(ui.activity)
+  val direct=Model("openai","gpt-6.3-astra","GPT 6.3 Astra",272000,listOf("medium","high"))
+  val code=Model("opencode-go","glm-5.3","GLM-5.3",128000,listOf("low","high"))
+  val ds=code.copy(id="deepseek-v4",name="DeepSeek V4 Flash")
+  val alt=code.copy(source="openrouter",name="GLM-5.3 Router")
+  vm.accounts=setOf(direct.source,code.source,alt.source)
+  vm.models=listOf(direct,code,ds,alt)
+  vm.select(direct,"medium")
+  vm.updateDraft("Мой черновик")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  fun tap(value:String)=ui.onNodeWithText(value).performClick()
+  fun action(value:String)=ui.onNodeWithContentDescription(value).performClick()
+  action("Выбрать модель")
+  save("Models",true)
+  tap("Другие модели")
+  tap("OpenCode Go")
+  ui.onNodeWithText("Поиск среди моделей").performTextInput("glm")
+  ui.onNodeWithText(alt.name).assertDoesNotExist()
+  ui.onNodeWithText(ds.name).assertDoesNotExist()
+  ui.onNodeWithText("Готово").assertIsNotEnabled()
+  action("Закрепить "+code.name)
+  action("Очистить")
+  action("Закрепить "+ds.name)
+  action("Настроить закреплённые")
+  action("Поднять "+ds.name)
+  tap("Скрыть остальные")
+  ui.runOnIdle{
+   val loaded=Pocket(ui.activity)
+   check(loaded.pinnedOnly&&loaded.favourites==listOf(ds.key,code.key))
+  }
+  save("PinnedModels",true)
+  tap("Готово")
+  action("Назад")
+  ui.onNodeWithText(alt.name).assertDoesNotExist()
+  tap(code.name)
+  tap("Уровень усилий")
+  ui.onNodeWithText("Fast").assertDoesNotExist()
+  tap("Высокий")
+  ui.runOnIdle{check(vm.current==direct&&vm.effort=="medium")}
+  tap("Готово")
+  ui.runOnIdle{check(vm.current==code&&vm.effort=="high"&&vm.draft=="Мой черновик"){"${vm.current} ${vm.effort} ${vm.draft}"}}
+  action("Выбрать модель")
+  ui.onNodeWithText(direct.name).assertDoesNotExist()
+  tap("Другие модели")
+  ui.onNodeWithText(direct.name).assertIsDisplayed()
+  tap(alt.name)
+  ui.onNodeWithText(alt.name).assertIsSelected()
+  action("Закрыть")
+  ui.runOnIdle{check(vm.current==code&&vm.effort=="high")}
+ }
+
+ @Test fun oldStarsKeepBothAccountsAndOrderAcrossReconnect(){
+  val a=Model("anthropic","sonnet","Sonnet")
+  val b=a.copy(source="oauth-anthropic")
+  val extra=Model("openai","astra","Astra")
+  val vm=Pocket(ui.activity)
+  vm.prefs.edit().putStringSet("fav",setOf(a.key,b.key)).apply()
+  val next=Pocket(ui.activity)
+  check(next.favourites==listOf(a.key,b.key))
+  next.swapPins(a,b)
+  val all=listOf(extra,a,b)
+  val accounts=all.map{it.source}.toSet()
+  fun results(sources:Set<String>,query:String="")=modelShelf(all,sources,Pocket(ui.activity).favourites,listOf(extra.key),query=query)
+  check(results(accounts-b.source)==listOf(a,extra))
+  check(results(accounts)==listOf(b,a,extra))
+  check(results(accounts,"OAuth sonnet")==listOf(b))
+  next.showPinnedOnly(true)
+  next.favorite(a);next.favorite(b)
+  check(!next.pinnedOnly&&Pocket(ui.activity).favourites.isEmpty())
+ }
+
  @Test fun effortIsAdjustedBelowTheDraftWithoutChangingModel(){
   val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(openAiPicker=true)}
   val m=Model("openai","gpt-6.3-astra","GPT 6.3 Astra",thinking=listOf("low","medium","high","xhigh"))
   val plain=Model("openai","text","Текстовая модель")
   vm.accounts=setOf(m.source);vm.models=listOf(m,plain)
@@ -597,6 +710,31 @@ class ScreensTest {
   ui.onNodeWithText("Чаты").performClick()
   ui.onNodeWithText("Верхняя Пышма").assertIsDisplayed()
  }
+ @Test fun nanoGptFilterIsSeparateFromOtherProviders(){
+  val vm=Pocket(ui.activity)
+  vm.models=catalog(ui.activity)
+  vm.tab=Tabs.Providers
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Поиск по названию или модели").performTextInput("Nano-GPT")
+  ui.onNodeWithText("NanoGPT").performClick()
+  ui.onNodeWithText("Получить ключ").assertExists()
+  ui.onNodeWithText("Только Pro").performClick()
+  ui.onNodeWithText("Только Pro").assertIsSelected()
+  ui.onNodeWithText("Сохранить и выбрать модель").assertIsNotEnabled()
+  save("NanoGPT",true)
+  ui.onNodeWithText("Введите ключ API").performTextInput("sample")
+  ui.runOnIdle{vm.prefsFor(vendor("chutes"))}
+  ui.onNodeWithText("Только Pro").assertDoesNotExist()
+  ui.onNodeWithText("Введите ключ API").assertExists()
+  ui.onNodeWithText("Сохранить и выбрать модель").assertIsNotEnabled()
+  ui.runOnIdle{
+   vm.accounts=setOf("nanogpt","chutes")
+   vm.pickModels("nanogpt")
+  }
+  ui.onNodeWithText("GLM 5.3").assertIsDisplayed().performClick()
+  ui.onNodeWithText("Готово").performClick()
+  ui.runOnIdle{check(vm.current?.runtimeKey=="nanogpt/z-ai/glm-5.3")}
+ }
  @Test fun tour(){
   val vm=Pocket(ui.activity)
   vm.models=catalog(ui.activity)
@@ -821,18 +959,87 @@ class ScreensTest {
   ui.runOnIdle{check(vm.draft=="Короткий текст"&&vm.attachments==files.drop(1))}
  }
 
- private class TestMic:AudioInput{
-  val end=kotlinx.coroutines.CompletableDeferred<Unit>()
-  val pcm=shortArrayOf(21,37,-12)
-  override fun finish(){end.complete(Unit)}
-  override suspend fun record(onLevel:(VoiceMeter)->Unit):ShortArray{
-   listOf(.1f,.2f,.37f,.8f,.55f,.26f,.18f,.33f,.23f,.69f,.57f,.4f,.12f,.1f,.33f,.55f,.18f).forEach{
-    onLevel(VoiceMeter(1,it))
+ @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ fun meterShowsQuietAndLoudSamplesEvenWithEffectsOff(){
+  val vm=setupComposer()
+  vm.appearance.update{copy(theme=ThemeMode.SAVER)}
+  val wave=VoiceWave()
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    androidx.compose.material3.Surface(color=Ground){
+     Waveform(wave,Modifier.size(120.dp,36.dp).semantics{contentDescription="Громкость"})
+    }
    }
-   end.await()
-   return pcm
+  }
+  ui.runOnIdle{listOf(0f,.3f,1f).forEach(wave::append)}
+  val bounds=ui.onNodeWithContentDescription("Громкость").fetchSemanticsNode().boundsInWindow
+  ui.runOnIdle{
+   val view=ui.activity.window.decorView
+   val frame=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
+   view.draw(Canvas(frame))
+   // At 320 dpi the 6 dp grid is 12 px. The newest sample is on the right.
+   fun litPixels(age:Int):Int{
+    val x=bounds.right.toInt()-6-12*age
+    return (bounds.top.toInt() until bounds.bottom.toInt()).count{y->
+     android.graphics.Color.red(frame.getPixel(x,y))>60
+    }
+   }
+   check(litPixels(2) in 3..7)
+   check(litPixels(1) in 18..30)
+   check(litPixels(0)>=65)
+   frame.recycle()
   }
  }
+
+ private class TestMic(private val seconds:Int=1):AudioInput{
+  val end=kotlinx.coroutines.CompletableDeferred<Unit>()
+  lateinit var pcm:ShortArray
+  override fun finish(){end.complete(Unit)}
+  override suspend fun record(feed:SpeechFeed,onLevel:(VoiceMeter)->Unit):Int{
+   pcm=feed.samples
+   shortArrayOf(21,37,-12).copyInto(pcm)
+   feed.preview("ещё один")
+   listOf(.1f,.2f,.37f,.8f,.55f,.26f,.18f,.33f,.23f,.69f,.57f,.4f,.12f,.1f,.33f,.55f,.18f).forEach{
+    onLevel(VoiceMeter(seconds,it))
+   }
+   end.await()
+   return 3
+  }
+ }
+ @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ fun compactVoiceKeepsCancelLeftAndStopAndSendRightThroughFinalDecode(){
+  val vm=setupComposer()
+  vm.appearance.update{copy(scale=maxScale,theme=ThemeMode.SAVER)}
+  val result=kotlinx.coroutines.CompletableDeferred<String>()
+  val voice=Dictation(vm,vm.scope,{TestMic(83)}){result.await()}
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    ChatLayout(vm){ComposerBody(vm,voice,voice::start,compact=true,project=true)}
+   }
+  }
+  ui.onNodeWithContentDescription("Диктовать").performClick()
+  val cancel=ui.onNodeWithContentDescription("Отменить запись")
+  val stop=ui.onNodeWithContentDescription("Вставить в черновик")
+  val send=ui.onNodeWithContentDescription("Отправить")
+  for(button in listOf(cancel,stop,send))button.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+  val wave=ui.onNodeWithContentDescription("Идёт запись",substring=true)
+  val timer=ui.onNodeWithText("1:23")
+  val row=listOf(cancel,wave,timer,stop,send).map{it.assertIsDisplayed().getUnclippedBoundsInRoot()}
+  for((a,b) in row.zipWithNext())check(a.right<=b.left)
+  check(row[1].right-row[1].left>=72.dp)
+  ui.onNodeWithText("ещё один").assertIsDisplayed()
+  stop.performClick()
+  ui.onNodeWithText(ui.activity.getString(R.string.voice_processing)).assertIsDisplayed()
+  stop.assertDoesNotExist()
+  send.assertDoesNotExist()
+  check(cancel.getUnclippedBoundsInRoot()==row.first())
+  cancel.performClick()
+  ui.runOnIdle{
+   result.complete("не вставлять")
+   check(vm.draft.isEmpty()&&!voice.active)
+  }
+ }
+
  @Test fun voiceButtonsAppendCancelAndSendWithoutReplacingAttachments(){
   val vm=setupComposer()
   val file=Attachment("Текст.txt")
@@ -854,6 +1061,8 @@ class ScreensTest {
   mic.performClick()
   ui.onNodeWithText("Начать запись").assertDoesNotExist()
   ui.onNodeWithContentDescription("Отменить запись").assertIsDisplayed()
+  ui.onNodeWithText("Уточни ещё один",substring=true).assertIsDisplayed()
+  ui.runOnIdle{check(vm.draft=="Уточни"&&voice.partial=="ещё один")}
   save("Recording")
   ui.onNodeWithContentDescription("Отменить запись").performClick()
   ui.runOnIdle{check(vm.draft=="Уточни"&&recordings.single().end.isCompleted)}

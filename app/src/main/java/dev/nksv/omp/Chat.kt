@@ -55,19 +55,12 @@ import kotlin.math.*
  if(hideHeader(vm)||LocalLook.current.theme==ThemeMode.OLED)return
  val dark=Ground.luminance()<.5f
  val look=LocalLook.current
- val top=Ground
- val surface=when{
-  look.theme==ThemeMode.SAVER||look.highContrast->Ground
-  dark->lerp(Ground,Panel,.86f)
-  else->Panel
- }
+ val top=HeaderTone
  val start=HeaderHeight
  val radius=(29*look.corners.factor).dp
- val shape=RoundedCornerShape(topStart=radius,topEnd=radius)
  // The wallpaper continues through the chat. Only the corners reveal the header behind it.
- val wallpaper=look.backdrop!=Backdrop.NONE
  val edge=Ink.copy(alpha=if(dark).075f else .09f)
- Box(Modifier.fillMaxSize().drawWithCache{
+ Spacer(Modifier.fillMaxSize().drawWithCache{
   val y=start.toPx().coerceAtMost(size.height)
   val r=min(radius.toPx(),size.width/2f)
   val outline=Path().apply{
@@ -81,9 +74,7 @@ import kotlin.math.*
    drawPath(cap,top)
    drawPath(outline,edge,style=Stroke(1.dp.toPx()))
   }
- }){
-  if(!wallpaper)Box(Modifier.matchParentSize().padding(top=start).background(surface,shape))
- }
+ })
 }
 
 @Composable fun Chat(vm:Pocket,drawer:()->Unit,dictate:()->Unit){
@@ -101,7 +92,7 @@ import kotlin.math.*
    else Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
    RunningChats(vm,Modifier.weight(1f).enterTurn(turn))
    Row(Modifier.pane(Surface2,24),verticalAlignment=Alignment.CenterVertically){
-    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent){vm.newChat()}
+    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Sky){vm.newChat()}
     Spacer(Modifier.size(1.dp,22.dp).background(LineColor))
     Box{
      Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent){vm.sheet=PocketSheet.Menu}
@@ -149,8 +140,10 @@ import kotlin.math.*
 @Composable fun Welcome(vm:Pocket){
  val connected=vm.accounts.isNotEmpty()
  val ready=connected&&vm.current?.source in vm.accounts
+ val mark=LocalConfiguration.current.screenHeightDp>=560&&!WindowInsets.isImeVisible
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
   horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+  if(mark)PocketEmblem()
   if(ready)Message("Что соберём?",hero=true)
   else Message("Что соберём?",hero=true){
    EmptyAction(if(connected)"Выбрать модель" else "Подключить провайдера"){

@@ -273,15 +273,11 @@ class PocketRuntime(val ctx:Context){
   persist("chats/$chatId")
   if(c.access.enableMemory)persist("memory/$workspaceId")
   val login=sessionLogin(c.model,c.access.search)
-  if(c.vendor==customVendor){
+  c.providerConfig()?.let{provider->
    val config=File(home,".omp/agent/models.yml")
    config.parentFile!!.mkdirs()
-   // Unspecified reasoning triggers several paid capability probes on a custom endpoint.
-   val provider=json("api" to "openai-completions","baseUrl" to c.base,
-    "models" to c.limits.models(c.ids))
-   if(customVendor.env in c.keys){provider.put("apiKey",customVendor.env);provider.put("authHeader",true)} else provider.put("auth","none")
-   config.writeText(json("providers" to json(customVendor.id to provider)).toString())
-   // PI_CODING_AGENT_DIR supersedes ~/.omp/agent. Make the custom endpoint
+   config.writeText(json("providers" to json(c.vendor.id to provider)).toString())
+   // PI_CODING_AGENT_DIR supersedes ~/.omp/agent. Make the selected endpoint
    // visible there for this run only, without saving it in the login profile.
    if(login!=null)binds.add("${config.path}:/opt/pocket-agent/models.yml")
   }
@@ -301,6 +297,17 @@ class PocketRuntime(val ctx:Context){
   if(c.level!="inherit")args.addAll(listOf("--thinking",c.level))
   return launch(root,folder(workspaceId),args,c.keys,home=home,login=login,binds=binds)
  }
+}
+
+// Keep OMP's native model metadata and auth. Its 19.8.9 snapshot uses the
+// older Together .xyz host and the NanoGPT website instead of the API host.
+internal fun Connection.providerConfig():JSONObject?=when(vendor.id){
+ "nanogpt"->json("baseUrl" to "https://api.nano-gpt.com/api/v1")
+ "together"->json("baseUrl" to "https://api.together.ai/v1")
+ customVendor.id->json("api" to "openai-completions","baseUrl" to base,"models" to limits.models(ids)).apply{
+  if(customVendor.env in keys){put("apiKey",customVendor.env);put("authHeader",true)} else put("auth","none")
+ }
+ else->null
 }
 
 // One OpenAI-compatible endpoint can serve several model IDs. Old profiles keep the 0.1.5 defaults.

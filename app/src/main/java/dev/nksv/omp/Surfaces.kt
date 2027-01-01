@@ -46,6 +46,9 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
     look.strength.factor*(if(look.highContrast).55f else 1f),look.motion==Motion.FULL,
     Modifier.matchParentSize().then(wallpaper))
   }
+  // Use the very same inset as the page, including a tall cutout or caption bar.
+  // This strip stays in place even during a horizontal page transition.
+  Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(HeaderTone))
   CompositionLocalProvider(LocalFrost provides frost,content=content)
  }
 }
