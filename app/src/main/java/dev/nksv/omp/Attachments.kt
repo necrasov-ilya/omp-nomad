@@ -50,30 +50,43 @@ private const val Camera="camera"
     vm.acceptPickedFiles(chat,listOf(Uri.fromFile(photo))){photo.delete()}
    }else{
     photo.delete()
-    if(success)vm.toast("Камера не сохранила снимок")
+    if(success)vm.toast(bi("Камера не сохранила снимок","The camera did not save the photo"))
    }
   }
  }
- return {type->
-  when{
-   vm.importing->vm.toast(vm.ctx.getString(R.string.import_wait))
-   vm.importBlocked->vm.toast(vm.ctx.getString(R.string.import_busy))
-   vm.attachments.size>=AttachmentLimit->vm.toast(vm.ctx.getString(R.string.import_full,AttachmentLimit))
-   else->{
-    owner=vm.externalInputOwner()
-    try{
-     if(type==Camera){
+ fun takePhoto(){
+  try{
       directory.mkdirs()
       val photo=File.createTempFile("photo-",".jpg",directory)
       capture=photo.name
       camera.launch(FileProvider.getUriForFile(vm.ctx,vm.ctx.packageName+".exports",photo))
+  }catch(_:Exception){
+   capture?.let{File(directory,it).delete()}
+   owner=null;capture=null
+   vm.toast(bi("Не удалось открыть камеру","Cannot open camera"))
+  }
+ }
+ val cameraAccess=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+  if(granted)takePhoto() else{owner=null;vm.toast(bi("Нет доступа к камере","Camera permission denied"))}
+ }
+ return {type->
+  when{
+   vm.importing->vm.toast(Language.localized(vm.ctx).getString(R.string.import_wait))
+   vm.importBlocked->vm.toast(Language.localized(vm.ctx).getString(R.string.import_busy))
+   vm.attachments.size>=AttachmentLimit->vm.toast(Language.localized(vm.ctx).getString(R.string.import_full,AttachmentLimit))
+   else->{
+    owner=vm.externalInputOwner()
+    try{
+     if(type==Camera){
+      if(vm.ctx.checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+       takePhoto() else cameraAccess.launch(android.Manifest.permission.CAMERA)
      }else picker.launch(arrayOf(type))
      vm.sheet=PocketSheet.None
     }catch(_:Exception){
      capture?.let{File(directory,it).delete()}
      owner=null
      capture=null
-     vm.toast(if(type==Camera)"Не удалось открыть камеру" else vm.ctx.getString(R.string.import_unavailable))
+     vm.toast(if(type==Camera)bi("Не удалось открыть камеру","Could not open camera") else Language.localized(vm.ctx).getString(R.string.import_unavailable))
     }
    }
   }
@@ -98,7 +111,7 @@ internal class AddAnchor {
  val close={if(vm.sheet==PocketSheet.Add)vm.sheet=PocketSheet.None}
  val title=stringResource(R.string.add_title)
  Box(Modifier.fillMaxSize()){
-  Box(Modifier.matchParentSize().semantics{contentDescription="Закрыть меню вложений"}
+  Box(Modifier.matchParentSize().semantics{contentDescription=bi("Закрыть меню вложений","Close attachments")}
    .clickable(remember{MutableInteractionSource()},indication=null,role=Role.Button,onClick=close))
   BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
    contentAlignment=Alignment.BottomStart){
@@ -110,7 +123,7 @@ internal class AddAnchor {
    val width=minOf(maxWidth,(244+64*(density.fontScale-1f).coerceIn(0f,1f)).dp+halo*2)
    val x=(start-halo).coerceIn(0.dp,maxWidth-width)
    // Prefer the space above the plus. On a short landscape window, slide
-   // beside it and let the five actions scroll within the visible frame.
+   // beside it and let the actions scroll within the visible frame.
    val above=maxHeight-with(density){button.top.toDp()}+2.dp-halo
    val beside=maxHeight-above<140.dp&&start+48.dp+width<=maxWidth
    val bottom=if(beside)0.dp else above.coerceIn(0.dp,(maxHeight-96.dp).coerceAtLeast(0.dp))
@@ -144,10 +157,17 @@ internal class AddAnchor {
   val pick=LocalAttachmentPicker.current
   BubbleAction(R.drawable.ic_camera,stringResource(R.string.add_camera)){close();pick(Camera)}
   BubbleAction(R.drawable.ic_image,stringResource(R.string.add_photo)){close();pick("image/*")}
-  BubbleAction(R.drawable.ic_paperclip,stringResource(R.string.add_files)){close();pick("*/*")}
-  Rule()
-  BubbleAction(R.drawable.ic_zap,"Быстрые действия"){vm.sheet=PocketSheet.Shortcuts}
-  val full=vm.editing&&vm.approval==Approval.Full
-  BubbleAction(if(full)R.drawable.ic_alert_triangle else R.drawable.ic_shield_check,
-   "Доступ к командам",if(full)Alarm else Ink){vm.sheet=PocketSheet.Access}
+  if(!vm.activeRemote){
+   BubbleAction(R.drawable.ic_paperclip,stringResource(R.string.add_files)){close();pick("*/*")}
+   Rule()
+   BubbleAction(R.drawable.ic_zap,bi("Быстрые действия","Quick actions")){vm.sheet=PocketSheet.Shortcuts}
+   val full=vm.editing&&vm.approval==Approval.Full
+   BubbleAction(if(full)R.drawable.ic_alert_triangle else R.drawable.ic_shield_check,
+    bi("Доступ к командам","Command permissions"),if(full)Alarm else Ink){vm.sheet=PocketSheet.Access}
+  }
+  if(vm.collab.showInChat&&!vm.composingInProject){
+   BubbleAction(R.drawable.ic_monitor_smartphone,bi("Подключиться к диалогу","Connect to chat")){
+    close();vm.panel=PocketPanel.Collab
+   }
+  }
 }

@@ -50,7 +50,7 @@ private object PressInk:IndicationNodeFactory {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w392dp-h860dp-port-320dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w392dp-h860dp-port-320dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class PressBoundsTest {
@@ -137,9 +137,9 @@ class PressBoundsTest {
     Column(Modifier.padding(15.dp)){ThoughtChain(vm,line,false){}}
    }
   }}
-  press("Ход решения",silent=true,release=true)
+  press("Журнал работы",silent=true,release=true)
   ui.onNodeWithText("Пояснение").assertIsDisplayed()
-  press("Ход решения",silent=true,release=true)
+  press("Журнал работы",silent=true,release=true)
   ui.onNodeWithText("Пояснение").assertDoesNotExist()
  }
 }

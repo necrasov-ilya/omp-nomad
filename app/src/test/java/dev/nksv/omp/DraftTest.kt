@@ -3,6 +3,8 @@ package dev.nksv.omp
 import android.net.Uri
 import android.os.Looper
 import org.junit.Test
+import org.junit.After
+import androidx.compose.runtime.snapshots.Snapshot
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -16,6 +18,10 @@ import java.util.concurrent.TimeUnit
 @Config(sdk=[35],application=PocketApp::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class DraftTest{
+ // These tests change observable drafts without a running Compose frame
+ // clock. Flush their pending notifications before another test mounts UI.
+ @After fun finishDraftChanges(){Snapshot.sendApplyNotifications()}
+
  private fun pocket()=Pocket(RuntimeEnvironment.getApplication())
  private fun chat()=ThreadData(lines=listOf(Line("user","Тест")))
  private fun settle(done:()->Boolean){
@@ -28,13 +34,11 @@ class DraftTest{
   error("Pocket did not settle")
  }
 
- @Test fun oldServerDefaultsMigrateThenPersistUntilDisconnect(){
+ @Test fun serverLimitsPersistUntilDisconnect(){
   check(Model(customVendor.id,"tiny","Tiny",512).detail=="512")
   val vm=pocket()
   val base="http://127.0.0.1:8080/v1"
-  vm.prefs.edit().putString("server",base).putString("ids","legacy").apply()
-  vm.reloadCustom()
-  check(vm.customLimits==ServerLimits()&&vm.models.single().context==65536)
+  check(vm.customLimits==ServerLimits())
   val limits=ServerLimits(131072,16384)
   val ids=listOf("first","second")
   fun update(target:Pocket,forget:Boolean){

@@ -3,8 +3,6 @@ import org.junit.Test
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
-import java.nio.file.Paths
-import java.io.ByteArrayInputStream
 
 class RuntimeTest{
  @Test fun customServerValidatesLimitsBeforeWritingAnyRuntimeModels(){
@@ -40,8 +38,8 @@ class RuntimeTest{
   check(restored.requestParts()==(text to files))
   val prose=Line("user",text,attachments=emptyList())
   check(Line.read(prose.asJson()).requestParts()==(text to emptyList<Attachment>()))
-  check(Line("user","Смотри\n⌁ фото.JPG").requestParts()==("Смотри" to listOf(Attachment("фото.JPG",true))))
-  check(Line("user","⌁ data.csv").requestParts()==("" to listOf(Attachment("data.csv"))))
+  check(Line("user","Смотри\n⌁ фото.JPG").requestParts()==("Смотри\n⌁ фото.JPG" to emptyList<Attachment>()))
+  check(Line("user","⌁ data.csv").requestParts()==("⌁ data.csv" to emptyList<Attachment>()))
   check(Line("user","Привет\n⌁ path/relative").requestParts().second.isEmpty())
   check(Line("user","⌁ ..").requestParts().second.isEmpty())
   check(org.json.JSONArray("""[{"name":"../file"},{"name":"ok"},{"name":"ok"}]""").readFiles()==listOf(Attachment("ok")))
@@ -73,25 +71,6 @@ class RuntimeTest{
   check(name.endsWith(".jpg")&&("1-"+name).toByteArray().size<=255)
   check(safeFile("  . ... . ")=="document.txt")
   check(safeFile("отчёт.2026.docx")=="отчёт.2026.docx")
- }
- @Test fun unpack(){
-  val tree=Files.createTempDirectory("pocket-test").toFile()
-  val assets=File("src/main/assets")
-  var progress=-1
-  val links=mutableMapOf<String,String>()
-  try{
-   Image.unpack(File(assets,"alpine.opm").inputStream(),tree,File(assets,"image.sha256").readText().trim(),{to,name->links[name]=to}){
-    check(it>=progress);progress=it
-   }
-   check(progress>90)
-   val total=tree.walkTopDown().filter{it.isFile}.sumOf{it.length()}+links.values.sumOf{it.toByteArray().size.toLong()}
-   check(File(assets,"alpine.opm").inputStream().use(Image::unpackedBytes)==total)
-   check(File(tree,"usr/local/bin/omp").length()>300000000)
-   check(File(tree,"usr/bin/git").canExecute())
-   check(File(tree,"bin/bash").canExecute())
-   check(links.isNotEmpty())
-   check(runCatching{Image.unpack(ByteArrayInputStream(ByteArray(16)),tree,"0",{_,_->},{})}.isFailure)
-  }finally{erase(tree)}
  }
  @Test fun files(){
   val tree=Files.createTempDirectory("pocket-test").toFile()

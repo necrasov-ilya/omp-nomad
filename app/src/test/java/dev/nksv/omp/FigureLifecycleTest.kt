@@ -26,7 +26,7 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowWebView
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35], qualifiers="w392dp-h860dp-420dpi")
+@Config(sdk=[35], qualifiers="ru-rRU-w392dp-h860dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class FigureLifecycleTest {

@@ -4,7 +4,7 @@ apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 def runtimeFile = rootProject.file('tools/runtime.json')
 def runtimePins = new groovy.json.JsonSlurper().parse(runtimeFile)
-def pocketAbi = providers.gradleProperty('pocketAbi').getOrElse('arm64-v8a')
+def pocketAbi = providers.gradleProperty('pocketAbi').getOrElse('universal')
 def supported = ['arm64-v8a', 'x86_64']
 if (pocketAbi != 'universal' && !supported.contains(pocketAbi)) {
     throw new GradleException('pocketAbi must be arm64-v8a, x86_64 or universal')
@@ -20,21 +20,22 @@ def configurePacker = { Exec task ->
     task.environment('OMP_POCKET_OFFLINE', gradle.startParameter.offline.toString())
 }
 
-def images = targets.collect { abi ->
-    def suffix = abi == 'x86_64' ? '-x86_64' : ''
+def nativeTools = targets.collect { abi ->
     tasks.register(abi == 'x86_64' ? 'prepareX64Runtime' : 'prepareArm64Runtime', Exec) { task ->
         configurePacker(task)
-        args '--abi', abi
-        inputs.file(rootProject.file('tools/packages.json'))
+        args '--abi', abi, '--native'
         if (abi == 'x86_64') inputs.files(rootProject.fileTree('tools') { include 'termux*' })
-        outputs.files("src/main/assets/alpine${suffix}.opm", "src/main/assets/image${suffix}.sha256")
         outputs.dir("src/main/jniLibs/$abi")
     }
 }
+def pinAssets = tasks.register('runtimePins', Sync) {
+    from(runtimeFile)
+    into(layout.buildDirectory.dir('generated/runtimeAssets'))
+}
 def prepareRuntime = tasks.register('prepareRuntime') {
     group = 'build setup'
-    description = 'Verify and package an offline environment for each selected ABI.'
-    dependsOn images
+    description = 'Verify PRoot and include only the small installation manifest.'
+    dependsOn nativeTools, pinAssets
 }
 tasks.named('preBuild') { dependsOn prepareRuntime }
 apply from: 'katex.gradle'
@@ -58,12 +59,12 @@ android {
     compileSdk 35
     buildToolsVersion '35.0.0'
     defaultConfig {
-        applicationId "dev.nksv.omp"
+        applicationId "dev.nksv.omp.bivak"
         manifestPlaceholders = [pocketLabel: "@string/app_name"]
         minSdk 29
         targetSdk 35
-        versionCode 14
-        versionName "0.1.9.8"
+        versionCode 25
+        versionName "0.2.0"
         buildConfigField 'String', 'BUNDLED_OMP', groovy.json.JsonOutput.toJson(runtimePins.omp.version)
         buildConfigField 'String', 'OMP_REPO', groovy.json.JsonOutput.toJson(runtimePins.omp.repo)
         buildConfigField 'String', 'ALPINE_VERSION', groovy.json.JsonOutput.toJson(runtimePins.alpine.version)
@@ -74,8 +75,8 @@ android {
     if (project.hasProperty("pocketPreview")) {
         buildTypes.debug {
             applicationIdSuffix ".preview"
-            versionNameSuffix "-preview"
-            manifestPlaceholders = [pocketLabel: "OMP Pocket Preview"]
+            versionNameSuffix "-preview-11"
+            manifestPlaceholders = [pocketLabel: "OMP Bivak"]
         }
     }
     if (releaseStore.isFile() && releasePassword.isFile()) {
@@ -99,16 +100,17 @@ android {
         }
         resources { excludes += ["META-INF/DEPENDENCIES","META-INF/INDEX.LIST"] }
     }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/runtimeAssets'))
     androidResources {
-        noCompress += ['opm']
-        // A previous build may have left either image in the generated asset directory.
-        if (!targets.contains('x86_64')) ignoreAssetsPatterns.addAll(['alpine-x86_64.opm', 'image-x86_64.sha256'])
-        if (!targets.contains('arm64-v8a')) ignoreAssetsPatterns.addAll(['alpine.opm', 'image.sha256'])
+        // Never ship developer smoke-test images, including stale files from older builds.
+        ignoreAssetsPatterns.addAll(['alpine.opm','image.sha256','alpine-x86_64.opm','image-x86_64.sha256'])
     }
     testOptions { unitTests.includeAndroidResources = true }
 }
 apply from: 'tinyasr.gradle'
 dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.zxing:core:3.5.0'
     implementation 'org.jsoup:jsoup:1.18.3'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.activity:activity-compose:1.10.1'

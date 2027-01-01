@@ -3,12 +3,18 @@ package dev.nksv.omp
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class SearchService(val id:String,val title:String,val keyless:Boolean=false,val env:String?=null){
- Off("off","Выключен"), Auto("auto","Авто"), ModelAccount("account","Подключения"),
+internal enum class SearchService(val id:String,private val titleEn:String,val keyless:Boolean=false,val env:String?=null){
+ Off("off","Off"), Auto("auto","Auto"), ModelAccount("account","Connections"),
  Exa("exa","Exa",true,"EXA_API_KEY"), Duck("duckduckgo","DuckDuckGo",true),
  Parallel("parallel","Parallel",true,"PARALLEL_API_KEY"), Firecrawl("firecrawl","Firecrawl",true,"FIRECRAWL_API_KEY"),
  Brave("brave","Brave Search",env="BRAVE_API_KEY"), Tavily("tavily","Tavily",env="TAVILY_API_KEY"),
  Kagi("kagi","Kagi",env="KAGI_API_KEY");
+ val title get()=when(this){
+  Off->bi("Выключен",titleEn)
+  Auto->bi("Авто",titleEn)
+  ModelAccount->bi("Подключения",titleEn)
+  else->titleEn
+ }
  val vaultId get()="search.$id"
 }
 
@@ -78,8 +84,8 @@ internal data class SearchChoice(val service:SearchService=SearchService.Off,val
   val route=resolve(model,accounts)
   return when(service){
    SearchService.Off->service.title
-   SearchService.Auto->"Авто · ${route!!.title}"
-   SearchService.ModelAccount->route?.title?:"Недоступно"
+   SearchService.Auto->bi("Авто · ${route!!.title}","Auto · ${route!!.title}")
+   SearchService.ModelAccount->route?.title?:bi("Недоступно","Unavailable")
    else->if(route?.key!=null)"${service.title} · API" else service.title
   }
  }
@@ -107,7 +113,7 @@ class SearchRoute internal constructor(val title:String,val selector:String,val 
 internal fun sessionLogin(model:Model,search:SearchRoute?):LoginRoute?{
  val chat=loginBySource[model.source]
  val web=search?.account?.let{loginBySource[it]}
- check(chat==null||web==null||chat==web){"Выберите один профиль входа для этой задачи"}
+ check(chat==null||web==null||chat==web){bi("Выберите один профиль входа для этой задачи","Choose a single sign-in profile for this task")}
  return chat?:web
 }
 
@@ -116,11 +122,11 @@ internal fun sessionKeys(v:Vendor,search:SearchRoute?,read:(String)->String):Map
   if(id in loginBySource)continue
   val provider=vendors.first{it.id==id}
   val secret=read(id)
-  if(secret.isNotEmpty())put(provider.env,secret) else check(provider==customVendor){"Укажите ключ ${provider.name}"}
+  if(secret.isNotEmpty())put(provider.env,secret) else check(provider==customVendor){bi("Укажите ключ ${provider.name}","Enter your ${provider.name} key")}
  }
  search?.key?.let{service->
   val secret=read(service.vaultId)
-  check(secret.isNotBlank()){"Укажите ключ ${service.title} в настройках поиска"}
+  check(secret.isNotBlank()){bi("Укажите ключ ${service.title} в настройках поиска","Add your ${service.title} key in search settings")}
   put(checkNotNull(service.env),secret)
  }
 }

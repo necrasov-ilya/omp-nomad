@@ -61,12 +61,13 @@ fun projectEntries(dir:File):List<File>{
  return dir.walkTopDown().maxDepth(18).onEnter{!Files.isSymbolicLink(it.toPath())&&it.name!=".git"&&it.name!="node_modules"}
   .filter{Files.isRegularFile(it.toPath(),NOFOLLOW_LINKS)}.take(600).sortedBy{it.path}.toList()
 }
-fun fileSize(n:Long)=when{n<1024->"$n Б";n<1024*1024->""+(n/1024).toString()+" КБ";else->"%.1f МБ".format(n/1048576.0)}
+fun fileSize(n:Long)=when{n<1024->bi("$n Б","$n B");n<1024*1024->""+(n/1024).toString()+bi(" КБ"," KB");else->bi("%.1f МБ","%.1f MB").format(n/1048576.0)}
 private data class ProjectFileRow(val key:String,val relative:File,val detail:String)
 
 @Composable fun FilesPage(vm:Pocket,importer:()->Unit){
  var q by remember{mutableStateOf("")}
- val workspace=vm.active.workspaceId
+ val workspace by remember(vm){derivedStateOf{vm.active.workspaceId}}
+ val title by remember(vm){derivedStateOf{vm.project?.name?:vm.active.pretty}}
  var rows by remember(workspace){mutableStateOf<List<ProjectFileRow>?>(null)}
  LaunchedEffect(workspace,vm.filesKey){
   rows=withContext(Dispatchers.IO){
@@ -78,12 +79,12 @@ private data class ProjectFileRow(val key:String,val relative:File,val detail:St
   }
  }
  Column(Modifier.fillMaxSize()){
-  Head("Файлы проекта",onBack={vm.panel=PocketPanel.None}){Round(R.drawable.ic_plus,"Добавить файл",onTap=importer)}
+  Head(bi("Файлы проекта","Project files"),onBack={vm.panel=PocketPanel.None}){Round(R.drawable.ic_plus,bi("Добавить файл","Add file"),onTap=importer)}
   Column(Modifier.padding(horizontal=18.dp)){
-    if(!rows.isNullOrEmpty()||q.isNotBlank())Field(q,"Поиск в проекте",R.drawable.ic_search){q=it}
+    if(!rows.isNullOrEmpty()||q.isNotBlank())Field(q,bi("Поиск в проекте","Search project"),R.drawable.ic_search){q=it}
     Row(Modifier.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-     Text(vm.project?.name?:vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
-     Round(R.drawable.ic_refresh_cw,"Обновить список",Color.Transparent,Muted,40,18){vm.filesKey++}
+     Text(title,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
+     Round(R.drawable.ic_refresh_cw,bi("Обновить список","Refresh list"),Color.Transparent,Muted,40,18){vm.filesKey++}
     }
     val term=q.trim()
     val files=remember(rows,term){
@@ -91,9 +92,9 @@ private data class ProjectFileRow(val key:String,val relative:File,val detail:St
     }
     when{
      files==null->CircularProgressIndicator(color=Sky)
-     files.isEmpty()&&q.isNotBlank()->Message("Ничего не найдено")
+     files.isEmpty()&&q.isNotBlank()->Message(bi("Ничего не найдено","No results"))
      files.isEmpty()->Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
-      Message("Пока нет файлов")
+      Message(bi("Пока нет файлов","No files yet"))
      }
      else->LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
       items(files,key={it.key}){file->
@@ -102,7 +103,7 @@ private data class ProjectFileRow(val key:String,val relative:File,val detail:St
         vm.openFile(path.path)
        }}
       }
-      item{Text("Локальная копия  ·  до 600 файлов без .git и node_modules",fontSize=12.sp,color=Quiet,modifier=Modifier.padding(vertical=10.dp))}
+      item{Text(bi("Локальная копия  ·  до 600 файлов без .git и node_modules","Local copy  ·  up to 600 files, excluding .git and node_modules"),fontSize=12.sp,color=Quiet,modifier=Modifier.padding(vertical=10.dp))}
      }
     }
   }
@@ -111,7 +112,7 @@ private data class ProjectFileRow(val key:String,val relative:File,val detail:St
 @Composable private fun CommandPreview(message:String){
  var expanded by remember(message){mutableStateOf(false)}
  var overflow by remember(message){mutableStateOf(false)}
- val label=if(expanded)"Свернуть" else "Показать полностью"
+ val label=if(expanded)bi("Свернуть","Collapse") else bi("Показать полностью","Show more")
  val maxLines=if(LocalConfiguration.current.screenHeightDp<600)3 else 5
  Column(Modifier.fillMaxWidth().pane(Surface2,17).then(
   if(overflow)Modifier.clickable(role=Role.Button,onClickLabel=label,onClick=touch{expanded=!expanded}) else Modifier
@@ -136,31 +137,31 @@ private data class ProjectFileRow(val key:String,val relative:File,val detail:St
  val msg=listOf(j.optString("title"),j.optString("message")).filter{it.isNotBlank()}.joinToString("\n")
  var seconds by remember{mutableLongStateOf(j.optLong("timeout",0)/1000)}
  LaunchedEffect(j){while(seconds>0){delay(1000);seconds--}}
- Sheet(vm,if(approve)"Запрос разрешения" else "Вопрос OMP",close){
-  if(seconds>0)Text("До закрытия $seconds с",color=Muted,fontSize=13.sp)
+ Sheet(vm,if(approve)bi("Запрос разрешения","Permission request") else bi("Вопрос OMP","OMP has a question"),close){
+  if(seconds>0)Text(bi("До закрытия $seconds с","Closes in ${seconds}s"),color=Muted,fontSize=13.sp)
   Column(Modifier.weight(1f,false).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-   if(vm.runs.size>1)Text("Задача ${vm.activeRun?.slot} · ${vm.active.pretty}",color=Muted,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+   if(vm.runs.size>1)Text(bi("Задача ${vm.activeRun?.slot} · ${vm.active.pretty}","Task ${vm.activeRun?.slot} · ${vm.active.pretty}"),color=Muted,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
    if(approve){
     if(msg.isNotBlank())CommandPreview(msg)
-    Text("Проверьте команду целиком и пути. У процесса есть доступ к данным приложения и переменным окружения.",fontSize=13.sp,color=Muted,lineHeight=18.sp)
+    Text(bi("Проверьте команду целиком и пути. У процесса есть доступ к данным приложения и переменным окружения.","Check the entire command and file paths. The process has access to app data and environment variables."),fontSize=13.sp,color=Muted,lineHeight=18.sp)
    }else if(msg.isNotBlank())SelectionContainer{Text(msg,Modifier.fillMaxWidth().pane(Surface2,15).padding(15.dp),fontSize=15.sp,lineHeight=21.sp,color=Ink)}
    when(method){
     "select"->j.optJSONArray("options").texts().forEach{option->
-     val title=when{option=="Approve"->"Разрешить один раз";option=="Deny"->"Отклонить";option.startsWith("Approve ")&&option.endsWith(" for this session")->"Разрешить "+option.removePrefix("Approve ").removeSuffix(" for this session")+" на сеанс";else->option}
+     val title=when{option=="Approve"->bi("Разрешить один раз","Allow once");option=="Deny"->bi("Отклонить","Deny");option.startsWith("Approve ")&&option.endsWith(" for this session")->bi("Разрешить ","Allow ")+option.removePrefix("Approve ").removeSuffix(" for this session")+bi(" на сеанс"," for this session");else->option}
      Group(Surface2){Item(if(option=="Deny")R.drawable.ic_x else R.drawable.ic_arrow_right,title,tint=if(option=="Deny")Alarm else Ink,arrow=false){respond(json("value" to option))}}
     }
-    "confirm"->{Primary("Подтвердить"){respond(json("confirmed" to true))};TextButton({respond(json("confirmed" to false))}){Text("Отказаться",color=Alarm)}}
+    "confirm"->{Primary(bi("Подтвердить","Confirm")){respond(json("confirmed" to true))};TextButton({respond(json("confirmed" to false))}){Text(bi("Отказаться","Decline"),color=Alarm)}}
     "input","editor"->{
      var s by remember{mutableStateOf(j.optString("prefill",j.optString("initialValue","")))}
-     Field(s,j.optString("placeholder","Ответ"),password=j.optBoolean("secret"),lines=if(method=="editor")10 else 3){s=it}
-     Primary("Ответить"){respond(json("value" to s))}
+     Field(s,j.optString("placeholder",bi("Ответ","Answer")),password=j.optBoolean("secret"),lines=if(method=="editor")10 else 3){s=it}
+     Primary(bi("Ответить","Reply")){respond(json("value" to s))}
     }
     "form"->AgentForm(j.optString("html")){respond(json("data" to it))}
    }
   }
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-   TextButton({if(vm.pending===j)vm.activeRun?.deferred=true}){Text("Ответить позже",color=Sky)}
-   TextButton(close){Text("Отмена",color=Muted)}
+   TextButton({if(vm.pending===j)vm.activeRun?.deferred=true}){Text(bi("Ответить позже","Reply later"),color=Sky)}
+   TextButton(close){Text(bi("Отмена","Cancel"),color=Muted)}
   }
  }
 }
@@ -186,7 +187,7 @@ fun formFields(html:String):List<PromptControl>{
 }
 @Composable fun AgentForm(html:String,submit:(JSONObject)->Unit){
  val fields=remember(html){runCatching{formFields(html)}.getOrNull()}
- if(fields==null){Text("Форму нельзя показать. Отмените запрос и попросите агента задать вопрос текстом.",color=Alarm);return}
+ if(fields==null){Text(bi("Форму нельзя показать. Отмените запрос и попросите агента задать вопрос текстом.","Could not display this form. Cancel the request and ask the agent to use plain text."),color=Alarm);return}
  val data=remember{mutableStateMapOf<String,List<String>>().apply{fields.forEach{put(it.key,it.initial)}}}
  for(f in fields){
   val sel=data[f.key].orEmpty()
@@ -197,11 +198,11 @@ fun formFields(html:String):List<PromptControl>{
      data[f.key]=if(id in sel)sel-id else if(f.multiple)sel+id else listOf(id)
     }
    }
-  }else Field(sel.firstOrNull().orEmpty(),"Ответ",lines=if(f.kind=="textarea")5 else 1){data[f.key]=listOf(it)}
+  }else Field(sel.firstOrNull().orEmpty(),bi("Ответ","Answer"),lines=if(f.kind=="textarea")5 else 1){data[f.key]=listOf(it)}
  }
  val ok=fields.all{f->val v=data[f.key].orEmpty().firstOrNull().orEmpty()
   (!f.required||v.isNotBlank())&&(f.kind !in listOf("number","range")||v.isBlank()||v.toDoubleOrNull()?.isFinite()==true)}
- Primary("Отправить",ok){
+ Primary(bi("Отправить","Send"),ok){
   val obj=JSONObject()
   for(f in fields){
    val v=data[f.key].orEmpty()

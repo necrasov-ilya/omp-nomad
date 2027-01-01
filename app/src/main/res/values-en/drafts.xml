@@ -1,0 +1,21 @@
+<resources>
+    <string name="draft_limit_insert">Shorten the draft to paste your prompt.</string>
+    <string name="draft_limit_files">You can attach up to %1$d files. Remove some attachments.</string>
+    <string name="draft_limit_share">This text is too long for a draft. Send it in parts.</string>
+    <string name="draft_voice_missing">The original chat is unavailable. Dictation was not added.</string>
+    <string name="draft_voice_full">Dictation exceeds the draft limit. Shorten the message.</string>
+    <string name="draft_voice_restored">Dictation added to the original chat</string>
+    <string name="draft_oauth_busy">Finish signing in first</string>
+    <string name="draft_file_missing">The file “%1$s” is unavailable. Remove it or attach it again.</string>
+    <string name="draft_file_denied">Check file permissions.</string>
+    <string name="draft_folder_missing">Project folder unavailable</string>
+    <string name="draft_file_open_error">Could not open file</string>
+    <string name="draft_file_too_big">File exceeds %1$d MB</string>
+    <string name="draft_file_added">Added %1$s</string>
+    <string name="draft_files_added">Added %1$d files.</string>
+    <string name="draft_files_failed">Failed to add %1$d files. %2$s</string>
+    <string name="draft_files_skipped">Skipped %1$d files. You can attach up to %2$d files.</string>
+    <string name="tasks_full">Up to %1$d tasks can run at once. Wait for a reply or stop a task.</string>
+    <string name="tasks_available">You can run up to %1$d tasks at once, one per chat.</string>
+    <string name="tasks_complete">All tasks completed. Replies were saved in chats.</string>
+</resources>

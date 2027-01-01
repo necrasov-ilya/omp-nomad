@@ -45,11 +45,50 @@ class NavigationLogicTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w320dp-h568dp-320dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w320dp-h568dp-320dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class NavigationTest {
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+
+ @Test fun fastTabReversalsKeepTheDraftAndTheProviderFilter(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.FULL)}
+  vm.updateDraft("Мой черновик")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Мой черновик").assertIsDisplayed()
+  ui.runOnIdle{vm.tab=Tabs.Providers}
+  ui.onNode(hasSetTextAction()).performTextInput("Nano")
+  ui.mainClock.autoAdvance=false
+  try{
+   for(tab in listOf(Tabs.Projects,Tabs.Settings,Tabs.Chat,Tabs.Providers,Tabs.Chat)){
+    ui.runOnIdle{vm.tab=tab}
+    ui.mainClock.advanceTimeBy(64)
+   }
+   ui.mainClock.advanceTimeBy(440)
+  }finally{ui.mainClock.autoAdvance=true}
+  ui.onNodeWithText("Мой черновик").assertIsDisplayed()
+  ui.onNodeWithContentDescription("Чат").assertIsSelected()
+  ui.runOnIdle{vm.tab=Tabs.Providers}
+  ui.onNode(hasSetTextAction()).assertTextContains("Nano")
+ }
+
+ @Test fun closeButtonLetsTheSheetFinishItsExit(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.FULL)}
+  vm.sheet=PocketSheet.Language
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val close=ui.onNodeWithContentDescription("Закрыть")
+  close.assertIsDisplayed()
+  ui.mainClock.autoAdvance=false
+  try{
+   close.performClick()
+   ui.mainClock.advanceTimeByFrame()
+   ui.runOnIdle{check(vm.sheet==PocketSheet.Language)}
+   ui.mainClock.advanceTimeBy(1000)
+  }finally{ui.mainClock.autoAdvance=true}
+  ui.runOnIdle{check(vm.sheet==PocketSheet.None)}
+ }
 
  @Test fun iconOnlyDockKeepsAccessibleTargetsAndChatSwitchesOnTap(){
   val vm=Pocket(ui.activity)
@@ -74,7 +113,7 @@ class NavigationTest {
   ui.onNodeWithText("Голосовой ввод").assertIsDisplayed()
  }
 
- @Config(qualifiers="w600dp-h800dp-320dpi")
+ @Config(qualifiers="ru-rRU-w600dp-h800dp-320dpi")
  @Test fun drawerSectionsStayInOneColumnOnWideScreens(){
   val vm=Pocket(ui.activity)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
@@ -92,7 +131,7 @@ class NavigationTest {
   ui.onNodeWithContentDescription("Проекты").assertIsSelected()
  }
 
- @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Config(qualifiers="ru-rRU-w640dp-h320dp-land-320dpi")
  @Test fun lastDrawerSectionIsReachableAboveNewChatInLandscape(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(scale=maxScale,motion=Motion.OFF)}
@@ -116,11 +155,12 @@ class NavigationTest {
   ui.runOnIdle{check(vm.active.projectId==null)}
  }
 
- @Test @Config(qualifiers="w392dp-h860dp-port-320dpi")
+ @Test @Config(qualifiers="ru-rRU-w392dp-h860dp-port-320dpi")
  fun projectChatsAreReachableOnlyInsideTheirProject(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(motion=Motion.OFF)}
   vm.saveProject("работа")
+  vm.toggleProjectPin(vm.projects.single().id)
   val project=vm.projects.single()
   vm.projectPage=null
   vm.tab=Tabs.Chat
@@ -159,7 +199,7 @@ class NavigationTest {
   ui.onNodeWithText("Название чата").assertIsDisplayed()
  }
 
- @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Config(qualifiers="ru-rRU-w640dp-h320dp-land-320dpi")
  @Test fun landscapeSearchKeepsResultsAndDraftAccessible(){
   val vm=Pocket(ui.activity)
   vm.active=ThreadData(lines=listOf(Line("user","План на завтра")))
@@ -175,7 +215,7 @@ class NavigationTest {
   ui.runOnIdle{check(vm.attachments.single().name=="text.md")}
  }
 
- @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Config(qualifiers="ru-rRU-w640dp-h320dp-land-320dpi")
  @Test fun firstProjectIsReachableInLandscapeAndDuplicateIsExplained(){
   val vm=Pocket(ui.activity)
   vm.tab=Tabs.Projects

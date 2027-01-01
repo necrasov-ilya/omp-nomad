@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.launch
 import kotlin.math.*
 
 val Ground:Color @Composable get()=MaterialTheme.colorScheme.background
@@ -81,7 +82,7 @@ private fun Color.readableOn(bg:Color,dark:Boolean):Color{
 }
 
 internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
- val accent=look.accent.color(dark,pack.accent)
+ val accent=if(look.accent==Accent.CUSTOM)Color(look.custom) else look.accent.color(dark,pack.accent)
  val contrast=look.highContrast
  fun shade(day:Long,night:Long)=Color(if(dark)night else day)
  val edge=if(dark)Color.White else Color.Black
@@ -132,7 +133,19 @@ private fun typography(family:FontFamily):Typography{
  )
 }
 
-@Composable fun PocketTheme(appearance:Appearance?=null,content:@Composable ()->Unit){
+// First run is always on black. Keep sheet surfaces, links and text in the
+// same palette even when the user has selected a light application theme.
+@Composable internal fun IntroTheme(content:@Composable ()->Unit){
+ val pack=DefaultLook.pack.swatch(true)
+ val colors=remember(pack){palette(pack,true,DefaultLook).copy(
+  background=Color.Black,onBackground=Color.White,surface=Color(0xFF151519),
+  onSurface=Color.White,onSurfaceVariant=Color(0xFFBEBEC8),primary=Color(0xFFFF94AF),onPrimary=Color.Black)}
+ CompositionLocalProvider(LocalLink provides colors.primary,LocalContentColor provides colors.onSurface){
+  MaterialTheme(colorScheme=colors,content=content)
+ }
+}
+
+@Composable fun PocketTheme(appearance:Appearance?=null,darkBars:Boolean=false,content:@Composable ()->Unit){
  val saved=appearance?.look?:DefaultLook
  val duration=rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor?:1f
  val look=remember(saved,duration){saved.effective(duration>0f)}
@@ -142,7 +155,7 @@ private fun typography(family:FontFamily):Typography{
   else->true
  }
  val pack=look.pack.swatch(dark)
- val colors=remember(dark,look.theme,look.pack,pack,look.accent,look.finish,look.contrast){palette(pack,dark,look)}
+ val colors=remember(dark,look.theme,look.pack,pack,look.custom,look.accent,look.finish,look.contrast){palette(pack,dark,look)}
  val link=remember(colors){colors.onSurface.copy(alpha=.13f).compositeOver(colors.primary)}
  val type=remember(look.font){typography(look.font.family)}
  val radius=look.corners.factor
@@ -151,14 +164,15 @@ private fun typography(family:FontFamily):Typography{
   Shapes(extraSmall=corner(5),small=corner(10),medium=corner(14),large=corner(20),extraLarge=corner(28))
  }
  val system=LocalDensity.current
- val density=remember(system,look.scale){
-  if(look.scale==100)system else Density(system.density,system.fontScale*look.scale/100f)
+ val density=remember(system,look.scale,look.font){
+  val scale=look.scale/100f*(if(look.font==Lettering.SERIF)1.06f else 1f)
+  if(scale==1f)system else Density(system.density,system.fontScale*scale)
  }
  LocalActivity.current?.window?.let{window->
-  SideEffect{
+  LaunchedEffect(window,dark,darkBars){
    WindowCompat.getInsetsController(window,window.decorView).apply{
-    isAppearanceLightStatusBars=!dark
-    isAppearanceLightNavigationBars=!dark
+    isAppearanceLightStatusBars=!dark&&!darkBars
+    isAppearanceLightNavigationBars=!dark&&!darkBars
    }
   }
  }
@@ -216,7 +230,7 @@ private val LocalHeader=compositionLocalOf{false}
 }
 @Composable fun Head(title:String,leftIcon:Int=R.drawable.ic_arrow_left,onBack:()->Unit,right:@Composable ()->Unit={}){
  HeaderRow{
-  Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)"Назад" else "Меню",onTap=onBack)
+  Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)bi("Назад","Back") else bi("Меню","Menu"),onTap=onBack)
   Text(title,Modifier.weight(1f).padding(horizontal=7.dp).semantics{heading()},color=Ink,fontSize=16.sp,lineHeight=22.sp,
    fontWeight=Medium,maxLines=2,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
   Box(Modifier.widthIn(min=48.dp),contentAlignment=Alignment.CenterEnd){right()}
@@ -408,21 +422,47 @@ private val LocalSymbols=staticCompositionLocalOf{false}
    visualTransformation=if(password&&!visible)PasswordVisualTransformation() else VisualTransformation.None,
    decorationBox={inner->Box{if(value.isEmpty())Text(hint,color=Quiet,fontSize=15.sp,lineHeight=21.sp,maxLines=lines,overflow=TextOverflow.Ellipsis);inner()}})
   if(password)Round(if(visible)R.drawable.ic_eye_off else R.drawable.ic_eye,stringResource(if(visible)R.string.nav_hide_key else R.string.nav_show_key),Color.Transparent,Muted,42,19){visible=!visible}
-  else if(value.isNotEmpty())Round(R.drawable.ic_x,"Очистить",Color.Transparent,Muted,40,17){onChange("")}
+  else if(value.isNotEmpty())Round(R.drawable.ic_x,bi("Очистить","Clear"),Color.Transparent,Muted,40,17){onChange("")}
  }
 }
-@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},handleBack:Boolean=true,content:@Composable ColumnScope.()->Unit){
- val state=rememberModalBottomSheetState(skipPartiallyExpanded=true)
+@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},handleBack:Boolean=true,canDismiss:Boolean=true,content:@Composable ColumnScope.()->Unit){
+ val allowed by rememberUpdatedState(canDismiss)
+ val state=rememberModalBottomSheetState(skipPartiallyExpanded=true,confirmValueChange={it!=SheetValue.Hidden||allowed})
+ val scope=rememberCoroutineScope()
+ val latestClose by rememberUpdatedState(close)
+ val animate=LocalMotion.current
+ var closing by remember{mutableStateOf(false)}
+ // The close button follows the same sheet anchors as a drag or system Back.
+ // The host can replace a modal mid-transition, cancelling this scope.
+ val dismiss:()->Unit={
+  if(allowed&&!closing){
+   if(!animate)latestClose() else{
+    closing=true
+    scope.launch{
+     try{
+      state.hide()
+      if(!state.isVisible&&allowed)latestClose()
+     }finally{closing=false}
+    }
+   }
+  }
+ }
  val floating=LocalCompactUi.current
  val corner=((if(floating)26 else 30)*LocalRadius.current).dp
  val shape=if(floating)RoundedCornerShape(corner) else RoundedCornerShape(topStart=corner,topEnd=corner)
  val gap=if(LocalConfiguration.current.screenHeightDp<600)16.dp else 20.dp
  // Outside both the surface and Material's drag anchors. The dialog already removes the IME.
  val bounds=Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=gap)
- ModalBottomSheet(onDismissRequest=close,modifier=bounds,sheetState=state,containerColor=if(floating)Color.Transparent else Panel,contentColor=Ink,
+ ModalBottomSheet(onDismissRequest={if(!closing&&allowed)latestClose()},modifier=bounds,sheetState=state,containerColor=if(floating)Color.Transparent else Panel,contentColor=Ink,
   scrimColor=Color.Black.copy(if(floating).50f else .58f),shape=shape,dragHandle=null,
   properties=ModalBottomSheetProperties(shouldDismissOnBackPress=handleBack),
   contentWindowInsets={WindowInsets(0,0,0,0)}){
+  SheetFace(title,dismiss,shape,floating,content=content)
+ }
+}
+
+@Composable internal fun SheetFace(title:String,close:()->Unit,shape:Shape,floating:Boolean,
+ aboveIme:Boolean=false,content:@Composable ColumnScope.()->Unit){
   CompositionLocalProvider(LocalFrost provides null){
    val insets=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom)
    val face=if(floating)Modifier.windowInsetsPadding(insets).padding(horizontal=10.dp).padding(bottom=8.dp)
@@ -433,7 +473,8 @@ private val LocalSymbols=staticCompositionLocalOf{false}
     // Keep the header fixed. Short windows need room for forms and footers; lists must
     // still receive finite constraints, even inside the overflow scroller.
     val bodyHeight=(260+200*LocalDensity.current.fontScale).dp
-    val overflow=if(maxHeight<bodyHeight+100.dp)Modifier.verticalScroll(rememberScrollState()).heightIn(max=bodyHeight) else Modifier
+    val minRoom=if(aboveIme)295.dp else bodyHeight+100.dp
+    val overflow=if(maxHeight<minRoom)Modifier.verticalScroll(rememberScrollState()).heightIn(max=bodyHeight) else Modifier
     Column(Modifier.fillMaxWidth().padding(bottom=if(compact)8.dp else 14.dp)){
      Box(Modifier.fillMaxWidth().padding(vertical=if(floating)6.dp else if(compact)6.dp else 10.dp),contentAlignment=Alignment.Center){
       Box(Modifier.size(if(floating)30.dp else 39.dp,if(floating)3.dp else 4.dp).background(Ink.copy(.28f),CircleShape))
@@ -443,75 +484,27 @@ private val LocalSymbols=staticCompositionLocalOf{false}
        textAlign=if(floating)TextAlign.Start else TextAlign.Center,
        modifier=Modifier.padding(start=if(floating)7.dp else 45.dp,end=45.dp,top=4.dp,bottom=4.dp).semantics{heading()},
        maxLines=if(compact)1 else 2,overflow=TextOverflow.Ellipsis)
-      Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,"Закрыть",Surface2,Ink,if(floating)32 else 40,if(floating)16 else 18,close)}
+      Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,bi("Закрыть","Close"),Surface2,Ink,if(floating)32 else 40,if(floating)16 else 18,close)}
      }
      Spacer(Modifier.height(if(compact||floating)4.dp else 9.dp))
      Column(Modifier.fillMaxWidth().then(overflow),content=content)
     }
    }
   }
- }
 }
 @Composable fun Brand(v:Vendor,size:Int=44){
  val tint=if(Panel.luminance()>.5f)Color.Black.copy(alpha=.48f).compositeOver(v.tint) else v.tint
  Glyph(v.icon,tint,size)
 }
-private val wordmarkRows=arrayOf(
- "011110 1100100 111110 00000",
- "110011 1111110 110011 00000",
- "110011 1101011 110011 00000",
- "110011 1101011 111110 00000",
- "011110 1101011 110000 00000",
- "000000 0000000 110000 11111",
- "000000 0000000 110000 00000")
-// The same seven-row logotype as About and the chat sample, with a second
-// pixel plane for depth. It stays clear of the input on short windows.
 @Composable internal fun PocketEmblem(){
- val look=LocalLook.current
- val base=Sky
- val edge=Blue
- val partner=if(look.accent==Accent.MONO||look.highContrast)base else Violet
- val ink=Ink
- Spacer(Modifier.size(148.dp,44.dp).drawWithCache{
-  val unit=(size.width/38f).roundToInt().coerceAtLeast(1).toFloat()
-  val origin=Offset(round(size.width*.5f-13.5f*unit),round(size.height*.5f-3.5f*unit))
-  val tile=Size(unit,unit)
-  val letters=Brush.horizontalGradient(listOf(base,lerp(base,ink,.38f),partner),
-   startX=origin.x,endX=origin.x+23f*unit)
-  onDrawBehind{
-   for(depth in 1 downTo 0)wordmarkRows.forEachIndexed{row,lettersAtRow->
-    lettersAtRow.forEachIndexed{column,ch->if(ch=='1'){
-     val at=origin+Offset(column*unit,(row+depth*.55f)*unit)
-     if(depth==1)drawRect(edge,at,tile,alpha=.72f) else drawRect(letters,at,tile)
-    }}
-   }
-   fun gleam(x:Float,y:Float,color:Color){
-    val p=origin+Offset(x*unit,y*unit)
-    drawRect(color,p-Offset(unit,0f),Size(3*unit,unit))
-    drawRect(color,p-Offset(0f,unit),Size(unit,3*unit))
-   }
-   gleam(-3f,4f,partner)
-   gleam(28f,0f,base)
-   drawRect(base,origin+Offset(-unit,-unit),tile,alpha=.58f)
-   drawRect(partner,origin+Offset(unit*30,unit*4),tile,alpha=.7f)
-  }
- })
+ Wordmark(Modifier.width(136.dp))
 }
 @Composable fun Wordmark(mod:Modifier=Modifier){
- val color=Sky
- Canvas(mod.semantics{contentDescription="OMP Pocket"}.aspectRatio(27f/7f)){
-  val u=size.width/27f
-  wordmarkRows.forEachIndexed{r,s->
-   val y=round(r*u)
-   s.forEachIndexed{c,ch->if(ch=='1'){
-    val x=round(c*u)
-    drawRect(color,Offset(x,y),Size(round((c+1)*u)-x,round((r+1)*u)-y))
-   }}
-  }
- }
+ Icon(painterResource(R.drawable.bivak_wordmark),"OMP Bivak",mod.aspectRatio(888f/256f),tint=Ink)
 }
 fun shortModel(s:String):String=s.substringAfterLast(" / ").take(80)
 fun nameFor(count:Int):String{
+ if(Language.english)return "$count "+if(count==1)"model" else "models"
  val word=when{count%100 in 11..14->"моделей";count%10==1->"модель";count%10 in 2..4->"модели";else->"моделей"}
  return "$count $word"
 }

@@ -46,7 +46,7 @@ class ProjectDataTest{
   val fresh=Project("Второй",icon="book",color="purple")
   val rows=savedProjects(JSONArray().put(legacy).put(fresh.asJson()).toString())
   check(rows.first()==Project("Первый",id,pinned=false,created=0))
-  check(rows.last()==fresh&&fresh.pinned)
+  check(rows.last()==fresh&&!fresh.pinned)
  }
  @Test fun sourceScanningNeverEscapesTheSelectedWorkspace(){
   val temp=Files.createTempDirectory("sources").toFile()
@@ -70,7 +70,7 @@ class ProjectDataTest{
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w392dp-h860dp-420dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w392dp-h860dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ProjectTest{
@@ -205,6 +205,8 @@ class ProjectTest{
   val vm=Pocket(ui.activity)
   vm.saveProject("Дача")
   vm.saveProject("Парк","book","blue")
+  vm.toggleProjectPin(vm.projects.first().id)
+  vm.toggleProjectPin(vm.projects.last().id)
   val project=vm.projects.first()
   val chat=ThreadData(title="Дорожки",projectId=project.id,lines=listOf(Line("user","Сколько плитки?")))
   vm.chats=listOf(chat)

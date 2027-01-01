@@ -33,27 +33,27 @@ import kotlin.math.abs
  Column(Modifier.fillMaxWidth().pane(Panel,18).then(if(full||code)Modifier.clearAndSetSemantics{} else Modifier)){
   Row(Modifier.fillMaxWidth().padding(start=14.dp,end=3.dp),verticalAlignment=Alignment.CenterVertically){
    Text(title,Modifier.weight(1f),color=Ink,fontWeight=Medium,fontSize=14.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-   Round(R.drawable.ic_code_xml,"Показать исходник",Color.Transparent,Muted,48,17){code=true}
+   Round(R.drawable.ic_code_xml,bi("Показать исходник","Show source"),Color.Transparent,Muted,48,17){code=true}
    Round(R.drawable.ic_expand,expandLabel,Color.Transparent,Muted,48,17){expand(true)}
   }
   inline()
  }
  if(full)ReaderWindow(title,{expand(false)},{
-  Round(R.drawable.ic_code_xml,"Показать исходник"){code=true}
+  Round(R.drawable.ic_code_xml,bi("Показать исходник","Show source")){code=true}
  },viewer)
  if(code)FigureSource(source){code=false}
 }
 
 @Composable private fun FigureSource(source:String,close:()->Unit){
  val ctx=LocalContext.current
- ReaderWindow("Исходник",close,{
-  if(source.length<=figureSourceLimit)Round(R.drawable.ic_copy,"Скопировать исходник"){copy(ctx,source)}
+ ReaderWindow(bi("Исходник","Source"),close,{
+  if(source.length<=figureSourceLimit)Round(R.drawable.ic_copy,bi("Скопировать исходник","Copy source")){copy(ctx,source)}
  }){SourceText(source,true)}
 }
 
 @Composable internal fun InterruptedFigure(source:String){
  var show by remember(source){mutableStateOf(false)}
- Group{Item(R.drawable.ic_code_xml,"Исходник визуализации"){show=true}}
+ Group{Item(R.drawable.ic_code_xml,bi("Исходник визуализации","Visualization source")){show=true}}
  if(show)FigureSource(source){show=false}
 }
 
@@ -134,9 +134,9 @@ private fun Modifier.figureGestures(session:FigureSession,full:Boolean)=pointerI
   }
   val problem=when{
    !ready->null
-   !installed->"Установите Android System WebView."
+   !installed->bi("Установите Android System WebView.","Install Android System WebView.")
    page is FigurePage.Invalid->page.reason
-   page==FigurePage.DrawOnStart->"Для запуска JavaScript обновите Android System WebView."
+   page==FigurePage.DrawOnStart->bi("Для запуска JavaScript обновите Android System WebView.","Update Android System WebView to run JavaScript.")
    else->session?.error
   }
   DisposableEffect(session,problem,canMount){onDispose{if(canMount)session?.close()}}
@@ -152,7 +152,7 @@ private fun Modifier.figureGestures(session:FigureSession,full:Boolean)=pointerI
     }
    }
   }
-  Figure(title,source,"Развернуть визуализацию",full,{full=it},inline={
+  Figure(title,source,bi("Развернуть визуализацию","Expand visualization"),full,{full=it},inline={
    // A LazyColumn item can contain a whole answer. Skip invisible figures
    // inside long messages, keeping the last measured height for scrolling.
    BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned{
@@ -167,7 +167,7 @@ private fun Modifier.figureGestures(session:FigureSession,full:Boolean)=pointerI
     }
     if(problem!=null||(!full&&canMount))display(space) else Spacer(space)
    }
-   if(!supported&&session!=null&&problem==null)Text("Для запуска JavaScript обновите Android System WebView.",
+   if(!supported&&session!=null&&problem==null)Text(bi("Для запуска JavaScript обновите Android System WebView.","Update Android System WebView to run JavaScript."),
     Modifier.padding(14.dp,8.dp),fontSize=13.sp,color=Muted)
   }){display(Modifier.fillMaxSize())}
  }

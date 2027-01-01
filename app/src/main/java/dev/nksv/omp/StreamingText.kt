@@ -14,8 +14,11 @@ import kotlinx.coroutines.*
 
 // A streaming run can append several chunks inside one fade. Keep their clocks
 // independent; using animated spans would remeasure every preceding paragraph.
+internal val LocalNewInk=compositionLocalOf{false}
+
+private const val FadeMs=210L
 private class InkTail(private var length:Int){
- private class Chunk(val from:Int,val to:Int,var born:Long=-1){lateinit var path:Path}
+ private class Chunk(val from:Int,val to:Int,val delay:Long,var born:Long=-1){lateinit var path:Path}
  private val chunks=ArrayDeque<Chunk>()
  private var frame by mutableLongStateOf(0L)
  private var job:Job?=null
@@ -25,8 +28,19 @@ private class InkTail(private var length:Int){
   val text=layout.layoutInput.text.text
   if(text.length<length)chunks.clear()
   if(text.length>length){
-   val start=maxOf(length,text.length-384)
-   chunks.add(Chunk(if(start>0&&text[start].isLowSurrogate())start-1 else start,text.length))
+   // A transport packet often includes several words. Paint them in a
+   // short overlapping wave, with no delay to layout, selection or copying.
+   var start=maxOf(length,text.length-384)
+   if(start>0&&text[start].isLowSurrogate())start--
+   val first=start
+   var part=0
+   for(i in first until text.lastIndex){
+    if(part>=5)break
+    if(!text[i].isWhitespace()||text[i+1].isWhitespace())continue
+    chunks.add(Chunk(start,i+1,part++*13L))
+    start=i+1
+   }
+   chunks.add(Chunk(start,text.length,part*13L))
   }
   length=text.length
   if(chunks.isEmpty())return
@@ -36,7 +50,7 @@ private class InkTail(private var length:Int){
    while(chunks.isNotEmpty())withFrameMillis{time->
     frame=time
     for(c in chunks)if(c.born<0)c.born=time
-    while(chunks.isNotEmpty()&&time-chunks.first().born>=180)chunks.removeFirst()
+    while(chunks.isNotEmpty()&&time-chunks.first().born>=FadeMs+chunks.first().delay)chunks.removeFirst()
    }
   }
  }
@@ -48,8 +62,9 @@ private class InkTail(private var length:Int){
    drawContext.canvas.withSaveLayer(Rect(0f,top,size.width,size.height),layer){
     this@with.drawContent()
     for(c in chunks){
-     val remaining=if(c.born<0)1f else 1f-(now-c.born)/180f
-     drawPath(c.path,Color.Black,alpha=.84f*remaining*remaining,blendMode=BlendMode.DstOut)
+     val t=if(c.born<0)0f else ((now-c.born-c.delay)/FadeMs.toFloat()).coerceIn(0f,1f)
+     val opacity=t*t*(3f-2f*t)
+     if(t<1f)drawPath(c.path,Color.Black,alpha=.86f*(1f-opacity),blendMode=BlendMode.DstOut)
     }
    }
   }
@@ -58,10 +73,14 @@ private class InkTail(private var length:Int){
 
 @Composable internal fun StreamText(text:AnnotatedString,running:Boolean,color:Color,fontSize:TextUnit,lineHeight:TextUnit,
  modifier:Modifier=Modifier,family:FontFamily?=null){
- val animate=running&&LocalLook.current.motion==Motion.FULL
- // A paragraph may already be long when the lazy list brings it back on screen.
- // Only ink added after that first layout should fade in.
- val ink=if(animate)remember{InkTail(text.length)} else null
+ // The last packet may arrive on the same frame as the end of the run.
+ // Keep its clock until the final fade finishes. A restored paragraph has
+ // already been read, even if the request is still in flight.
+ val full=LocalLook.current.motion==Motion.FULL
+ val fresh=LocalNewInk.current
+ val ink=remember(full){
+  if(full&&(running||fresh))InkTail(if(fresh)0 else text.length) else null
+ }
  val scope=rememberCoroutineScope()
  Text(text,if(ink==null)modifier else modifier.drawWithContent{ink.draw(this)},fontFamily=family,
   color=color,fontSize=fontSize,lineHeight=lineHeight,onTextLayout={layout->ink?.accept(layout,scope)})

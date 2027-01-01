@@ -2,9 +2,17 @@
   "omp": {
     "repo": "can1357/oh-my-pi",
     "version": "19.8.9",
+    "assets": {
+      "arm64-v8a": 919062630,
+      "x86_64": 919062622
+    },
     "sha256": {
       "arm64-v8a": "5f932e1f86bcdc42945a37419fe5ad691d510bce813e909c6ff252a9145f63bc",
       "x86_64": "fdec2830049043309c3d3a9ae7942f7e5bb404945834390c7bfc0ff5b4463703"
+    },
+    "bytes": {
+      "arm64-v8a": 356118032,
+      "x86_64": 373259856
     }
   },
   "alpine": {
@@ -12,6 +20,11 @@
     "sha256": {
       "arm64-v8a": "9bf70a7f18ea44094cbb5f70c58f9af129c8214745743db0e68e5502cc2ce773",
       "x86_64": "c5ca053cfe1d85c5b96dff8b9bc57045f7f184a30ffb6b65776409ca90388677"
+    },
+    "bytes": {
+      "arm64-v8a": 4028030,
+      "x86_64": 3701382
     }
-  }
+  },
+  "mirror": "necrasov-ilya/omp-nomad"
 }

@@ -35,20 +35,18 @@ internal fun JSONArray.readFiles()=objects{Attachment(it.optString("name"),it.op
 internal fun requestBody(text:String,files:List<Attachment>)=
  (listOf(text)+files.map{"⌁ "+it.name}).filter{it.isNotBlank()}.joinToString("\n")
 
-// New messages keep explicit file metadata for replay. Read the marker suffix only in legacy chats.
+// A marker in prose must never turn into a file read during replay.
 internal fun Line.requestParts():Pair<String,List<Attachment>>{
- val files=attachments?:body.lines().takeLastWhile{it.startsWith("⌁ ")&&validAttachmentName(it.drop(2))}
-  .takeLast(AttachmentLimit).map{
-   val name=it.drop(2)
-   Attachment(name,name.substringAfterLast('.', "").lowercase() in imageExtensions)
-  }
+ val files=attachments.orEmpty()
  if(files.isEmpty())return body to emptyList()
  val suffix=requestBody("",files)
  return (if(body==suffix)"" else body.removeSuffix("\n"+suffix)) to files
 }
 
-data class Vendor(val id:String,val name:String,val env:String,val icon:Int,val tint:Color,val sub:String,val keyPage:String?=null)
-val customVendor=Vendor("pocket-local","Свой сервер","POCKET_API_KEY",R.drawable.ic_server,Color(0xFF80E4C0),"OpenAI API")
+data class Vendor(val id:String,private val title:String,val env:String,val icon:Int,val tint:Color,val sub:String,val keyPage:String?=null){
+ val name get()=if(id=="pocket-local")bi("Свой сервер",title) else title
+}
+val customVendor=Vendor("pocket-local","Custom server","POCKET_API_KEY",R.drawable.ic_server,Color(0xFF80E4C0),"OpenAI API")
 val vendors=listOf(
  Vendor("opencode-go","OpenCode Go","OPENCODE_API_KEY",R.drawable.logo_opencode,Color(0xFF9AB8FF),"Go"),
  Vendor("openai","OpenAI","OPENAI_API_KEY",R.drawable.logo_openai,Color(0xFFB3E5D9),"GPT"),
@@ -72,9 +70,9 @@ val vendors=listOf(
 data class LoginRoute(val baseId:String,val providerId:String,val title:String,val hosts:Set<String>,val loginId:String=providerId){
  val id get()="oauth-$providerId"
  val label get()=when(providerId){
-  "openrouter"->"В браузере"
+  "openrouter"->bi("В браузере","Browser")
   "kimi-code-global"->"Global"
-  "kimi-code"->"Китай"
+  "kimi-code"->bi("Китай","China")
   "xai-oauth"->"SuperGrok"
   else->title
  }
@@ -82,10 +80,23 @@ data class LoginRoute(val baseId:String,val providerId:String,val title:String,v
 val loginBySource=loginRoutes.associateBy{it.id}
 val connectionVendors=vendors+loginRoutes.map{route->
  val v=vendors.first{it.id==route.baseId}
- v.copy(id=route.id,name=if(v.name==route.title)"${route.title} · OAuth" else route.title,env="",sub="OAuth")
+ v.copy(id=route.id,title=if(v.name==route.title)"${route.title} · OAuth" else route.title,env="",sub="OAuth")
 }
 fun vendor(id:String)=connectionVendors.firstOrNull{it.id==id}?:customVendor
-val levels=linkedMapOf("inherit" to "Авто","off" to "Выкл.","minimal" to "Минимум","low" to "Низкий","medium" to "Средний","high" to "Высокий","xhigh" to "Очень высокий","max" to "Максимум","persistent" to "Постоянный")
+private val levelNames=listOf(
+ "inherit" to ("Авто" to "Auto"),
+ "off" to ("Выкл." to "Off"),
+ "minimal" to ("Минимум" to "Minimal"),
+ "low" to ("Низкий" to "Low"),
+ "medium" to ("Средний" to "Medium"),
+ "high" to ("Высокий" to "High"),
+ "xhigh" to ("Очень высокий" to "Extra high"),
+ "max" to ("Максимум" to "Maximum"),
+ "persistent" to ("Постоянный" to "Persistent")
+)
+private val levelsRu=levelNames.associate{it.first to it.second.first}
+private val levelsEn=levelNames.associate{it.first to it.second.second}
+val levels get()=if(Language.english)levelsEn else levelsRu
 data class Model(val source:String,val id:String,val name:String,val context:Int=0,val thinking:List<String> = emptyList(),val vision:Boolean=false){
  val key="$source/$id"
  val runtimeKey get()="${loginBySource[source]?.providerId?:source}/$id"
@@ -95,7 +106,7 @@ data class Model(val source:String,val id:String,val name:String,val context:Int
   source==customVendor.id||context<1000->context.toString()
   else->"${context/1000}k"
  }
- val detail get()=listOfNotNull(contextLabel,if(vision)"Изображения" else null,if(thinking.isNotEmpty()) "Рассуждение" else null).joinToString("  ·  ")
+ val detail get()=listOfNotNull(contextLabel,if(vision)bi("Изображения","Images") else null,if(thinking.isNotEmpty()) bi("Рассуждение","Reasoning") else null).joinToString("  ·  ")
 }
 // Persist only the six public fields used by the picker, never headers, credentials or URLs.
 internal fun modelRows(models:List<Model>)=JSONArray(models.map{m->
@@ -134,23 +145,34 @@ class Vault(ctx:Context){
       .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
   }.generateKey()
  }
+ @Synchronized internal fun seal(id:String,plain:ByteArray)=vaultSeal(key(),id,plain)
+ @Synchronized internal fun open(id:String,raw:ByteArray)=vaultOpen(key(),id,raw)
  @Synchronized fun write(id:String,secret:String){
   if(secret.isBlank()){check(sp.edit().remove(id).commit());return}
-  val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-  cipher.init(Cipher.ENCRYPT_MODE,key())
-  cipher.updateAAD(id.toByteArray())
-  val payload=cipher.iv+cipher.doFinal(secret.toByteArray())
+  val payload=seal(id,secret.toByteArray())
   check(sp.edit().putString(id,Base64.encodeToString(payload,Base64.NO_WRAP)).commit())
  }
  @Synchronized fun read(id:String):String{
   val blob=sp.getString(id,null)?:return ""
-  val raw=Base64.decode(blob,Base64.NO_WRAP)
-  val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-  cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,raw,0,12))
-  cipher.updateAAD(id.toByteArray())
-  return String(cipher.doFinal(raw,12,raw.size-12),Charsets.UTF_8)
+  return String(open(id,Base64.decode(blob,Base64.NO_WRAP)),Charsets.UTF_8)
  }
  fun has(id:String)=sp.contains(id)
+}
+
+internal fun vaultSeal(key:SecretKey,id:String,plain:ByteArray):ByteArray{
+ val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+ cipher.init(Cipher.ENCRYPT_MODE,key)
+ check(cipher.iv.size==12)
+ cipher.updateAAD(id.toByteArray())
+ return cipher.iv+cipher.doFinal(plain)
+}
+
+internal fun vaultOpen(key:SecretKey,id:String,raw:ByteArray):ByteArray{
+ require(raw.size>=28)
+ val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+ cipher.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,raw,0,12))
+ cipher.updateAAD(id.toByteArray())
+ return cipher.doFinal(raw,12,raw.size-12)
 }
 
 data class PlanTask(val text:String,val status:String)
@@ -160,16 +182,19 @@ data class PlanPhase(val name:String,val tasks:List<PlanTask>){
   fun read(j:JSONObject)=PlanPhase(j.optString("name"),j.optJSONArray("tasks").objects{PlanTask(it.optString("content"),it.optString("status"))})
  }
 }
-data class Step(val id:String,val name:String,val args:String,val output:String="",val phase:String="run",val provider:String="",val plan:List<PlanPhase> = emptyList()){
+data class Step(val id:String,val name:String,val args:String,val output:String="",val phase:String="run",val provider:String="",val plan:List<PlanPhase> = emptyList(),val elapsed:Long=0,val agents:List<AgentStatus> = emptyList()){
  fun asJson()=json("id" to id,"n" to name,"a" to args,"o" to output,"p" to phase,"provider" to provider.ifEmpty{null},
+  "ms" to elapsed.takeIf{it>0},"agents" to agents.takeIf{it.isNotEmpty()}?.let{JSONArray(it.map(AgentStatus::asJson))},
   "plan" to if(plan.isEmpty())null else JSONArray(plan.map{it.asJson()}))
- companion object {fun read(j:JSONObject)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run")"interrupted" else it},j.optString("provider"),j.optJSONArray("plan").objects(PlanPhase::read))}
+ companion object {fun read(j:JSONObject,live:Boolean=false)=Step(j.optString("id"),j.optString("n"),j.optString("a"),j.optString("o"),j.optString("p").let{if(it=="run"&&!live)"interrupted" else it},j.optString("provider"),j.optJSONArray("plan").objects(PlanPhase::read),j.optLong("ms"),j.optJSONArray("agents").objects{AgentStatus.read(it,live)})}
 }
 // Number of tool starts before this provider block. Older archives have no ordering information.
 data class Thought(val text:String,val after:Int,val narration:Boolean=false)
 
-private const val InterruptedTurn="Сессия прервалась. Проверьте файлы перед повтором."
-internal val Line.interruptedTurn get()=note==InterruptedTurn
+private const val InterruptedRu="Сессия прервалась. Проверьте файлы перед повтором."
+private const val InterruptedEn="Session interrupted. Check your files before trying again."
+private val InterruptedTurn get()=bi(InterruptedRu,InterruptedEn)
+internal val Line.interruptedTurn get()=note==InterruptedRu||note==InterruptedEn
 
 // Usage is a snapshot of the session, not the sum of each assistant turn's billable tokens.
 data class ContextUsage(val tokens:Int,val contextWindow:Int){
@@ -188,15 +213,15 @@ data class Line(val who:String,val body:String="",val steps:List<Step> = emptyLi
   "orchestrated" to orchestrated.takeIf{it},
   "thoughts" to if(thoughts.isEmpty())null else JSONArray(thoughts.map{json("text" to it.text,"after" to it.after,"narration" to it.narration.takeIf{v->v})}))
  companion object {
-  fun read(j:JSONObject):Line{
+  fun read(j:JSONObject,live:Boolean=false):Line{
    val thoughts=if(j.has("thoughts"))j.optJSONArray("thoughts").objects{Thought(it.optString("text"),it.optInt("after",-1),it.optBoolean("narration"))}
     else listOfNotNull(j.optString("thinking").takeIf{it.isNotBlank()}?.let{Thought(it,-1)})
-   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects(Step::read),j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id").ifBlank(::uuid),thoughts,j.optJSONObject("contextUsage")?.let(ContextUsage::read),j.optJSONArray("attachments")?.readFiles(),j.optBoolean("orchestrated"))
+   return Line(j.optString("r"),j.optString("b"),j.optJSONArray("s").objects{Step.read(it,live)},j.optInt("t"),j.optLong("d"),j.optString("m"),j.optString("e"),j.optString("id").ifBlank(::uuid),thoughts,j.optJSONObject("contextUsage")?.let(ContextUsage::read),j.optJSONArray("attachments")?.readFiles(),j.optBoolean("orchestrated"))
   }
  }
 }
 data class Project(
- val name:String,val id:String=uuid(),val pinned:Boolean=true,
+ val name:String,val id:String=uuid(),val pinned:Boolean=false,
  val icon:String="folder",val color:String="neutral",val created:Long=System.currentTimeMillis()
 ){
  fun asJson()=json("name" to name,"id" to id,"pinned" to pinned,"icon" to icon,"color" to color,"created" to created)
@@ -213,7 +238,7 @@ data class ThreadData(val id:String=uuid(),val title:String="",val lines:List<Li
  val workspaceId get()=projectId?:sharedFolder?:id
  fun asJson()=json("id" to id,"title" to title,"lines" to JSONArray(lines.map{it.asJson()}),"pin" to pinned,"time" to time,"project" to projectId,"running" to running,"model" to model,"level" to level,
   "parent" to parentId,"forkAt" to forkAt,"inherited" to inherited.takeIf{parentId!=null},"folder" to sharedFolder)
- val pretty get()=title.ifBlank{"Новый чат"}
+ val pretty get()=title.ifBlank{bi("Новый чат","New chat")}
  companion object {
   fun read(j:JSONObject):ThreadData {
    val id=UUID.fromString(j.getString("id")).toString()

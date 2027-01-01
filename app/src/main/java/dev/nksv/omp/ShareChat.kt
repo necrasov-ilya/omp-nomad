@@ -15,7 +15,7 @@ private const val ExportFolder = "chat-exports"
 internal fun List<Line>.writeTranscript(out: Appendable, single: Boolean = false) {
  forEachIndexed { index, line ->
   if (index > 0) out.append("\n\n")
-  if (!single) out.append(if (line.who=="user") "Вы\n" else "OMP\n")
+  if (!single) out.append(if (line.who=="user") bi("Вы\n","You\n") else "OMP\n")
   out.append(line.body)
  }
 }

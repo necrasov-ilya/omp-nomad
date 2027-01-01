@@ -105,7 +105,7 @@ internal fun messageText(source:String,accent:Color,surface:Color,headings:Boole
 
 @Composable private fun LinkDetails(link:MessageLink,close:()->Unit){
  val ctx=LocalContext.current
- fun unavailable(){Toast.makeText(ctx,"Не удалось открыть ссылку. Скопируйте адрес.",Toast.LENGTH_SHORT).show()}
+ fun unavailable(){Toast.makeText(ctx,bi("Не удалось открыть ссылку. Скопируйте адрес.","Could not open link. Copy the address."),Toast.LENGTH_SHORT).show()}
  AlertDialog(onDismissRequest=close,containerColor=Panel,title={Text(link.host,color=Ink,fontSize=19.sp,fontWeight=Bold)},
   text={SelectionContainer{Text(link.address,Modifier.fillMaxWidth().heightIn(max=160.dp).verticalScroll(rememberScrollState()),color=Muted,fontSize=14.sp,lineHeight=20.sp)}},
   confirmButton={TextButton(onClick=touch{
@@ -113,6 +113,6 @@ internal fun messageText(source:String,accent:Color,surface:Color,headings:Boole
     ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link.address)).addCategory(Intent.CATEGORY_BROWSABLE))
     close()
    }catch(_:ActivityNotFoundException){unavailable()}catch(_:SecurityException){unavailable()}
-  }){Text("Открыть в браузере",color=Sky)}},
-  dismissButton={TextButton(onClick=touch{copy(ctx,link.address);close()}){Text("Скопировать адрес",color=Sky)}})
+  }){Text(bi("Открыть в браузере","Open in browser"),color=Sky)}},
+  dismissButton={TextButton(onClick=touch{copy(ctx,link.address);close()}){Text(bi("Скопировать адрес","Copy address"),color=Sky)}})
 }

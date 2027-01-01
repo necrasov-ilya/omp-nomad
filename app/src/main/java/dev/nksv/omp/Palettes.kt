@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 
-internal enum class ThemePack(val title:String){
+internal enum class ThemePack(val labelRu:String){
  GRAPHITE("Графит"),NORD("Nord"),CATPPUCCIN("Catppuccin"),DRACULA("Dracula"),TOKYO_NIGHT("Tokyo Night"),GRUVBOX("Gruvbox"),
  SOLARIZED("Solarized"),ONE_DARK("One Dark"),MONOKAI("Monokai"),ROSE_PINE("Rosé Pine"),EVERFOREST("Everforest"),
  KANAGAWA("Kanagawa"),AYU("Ayu"),NIGHT_OWL("Night Owl"),GITHUB("GitHub"),PALENIGHT("Palenight"),SYNTHWAVE("Synthwave"),
@@ -146,3 +146,5 @@ private val packs=ThemePack.entries.map{pack->
  val tones=packs[ordinal]
  return if(dark)tones.night else tones.day
 }
+
+internal val ThemePack.title get()=styleTitle(labelRu)

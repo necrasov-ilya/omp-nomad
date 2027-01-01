@@ -31,7 +31,7 @@ internal enum class AmbientActivity { Idle, Working, Attention, Recording, Decod
 
 internal fun Pocket.ambientActivity():AmbientActivity=when(tab){
  Tabs.Chat->when{
-  pending!=null->AmbientActivity.Attention
+  pending!=null||collab.current?.pending!=null->AmbientActivity.Attention
   activeBusy||importing||forking->AmbientActivity.Working
   else->AmbientActivity.Idle
  }
@@ -49,7 +49,7 @@ internal fun Pocket.ambientActivity():AmbientActivity=when(tab){
 internal val LocalAmbient=staticCompositionLocalOf<AmbientBinding?>{null}
 
 @Composable internal fun DockAmbient(vm:Pocket,modifier:Modifier,dock:Dp,bars:WindowInsets,
- focus:Float,tracking:Boolean){
+ focus:Float,tracking:Boolean,shown:Boolean=true){
  if(!LocalLook.current.ambientEnabled)return
  val binding=LocalAmbient.current!!
  val voice=binding.voice
@@ -57,7 +57,7 @@ internal val LocalAmbient=staticCompositionLocalOf<AmbientBinding?>{null}
  val activity=voice?.light()?:work
  val event by remember(vm){derivedStateOf{
   when(vm.tab){
-   Tabs.Chat->vm.active.id
+   Tabs.Chat->vm.activeId
    Tabs.Projects->vm.projectPage to vm.projects
    Tabs.Providers->vm.chosen to vm.accounts
    Tabs.Settings->listOf(vm.tactile,vm.showThinking,vm.showStats,vm.showSteps,vm.approval)
@@ -65,10 +65,13 @@ internal val LocalAmbient=staticCompositionLocalOf<AmbientBinding?>{null}
  }}
  // The pulse follows changes in this section only. Its energy decays independently
  // of the content's recompositions, including long answers with frequent updates.
+ // Changing tabs moves the light, but is not itself an event inside a tab.
+ var lastTab by remember{mutableStateOf(vm.tab)}
  LaunchedEffect(vm.tab,event,activity,vm.sheet){
-  if(vm.sheet==PocketSheet.None)binding.pulse++
+  if(vm.tab==lastTab&&vm.sheet==PocketSheet.None)binding.pulse++
+  lastTab=vm.tab
  }
- val animated=!LocalHistoryOpen.current&&vm.sheet==PocketSheet.None
+ val animated=shown&&!LocalHistoryOpen.current&&vm.sheet==PocketSheet.None
  LightField(modifier,dock+112.dp,focus,activity,tracking,
   voice,binding,animated,inside=false,bars=bars)
 }

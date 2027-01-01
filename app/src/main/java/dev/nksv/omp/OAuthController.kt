@@ -19,7 +19,7 @@ import java.net.URISyntaxException
 import java.util.Base64
 import java.util.Enumeration
 
-private const val MODEL_ERROR="Не удалось получить модели для этого подключения. Повторите запрос: OMP проверит сохранённый вход."
+private val MODEL_ERROR get()=bi("Не удалось получить модели для этого подключения. Повторите запрос: OMP проверит сохранённый вход.","Could not load models for this connection. Try again to verify the saved sign-in.")
 private class LoginProblem(val reason:String):Exception()
 private fun reject(reason:String):Nothing=throw LoginProblem(reason)
 
@@ -60,14 +60,14 @@ class OAuthController(private val vm:Pocket){
   try{
    vm.ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link))
     .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-  }catch(_:ActivityNotFoundException){error="Нет браузера для входа. Установите браузер и повторите."}
-   catch(_:SecurityException){error="Android запретил открыть браузер."}
+  }catch(_:ActivityNotFoundException){error=bi("Нет браузера для входа. Установите браузер и повторите.","Install a browser and try signing in again.")}
+   catch(_:SecurityException){error=bi("Android запретил открыть браузер.","Android blocked the browser.")}
  }
  fun submit(text:String){
   val pending=input?:return
   if(inputPrompt==null || text.isBlank())return
-  if(text.length>16384){error="Слишком длинный ответ. Вставьте только код или адрес возврата.";return}
-  error="";inputPrompt=null;status="Жду ответа OMP…"
+  if(text.length>16384){error=bi("Слишком длинный ответ. Вставьте только код или адрес возврата.","Response too long. Paste just the code or callback URL.");return}
+  error="";inputPrompt=null;status=bi("Жду ответа OMP…","Waiting for OMP…")
   pending.answer.complete(text.trim())
  }
  private fun clearDialog(){
@@ -77,24 +77,25 @@ class OAuthController(private val vm:Pocket){
   if(busy||vm.sheet!=PocketSheet.Connection||vm.picked.id!=r.id)return
   route=r;status=""
   error=when{
-   vm.busy->"Дождитесь завершения запроса к модели."
-   !vm.setup.ready->"Сначала дождитесь запуска OMP."
-   vm.engine.updates.busy->"Дождитесь обновления OMP."
+   vm.busy->bi("Дождитесь завершения запроса к модели.","Wait for the model request to finish.")
+   vm.engine.packagesBusy->bi("Подождите завершения установки пакетов.","Wait for the packages to finish installing.")
+   !vm.setup.ready->bi("Сначала дождитесь запуска OMP.","Wait for OMP to start first.")
+   vm.engine.updates.busy->bi("Дождитесь обновления OMP.","Wait for OMP to update.")
    else->""
   }
   if(error.isNotEmpty())return
-  status="Запускаю OMP…"
+  status=bi("Запускаю OMP…","Starting OMP…")
   val next=vm.scope.launch(start=CoroutineStart.LAZY){
    var issue=""
    val result=try{
     exchange(r,disconnect)
-   }catch(_:TimeoutCancellationException){issue="Время ожидания OMP истекло. Повторите запрос.";null}
+   }catch(_:TimeoutCancellationException){issue=bi("Время ожидания OMP истекло. Повторите запрос.","OMP timed out. Try again.");null}
     catch(e:LoginProblem){issue=e.reason;null}
-    catch(_:IOException){issue="Связь с OMP прервалась. Повторите запрос.";null}
-    catch(_:SecurityException){issue="Android запретил запуск OMP.";null}
+    catch(_:IOException){issue=bi("Связь с OMP прервалась. Повторите запрос.","Lost connection to OMP. Try again.");null}
+    catch(_:SecurityException){issue=bi("Android запретил запуск OMP.","Android blocked OMP from starting.");null}
     catch(e:CancellationException){throw e}
-    catch(_:IllegalStateException){issue="OMP не готов или вернул неверный ответ. Повторите запрос.";null}
-    catch(_:IllegalArgumentException){issue="Не удалось прочитать ответ OMP. Повторите запрос.";null}
+    catch(_:IllegalStateException){issue=bi("OMP не готов или вернул неверный ответ. Повторите запрос.","OMP is unavailable or returned an invalid response. Try again.");null}
+    catch(_:IllegalArgumentException){issue=bi("Не удалось прочитать ответ OMP. Повторите запрос.","Could not read the OMP response. Try again.");null}
     finally{
      // A new connection can already own the sheet when an old process finishes.
      if(job===coroutineContext.job){clearDialog();job=null;status="";error=issue}
@@ -102,9 +103,9 @@ class OAuthController(private val vm:Pocket){
    ensureActive()
    if(result!=null){
     vm.oauthChanged(r,result.models)
-    status=if(disconnect)"Подключение удалено" else "Модели доступны"
+    status=if(disconnect)bi("Подключение удалено","Connection removed") else bi("Модели доступны","Models available")
     if(result.signOutFailed){
-     error="Вход удалён на устройстве, но OMP не смог отозвать доступ у провайдера. Проверьте настройки аккаунта."
+     error=bi("Вход удалён на устройстве, но OMP не смог отозвать доступ у провайдера. Проверьте настройки аккаунта.","Signed out locally, but OMP could not revoke access with the provider. Check your account settings.")
      vm.toast(error)
     }
    }
@@ -178,19 +179,19 @@ class OAuthController(private val vm:Pocket){
   private suspend fun dialog(f:OAuthFrame,login:Boolean){
    when(f.method){
     "notify","setStatus","setTitle","setWidget","set_editor_text"->Unit
-    "cancel"->if(input?.id==f.targetId){input=null;inputPrompt=null;status="Жду ответа OMP…"}
+    "cancel"->if(input?.id==f.targetId){input=null;inputPrompt=null;status=bi("Жду ответа OMP…","Waiting for OMP…")}
     "open_url"->if(login){
      check(input==null)
-     url=oauthBrowserUrl(f.url,r.hosts)?:reject("OMP предложил недопустимый адрес входа. Ссылка не открыта.")
+     url=oauthBrowserUrl(f.url,r.hosts)?:reject(bi("OMP предложил недопустимый адрес входа. Ссылка не открыта.","OMP supplied an invalid sign-in URL. The link was blocked."))
      instructions=f.instructions
-     status="Завершите вход в браузере"
+     status=bi("Завершите вход в браузере","Finish signing in in your browser")
     }
     "input"->if(login){
      check(input==null && f.id.isNotBlank())
      inputPrompt=f.prompt(canOpen)
      input=Input(f.id)
-     status=if(canOpen)"Нужен ответ для входа" else "Ознакомьтесь с предупреждением OMP"
-    }else reject("OMP запросил ввод вне процедуры входа.")
+     status=if(canOpen)bi("Нужен ответ для входа","Respond to finish signing in") else bi("Ознакомьтесь с предупреждением OMP","Review the warning from OMP")
+    }else reject(bi("OMP запросил ввод вне процедуры входа.","OMP requested input outside the sign-in flow."))
     else->send(json("type" to "extension_ui_response","id" to f.id,"cancelled" to true))
    }
   }
@@ -205,13 +206,13 @@ class OAuthController(private val vm:Pocket){
    check(f.command==command)
    if(!f.success)reject(when{
     command=="get_available_models"->MODEL_ERROR
-    command=="logout"->"OMP не подтвердил отключение. Повторите выход."
-    command=="get_logout_accounts"->"OMP не смог проверить сохранённые подключения."
-    command!="login"->"Эта версия OMP не поддерживает нужный протокол."
-    f.error.contains("secret input") || f.error.contains("interactive prompts")->"Для этого способа входа нужен терминал OMP. Не вводите пароль или ключ в приложении."
-    f.error.contains("cancel",true)->"Вход отменён."
-    f.error.contains("timed out",true) || f.error.contains("expired",true)->"Время входа истекло. Начните заново."
-    else->"OMP не подтвердил вход. Проверьте подключение к сети и доступ к тарифу."
+    command=="logout"->bi("OMP не подтвердил отключение. Повторите выход.","OMP did not confirm disconnection. Try signing out again.")
+    command=="get_logout_accounts"->bi("OMP не смог проверить сохранённые подключения.","OMP could not verify saved connections.")
+    command!="login"->bi("Эта версия OMP не поддерживает нужный протокол.","This OMP version lacks the required protocol.")
+    f.error.contains("secret input") || f.error.contains("interactive prompts")->bi("Для этого способа входа нужен терминал OMP. Не вводите пароль или ключ в приложении.","This sign-in method needs an OMP terminal. Never paste passwords or keys here.")
+    f.error.contains("cancel",true)->bi("Вход отменён.","Sign-in canceled.")
+    f.error.contains("timed out",true) || f.error.contains("expired",true)->bi("Время входа истекло. Начните заново.","Sign-in expired. Start again.")
+    else->bi("OMP не подтвердил вход. Проверьте подключение к сети и доступ к тарифу.","OMP did not confirm sign-in. Check your connection and plan.")
    })
    f
   }
@@ -219,25 +220,25 @@ class OAuthController(private val vm:Pocket){
   suspend fun run(disconnect:Boolean):Result{
    val ready=withTimeout(150_000){var f=next();while(f.type!="ready")f=next();f}
    if(ready.v2)check(call("negotiate_protocol","protocolVersion" to 2).protocolVersion==2)
-   status="Проверяю подключение…"
+   status=bi("Проверяю подключение…","Checking connection…")
    val saved=accounts()
    if(disconnect){
-    status="Отключаю ${r.title}…"
+    status=bi("Отключаю ${r.title}…","Disconnecting ${r.title}…")
     var signOutFailed=false
     for(id in saved){
      val result=call("logout","providerId" to r.providerId,"credentialId" to id)
      if(result.signOutFailed)signOutFailed=true
     }
-    if(saved.isNotEmpty() && accounts().isNotEmpty())reject("Остались сохранённые подключения. Повторите выход.")
+    if(saved.isNotEmpty() && accounts().isNotEmpty())reject(bi("Остались сохранённые подключения. Повторите выход.","Some connections are still saved. Try signing out again."))
     return Result(emptyList(),signOutFailed)
    }
    if(saved.isEmpty()){
-    status="Запрашиваю вход в ${r.title}…"
+    status=bi("Запрашиваю вход в ${r.title}…","Requesting ${r.title} sign-in…")
     check(call("login","providerId" to r.loginId).providerId==r.loginId)
     clearDialog()
-    if(accounts().isEmpty())reject("OMP не сохранил подключение. Повторите вход.")
+    if(accounts().isEmpty())reject(bi("OMP не сохранил подключение. Повторите вход.","OMP did not save the connection. Sign in again."))
    }
-   status="Получаю модели ${r.title}…"
+   status=bi("Получаю модели ${r.title}…","Loading models for ${r.title}…")
    val models=call("get_available_models").models
    if(models.isNullOrEmpty())reject(MODEL_ERROR)
    return Result(models)
@@ -264,11 +265,11 @@ internal class OAuthFrame{
  var chunkId="";var count=0;var index=-1;var byteLength=0;var payload=""
  var providerId="";var accounts:List<Long>?=null;var signOutFailed=false;var models:List<Model>?=null
  fun prompt(hasUrl:Boolean):String{
-  if(secret)reject("OMP запросил секретные данные. Для этого способа входа нужен терминал OMP.")
+  if(secret)reject(bi("OMP запросил секретные данные. Для этого способа входа нужен терминал OMP.","OMP requested sensitive data. This sign-in method needs an OMP terminal."))
   // RPC v19 forwards the warning as plain input, without riskAcknowledgement.
   if(!hasUrl && !(placeholder=="yes" && title.endsWith("Type \"yes\" to accept the risk and continue")))
-   reject("OMP запросил ввод до открытия страницы входа. Вход остановлен.")
-  return title.ifBlank{"Вставьте код подтверждения или полный адрес возврата."}
+   reject(bi("OMP запросил ввод до открытия страницы входа. Вход остановлен.","OMP requested input before opening the sign-in page. Sign-in stopped."))
+  return title.ifBlank{bi("Вставьте код подтверждения или полный адрес возврата.","Paste the verification code or full callback URL.")}
  }
 }
 

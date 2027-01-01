@@ -85,16 +85,16 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
     }
     ensureActive()
     if(owner!=vm.active.id||job!==session)return@launch
-    if(phrase.isBlank())vm.toast(vm.ctx.getString(R.string.voice_no_speech))
+    if(phrase.isBlank())vm.toast(Language.localized(vm.ctx).getString(R.string.voice_no_speech))
     else if(vm.appendDictation(owner,phrase)){
      delivery?.let{mode->if(vm.sheet==PocketSheet.None)vm.sendTo(target,mode)}
     }
    }catch(e:CancellationException){throw e}
    catch(e:Exception){
     if(isActive&&job===session&&owner==vm.active.id)vm.toast(when{
-     e is TinyAsrError->vm.ctx.getString(e.messageId,e.status)
-     phase==VoicePhase.Recording->vm.ctx.getString(R.string.voice_unavailable)
-     else->vm.ctx.getString(R.string.voice_failed)
+     e is TinyAsrError->Language.localized(vm.ctx).getString(e.messageId,e.status)
+     phase==VoicePhase.Recording->Language.localized(vm.ctx).getString(R.string.voice_unavailable)
+     else->Language.localized(vm.ctx).getString(R.string.voice_failed)
     })
    }finally{
     // Both AudioRecord and the JNI reader have stopped before we erase PCM.
@@ -134,7 +134,7 @@ internal val LocalHistoryOpen=compositionLocalOf{false}
  val lifecycle=LocalLifecycleOwner.current.lifecycle
  val scope=rememberCoroutineScope()
  val engine=remember{TinyAsr(vm.ctx)}
- val voice=remember(vm.active.id){
+ val voice=remember(vm.activeId){
   Dictation(vm,scope,{VoiceRecorder(vm.ctx)}){audio->
    val languages=TinyAsr.languages
    val language=vm.prefs.getString(LanguageKey,Locale.getDefault().language)
@@ -192,8 +192,8 @@ internal val LocalHistoryOpen=compositionLocalOf{false}
  val text=voice.partial
  val listen=when{
   voice.phase==VoicePhase.Decoding->"" // The action row already announces final decoding.
-  voice.thinking->"Распознаю…"
-  else->"Слушаю…"
+  voice.thinking->bi("Распознаю…","Transcribing…")
+  else->bi("Слушаю…","Listening…")
  }
  val motion=LocalLook.current.motion==Motion.FULL
  val scroll=rememberScrollState(Int.MAX_VALUE)

@@ -22,9 +22,14 @@ internal enum class GuestArch(val abi:String,val label:String,val asset:String,v
  ARM64("arm64-v8a","ARM64","omp-linux-musl-arm64",183,""),
  X64("x86_64","x86_64","omp-linux-musl-x64",62,"-x86_64");
  companion object{
-  fun select(variant:String,abis:Array<String>):GuestArch{
-   val selected=if(variant=="universal")abis.first{abi->entries.any{it.abi==abi}} else variant
-   return entries.single{it.abi==selected}
+  fun select(variant:String,abis:Array<String>,machine:String=System.getProperty("os.arch").orEmpty()):GuestArch{
+   if(variant!="universal")return entries.single{it.abi==variant}
+   // Some virtual devices report only legacy 32-bit names in the 64-bit list.
+   return abis.firstNotNullOfOrNull{abi->entries.find{it.abi==abi}}?:when(machine){
+    "arm64","aarch64"->ARM64
+    "x86_64","amd64"->X64
+    else->error(bi("Нужен ARM64 или x86_64","ARM64 or x86_64 required"))
+   }
   }
  }
 }
@@ -55,22 +60,22 @@ internal class OmpRelease private constructor(val version:String,val size:Long,p
    parse(JSONObject(bytes.toString("UTF-8")),arch)
   }
   fun parse(json:JSONObject,arch:GuestArch):OmpRelease{
-   check(json.opt("draft")==false && json.opt("prerelease")==false){"Это не стабильный релиз OMP."}
+   check(json.opt("draft")==false && json.opt("prerelease")==false){bi("Это не стабильный релиз OMP.","This OMP release is not stable.")}
    val tag=json.getString("tag_name")
-   check(tag.startsWith('v') && stable.matches(tag.substring(1))){"Неизвестный формат версии OMP."}
+   check(tag.startsWith('v') && stable.matches(tag.substring(1))){bi("Неизвестный формат версии OMP.","Unknown OMP version format.")}
    val assets=json.getJSONArray("assets")
    val asset=(0 until assets.length()).asSequence().map{assets.getJSONObject(it)}.singleOrNull{it.optString("name")==arch.asset}
-   check(asset!=null && asset.optString("state")=="uploaded"){"В релизе нет готовой сборки для ${arch.label} и musl."}
+   check(asset!=null && asset.optString("state")=="uploaded"){bi("В релизе нет готовой сборки для ${arch.label} и musl.","This release lacks a musl build for ${arch.label}.")}
    val size=when(val value=asset.opt("size")){
     is Int->value.toLong()
     is Long->value
     else->0L
    }
-   check(size in 1..MAX_BINARY){"Некорректный размер сборки OMP."}
+   check(size in 1..MAX_BINARY){bi("Некорректный размер сборки OMP.","Invalid OMP build size.")}
    val digest=asset.optString("digest")
-   check(sha256.matches(digest)){"У сборки нет корректной контрольной суммы SHA-256 от GitHub."}
+   check(sha256.matches(digest)){bi("У сборки нет корректной контрольной суммы SHA-256 от GitHub.","Missing or invalid GitHub SHA-256 checksum.")}
    val release=OmpRelease(tag.substring(1),size,digest.removePrefix("sha256:"),arch)
-   check(asset.optString("browser_download_url")==release.url){"Адрес сборки не совпадает с адресом релиза OMP."}
+   check(asset.optString("browser_download_url")==release.url){bi("Адрес сборки не совпадает с адресом релиза OMP.","The download URL does not match the OMP release.")}
    return release
   }
  }
@@ -88,16 +93,16 @@ internal class OmpRelease private constructor(val version:String,val size:Long,p
     val next=(total*100/size).toInt().coerceAtMost(99)
     if(percent!=next){percent=next;progress(next)}
    }
-   check(received==size){"Загрузка прервалась. Скачайте сборку ещё раз."}
-   check(md.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==digest){"Контрольная сумма SHA-256 не совпала. Обновление отменено."}
+   check(received==size){bi("Загрузка прервалась. Скачайте сборку ещё раз.","Download interrupted. Try again.")}
+   check(md.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==digest){bi("Контрольная сумма SHA-256 не совпала. Обновление отменено.","SHA-256 mismatch. Update canceled.")}
    out.fd.sync()
   }
   val header=ByteArray(20)
-  check(size>=header.size){"Сборка OMP повреждена."}
+  check(size>=header.size){bi("Сборка OMP повреждена.","OMP build is damaged.")}
   DataInputStream(target.inputStream()).use{it.readFully(header)}
   check(header[0]==0x7f.toByte() && header[1]=='E'.code.toByte() && header[2]=='L'.code.toByte() && header[3]=='F'.code.toByte() &&
    header[4]==2.toByte() && header[5]==1.toByte() && header[18]==arch.machine.toByte() && header[19]==0.toByte()){
-    "Сборка не предназначена для Linux ${arch.label}."
+    bi("Сборка не предназначена для Linux ${arch.label}.","This build does not target Linux ${arch.label}.")
   }
  }
 }
@@ -109,10 +114,10 @@ private inline fun transfer(input:InputStream,limit:Long,seconds:Long,write:(Byt
  var total=0L
  while(true){
   val n=input.read(buffer)
-  check(System.nanoTime()-start<timeout){"Загрузка заняла слишком много времени. Повторите попытку."}
+  check(System.nanoTime()-start<timeout){bi("Загрузка заняла слишком много времени. Повторите попытку.","The download timed out. Try again.")}
   if(n<0)return total
   total+=n
-  check(total<=limit){"GitHub прислал больше данных, чем ожидалось."}
+  check(total<=limit){bi("GitHub прислал больше данных, чем ожидалось.","GitHub sent more data than expected.")}
   write(buffer,n,total)
  }
 }
@@ -121,7 +126,7 @@ internal fun assetRedirect(location:String):URL{
  val uri=URI(location)
  check(uri.scheme=="https" && uri.rawAuthority==uri.host && uri.fragment==null &&
    (uri.host=="release-assets.githubusercontent.com" || uri.host=="objects.githubusercontent.com")){
-  "GitHub перенаправил загрузку на неизвестный адрес."
+  bi("GitHub перенаправил загрузку на неизвестный адрес.","GitHub redirected the download to an unknown address.")
  }
  return uri.toURL()
 }
@@ -136,22 +141,22 @@ private inline fun <T> github(address:String,size:Long?,read:(InputStream)->T):T
    connection.useCaches=false
    connection.connectTimeout=15000
    connection.readTimeout=30000
-   connection.setRequestProperty("User-Agent","OMP-Pocket")
+   connection.setRequestProperty("User-Agent","OMP-Bivak")
    connection.setRequestProperty("Accept-Encoding","identity")
    if(size==null)connection.setRequestProperty("Accept","application/vnd.github+json")
    when(val status=connection.responseCode){
     200->Unit
     301,302,303,307,308->{
-     check(size!=null && ++redirects<=3){"Не удалось получить релиз с GitHub."}
+     check(size!=null && ++redirects<=3){bi("Не удалось получить релиз с GitHub.","Could not fetch the release from GitHub.")}
      url=assetRedirect(connection.getHeaderField("Location").orEmpty())
      continue
     }
-    403,429->error("GitHub ограничил доступ. Повторите попытку позже.")
-    404->error("Сборка недоступна. Проверьте обновления ещё раз.")
-    else->error("GitHub ответил кодом $status. Повторите попытку позже.")
+    403,429->error(bi("GitHub ограничил доступ. Повторите попытку позже.","GitHub limited access. Try again later."))
+    404->error(bi("Сборка недоступна. Проверьте обновления ещё раз.","Build unavailable. Check for updates again."))
+    else->error(bi("GitHub ответил кодом $status. Повторите попытку позже.","GitHub returned HTTP $status. Try again later."))
    }
    val length=connection.contentLengthLong
-   check(length<0 || (if(size==null)length<=MAX_RELEASE else length==size)){"Размер ответа GitHub не совпал с ожидаемым."}
+   check(length<0 || (if(size==null)length<=MAX_RELEASE else length==size)){bi("Размер ответа GitHub не совпал с ожидаемым.","Unexpected response size from GitHub.")}
    return connection.inputStream.use(read)
   }finally{connection.disconnect()}
  }
@@ -172,9 +177,9 @@ internal class OmpBinary(private val root:File){
  }
 
  fun recover():String{
-  check(!Files.isSymbolicLink(root.toPath()) && bin.canonicalFile==File(root.canonicalFile,"usr/local/bin")){"Неверный каталог OMP."}
+  check(!Files.isSymbolicLink(root.toPath()) && bin.canonicalFile==File(root.canonicalFile,"usr/local/bin")){bi("Неверный каталог OMP.","Invalid OMP directory.")}
   val version=if(Files.isRegularFile(live.toPath(),NOFOLLOW_LINKS))BUNDLED_OMP else checkNotNull(linkedVersion()){
-   "Не удалось определить установленную версию OMP. Переустановите среду."
+   bi("Не удалось определить установленную версию OMP. Переустановите среду.","Could not identify the installed OMP version. Reinstall the environment.")
   }
   next.delete()
   bin.listFiles()?.forEach{file->
@@ -186,17 +191,17 @@ internal class OmpBinary(private val root:File){
 
  fun install(release:OmpRelease,progress:(Int)->Unit,withAsset:((InputStream)->Unit)->Unit=release::withAsset,probe:(String)->String){
   val current=recover()
-  check(release.newerThan(current)){"Эта версия OMP не новее установленной."}
+  check(release.newerThan(current)){bi("Эта версия OMP не новее установленной.","This OMP version is no newer than the installed version.")}
   val required=release.size+64L*1024*1024
-  check(bin.usableSpace>=required){"Для обновления нужно ${(required+999999)/1000000} МБ свободного места."}
+  check(bin.usableSpace>=required){bi("Для обновления нужно ${(required+999999)/1000000} МБ свободного места.","Update requires ${(required+999999)/1000000} MB of free space.")}
   val target=File(bin,PREFIX+release.version)
-  check(target.createNewFile()){"Не удалось подготовить файл обновления."}
+  check(target.createNewFile()){bi("Не удалось подготовить файл обновления.","Could not prepare the update file.")}
   var activated=false
   try{
    withAsset{input->release.save(input,target,progress)}
-   check(target.setExecutable(true,true)){"Не удалось назначить права на запуск OMP."}
+   check(target.setExecutable(true,true)){bi("Не удалось назначить права на запуск OMP.","Could not set execute permission for OMP.")}
    Files.createSymbolicLink(next.toPath(),target.toPath().fileName)
-   check(probe("/usr/local/bin/${next.name}").trim()=="omp/${release.version}"){"Запущенная сборка сообщила другую версию OMP."}
+   check(probe("/usr/local/bin/${next.name}").trim()=="omp/${release.version}"){bi("Запущенная сборка сообщила другую версию OMP.","The running build reported a different OMP version.")}
    Files.move(next.toPath(),live.toPath(),ATOMIC_MOVE,REPLACE_EXISTING)
    activated=true
   }finally{

@@ -39,8 +39,8 @@ import java.io.IOException
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-private const val PDF_UNAVAILABLE="Файл недоступен. Проверьте, что он остался в проекте."
-private const val PDF_INVALID="Не удалось открыть PDF. Проверьте файл или добавьте другую копию."
+private val PDF_UNAVAILABLE get()=bi("Файл недоступен. Проверьте, что он остался в проекте.","File unavailable. Check that it is still in the project.")
+private val PDF_INVALID get()=bi("Не удалось открыть PDF. Проверьте файл или добавьте другую копию.","Could not open this PDF. Check the file or add another copy.")
 private const val PDF_MAX_ZOOM=6f
 private class PdfFrame(val index:Int,val image:ImageBitmap?)
 
@@ -107,7 +107,7 @@ private suspend fun renderPdfPage(pdf:PdfRenderer,index:Int):ImageBitmap?{
    }
   }catch(_:FileNotFoundException){failure=PDF_UNAVAILABLE}
   catch(_:ErrnoException){failure=PDF_UNAVAILABLE}
-  catch(_:SecurityException){failure="PDF защищён. Добавьте копию без пароля и ограничений на просмотр."}
+  catch(_:SecurityException){failure=bi("PDF защищён. Добавьте копию без пароля и ограничений на просмотр.","This PDF is protected. Add a copy without a password or viewing restrictions.")}
   catch(_:IOException){failure=PDF_INVALID}
   catch(_:IllegalArgumentException){failure=PDF_INVALID}
  }
@@ -117,11 +117,11 @@ private suspend fun renderPdfPage(pdf:PdfRenderer,index:Int):ImageBitmap?{
  Column(modifier){
   Box(Modifier.fillMaxWidth().weight(1f).background(Surface2).clipToBounds().onSizeChanged{area=it},contentAlignment=Alignment.Center){
    when{
-    view!=null->PageCanvas(view,"Страница ${index+1}")
-    failure!=null||current!=null->Text(failure?:"Не удалось показать страницу ${index+1}. Проверьте PDF.",
+    view!=null->PageCanvas(view,bi("Страница ${index+1}","Page ${index+1}"))
+    failure!=null||current!=null->Text(failure?:bi("Не удалось показать страницу ${index+1}. Проверьте PDF.","Could not display page ${index+1}. Check the PDF."),
      Modifier.verticalScroll(rememberScrollState()).padding(16.dp).semantics{liveRegion=LiveRegionMode.Polite},
      style=MaterialTheme.typography.bodyMedium,color=Ink,textAlign=TextAlign.Center)
-    else->CircularProgressIndicator(Modifier.size(28.dp).semantics{contentDescription="Загрузка страницы"},color=Sky,strokeWidth=2.dp)
+    else->CircularProgressIndicator(Modifier.size(28.dp).semantics{contentDescription=bi("Загрузка страницы","Loading page")},color=Sky,strokeWidth=2.dp)
    }
   }
   if(total>0&&failure==null)PdfControls(index,total,view){index=it}
@@ -160,8 +160,8 @@ private class PdfViewport(val image:ImageBitmap,area:IntSize){
 @Composable private fun PageCanvas(view:PdfViewport,label:String){
  Canvas(Modifier.fillMaxSize().semantics{
   contentDescription=label
-  stateDescription="Масштаб ${(view.zoom*100).roundToInt()} %"
-  onClick(if(view.zoom>1f)"Сбросить масштаб" else "Увеличить страницу"){view.toggle();true}
+  stateDescription=bi("Масштаб ${(view.zoom*100).roundToInt()} %","Zoom ${(view.zoom*100).roundToInt()}%")
+  onClick(if(view.zoom>1f)bi("Сбросить масштаб","Reset zoom") else bi("Увеличить страницу","Enlarge page")){view.toggle();true}
   scrollBy{x,y->
    val before=view.offset
    view.move(view.zoom,pan=Offset(-x,-y))
@@ -185,18 +185,18 @@ private class PdfViewport(val image:ImageBitmap,area:IntSize){
 @Composable private fun PdfControls(index:Int,total:Int,view:PdfViewport?,select:(Int)->Unit){
  val style=MaterialTheme.typography.labelLarge
  val measurer=rememberTextMeasurer()
- val label=with(LocalDensity.current){maxOf(48.dp,measurer.measure("$total из $total",style,softWrap=false).size.width.toDp()+4.dp)}
+ val label=with(LocalDensity.current){maxOf(48.dp,measurer.measure(bi("$total из $total","$total of $total"),style,softWrap=false).size.width.toDp()+4.dp)}
  BoxWithConstraints(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
   val showZoom=maxWidth>=label+240.dp
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-   PdfButton(R.drawable.ic_arrow_left,"Предыдущая страница",index>0){select(index-1)}
-   Text("${index+1} из $total",Modifier.weight(1f,fill=false).widthIn(min=label).semantics{liveRegion=LiveRegionMode.Polite},
+   PdfButton(R.drawable.ic_arrow_left,bi("Предыдущая страница","Previous page"),index>0){select(index-1)}
+   Text(bi("${index+1} из $total","${index+1} of $total"),Modifier.weight(1f,fill=false).widthIn(min=label).semantics{liveRegion=LiveRegionMode.Polite},
     style=style,color=Ink,textAlign=TextAlign.Center)
-   PdfButton(R.drawable.ic_arrow_right,"Следующая страница",index<total-1){select(index+1)}
+   PdfButton(R.drawable.ic_arrow_right,bi("Следующая страница","Next page"),index<total-1){select(index+1)}
    if(showZoom){
     Spacer(Modifier.width(8.dp))
-    PdfButton(R.drawable.ic_minus,"Уменьшить масштаб",view!=null&&view.zoom>1f){view?.move(view.zoom/1.5f)}
-    PdfButton(R.drawable.ic_plus,"Увеличить масштаб",view!=null&&view.zoom<PDF_MAX_ZOOM){view?.move(view.zoom*1.5f)}
+    PdfButton(R.drawable.ic_minus,bi("Уменьшить масштаб","Zoom out"),view!=null&&view.zoom>1f){view?.move(view.zoom/1.5f)}
+    PdfButton(R.drawable.ic_plus,bi("Увеличить масштаб","Zoom in"),view!=null&&view.zoom<PDF_MAX_ZOOM){view?.move(view.zoom*1.5f)}
    }
   }
  }

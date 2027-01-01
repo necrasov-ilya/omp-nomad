@@ -13,7 +13,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
-assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
+assets=Path(__file__).resolve().parents[1]/'app/build/smoke'
 
 def unpack(root):
     sha=hashlib.sha256()

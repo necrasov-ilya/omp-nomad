@@ -105,10 +105,10 @@ private class Grid(val rows:List<List<String>>,width:Dp,scale:Float,val markdown
    SelectionContainer{Column{repeat(minOf(7,rows.size)){grid.RowAt(it,true)}}}
   }
   TextButton(onClick=touch{full=true},modifier=Modifier.fillMaxWidth()){
-   Text(if(rows.size>7)"Все строки (${rows.size-1})" else "Развернуть таблицу",color=Sky)
+   Text(if(rows.size>7)bi("Все строки (${rows.size-1})","All rows (${rows.size-1})") else bi("Развернуть таблицу","Expand table"),color=Sky)
   }
  }
- if(full)ReaderWindow("Таблица",{full=false}){BookView(remember(rows){listOf(DocBlock.Table(rows))},markdown=true)}
+ if(full)ReaderWindow(bi("Таблица","Table"),{full=false}){BookView(remember(rows){listOf(DocBlock.Table(rows))},markdown=true)}
 }
 
 @Composable internal fun SourceText(text:String,mono:Boolean){

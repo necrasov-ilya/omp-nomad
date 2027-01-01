@@ -2,6 +2,7 @@ package dev.nksv.omp
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -19,11 +20,90 @@ import org.robolectric.annotation.LooperMode
 import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35], qualifiers="w392dp-h860dp-420dpi")
+@Config(sdk=[35], qualifiers="ru-rRU-w392dp-h860dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ConversationTest{
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+
+ @Test fun incomingPacketsShareHistoryAndLeavePreviousSnapshotsUnchanged(){
+  val original=ThreadData(lines=List(250){Line("user","Сообщение $it")}+Line("agent"))
+  val first=original.withReply(original.lines.last().copy(body="Один"))
+  val history=(first.lines as ReplyLines).history
+  var chat=first
+  repeat(100){i->
+   chat=chat.withReply(chat.lines.last().copy(body="Ответ $i"))
+   check((chat.lines as ReplyLines).history===history)
+  }
+  check(original.lines.last().body.isEmpty()&&first.lines.last().body=="Один")
+  check(chat.lines==history+chat.lines.last())
+  check(chat.lines.hashCode()==chat.lines.toList().hashCode())
+  check(ThreadData.read(chat.asJson()).lines==chat.lines)
+ }
+
+ @Test fun movingThroughFinishedHistoryDoesNotTriggerMoreScrolling(){
+  val vm=Pocket(ui.activity)
+  val lines=List(35){Line("user","Сообщение $it")}
+  vm.active=ThreadData(lines=lines)
+  ui.setContent{PocketTheme(vm.appearance){
+   Conversation(vm,Modifier.height(420.dp),null){Spacer(Modifier.height(72.dp))}
+  }}
+  // Accessibility scrolls and list restoration need not dispatch a drag gesture.
+  ui.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+  ui.mainClock.advanceTimeBy(1200)
+  ui.onNodeWithText("Сообщение 2").assertIsDisplayed()
+ }
+
+ @Test fun aStreamingReplyLeavesTheToolbarAndInputAlone(){
+  val vm=Pocket(ui.activity)
+  val reply=Line("agent","Ответ")
+  vm.active=ThreadData(lines=listOf(Line("user","Запрос"),reply),running=true)
+  vm.runs[vm.active.id]=LiveRun(vm.active,1)
+  var chrome=0
+  var input=0
+  ui.setContent{PocketTheme(vm.appearance){
+   val turn=rememberNewTurn(vm)
+   val id=vm.activeId
+   val busy=vm.activeBusy
+   val project=vm.project
+   SideEffect{check(id==vm.active.id&&busy&&project==null);chrome++}
+   Conversation(vm,Modifier.height(420.dp),turn){
+    val local=!vm.activeRemote&&vm.collab.current==null
+    val run=vm.activeRun
+    SideEffect{check(local&&run!=null);input++}
+    Spacer(Modifier.height(72.dp))
+   }
+  }}
+  ui.waitForIdle()
+  val before=chrome to input
+  repeat(12){i->ui.runOnIdle{vm.active=vm.active.withReply(reply.copy(body="Ответ $i"))}}
+  ui.onNodeWithText("Ответ 11").assertIsDisplayed()
+  check(before==chrome to input){"Unrelated compositions $before -> $chrome, $input"}
+ }
+
+ @Test fun readingPositionSurvivesTabsAndBackgroundReplyCompletion(){
+  val vm=Pocket(ui.activity)
+  val reply=Line("agent","Содержимое\n".repeat(90))
+  vm.active=ThreadData(lines=listOf(Line("user","Запрос"),reply),running=true)
+  vm.runs[vm.active.id]=LiveRun(vm.active,1)
+  ui.setContent{PocketTheme(vm.appearance){
+   PocketScaffold(vm,true,{}){_,tab,_,_->
+    if(tab==Tabs.Chat)Conversation(vm,Modifier.fillMaxSize(),null){Spacer(Modifier.height(72.dp))}
+   }
+  }}
+  ui.onNode(hasScrollToIndexAction()).performTouchInput{swipeDown()}
+  val text=ui.onNodeWithText("Содержимое",substring=true)
+  val top=text.getUnclippedBoundsInRoot().top
+  ui.runOnIdle{vm.tab=Tabs.Settings}
+  ui.waitForIdle()
+  ui.runOnIdle{
+   vm.active=vm.active.withReply(reply.copy(body=reply.body+"Завершено\n".repeat(20)))
+   vm.runs.clear()
+   vm.tab=Tabs.Chat
+  }
+  ui.onNodeWithContentDescription("В конец").assertIsDisplayed()
+  check(abs((text.getUnclippedBoundsInRoot().top-top).value)<1f)
+ }
 
  @Test fun unfoldingLongJournalKeepsItsHeaderVisible(){
   val vm=Pocket(ui.activity)
@@ -34,7 +114,7 @@ class ConversationTest{
     Conversation(vm,Modifier.height(580.dp),rememberNewTurn(vm)){Spacer(Modifier.height(86.dp))}
    }
   }
-  val pill=ui.onNodeWithText("Ход решения")
+  val pill=ui.onNodeWithContentDescription("Ход решения")
   val start=pill.getUnclippedBoundsInRoot().top
   pill.performClick()
   ui.waitForIdle()

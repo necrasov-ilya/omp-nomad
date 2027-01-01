@@ -8,5 +8,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = 'OmpPocket'
+rootProject.name = 'OmpBivak'
 include ':app'

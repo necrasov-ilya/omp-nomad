@@ -1,6 +1,7 @@
 package dev.nksv.omp
 
 import androidx.compose.animation.core.*
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -74,7 +75,7 @@ internal object ThinkingPixels {
  fun sweep(ms:Long)=((ms+500L)%2000L-500L)*.000955f-.02f
 }
 
-@Composable internal fun RowScope.ThinkingLabel(running:Boolean,tool:Boolean,face:Color){
+@Composable internal fun RowScope.ThinkingLabel(running:Boolean,tool:Boolean,face:Color,label:String=bi("Ход решения","Activity")){
  val animate=running&&LocalLook.current.motion==Motion.FULL
  val frame=remember{mutableLongStateOf(0L)}
  var visible by remember{mutableStateOf(false)}
@@ -143,6 +144,7 @@ internal object ThinkingPixels {
    if(software)canvas.restore()
   }
  }
- Text("Ход решения",Modifier.weight(1f,false).then(gleam),color=when{animate->Quiet;running->peak;else->Ink},
-  fontSize=14.sp,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+ if(label.isNotEmpty())Crossfade(label,Modifier.weight(1f,false).then(gleam),animationSpec=if(animate)tween(190) else snap(),label="status"){
+  Text(it,color=when{animate->Quiet;running->peak;else->Ink},fontSize=13.sp,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+ }
 }

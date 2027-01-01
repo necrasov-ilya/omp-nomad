@@ -38,9 +38,9 @@ import kotlin.math.*
 @Composable private fun pressScale(pressed:Boolean)=animateFloatAsState(
  if(pressed).86f else 1f,if(LocalMotion.current)spring(.78f,1050f) else snap(),label="press")
 
-internal data class SendChoice(val mode:Delivery=Delivery.Steer,val effort:String?=null,val orchestration:Boolean=false){
+internal data class SendChoice(val mode:Delivery=Delivery.Steer,val effort:String?=null,val orchestration:Boolean=false,val destination:Boolean=false){
  val intelligence get()=effort!=null||orchestration
- val label get()=if(orchestration)"Orchestration" else effort?.let{levels.getValue(it)}?:mode.label
+ val label get()=if(destination)bi("Отправить в…","Send to…") else if(orchestration)"Orchestration" else effort?.let{levels.getValue(it)}?:mode.label
 }
 
 internal fun sendChoices(running:Boolean,model:Model?):List<SendChoice>{
@@ -52,11 +52,11 @@ internal fun sendChoices(running:Boolean,model:Model?):List<SendChoice>{
 
 internal val Pocket.orchestrationIssue:String?
  get()=when{
-  !editing->"Включите «Изменения и команды»"
-  !advancedTools->"Включите «Субагенты и JavaScript»"
-  !features.prefs.magic->"Включите магические слова"
-  MagicWord.Delegate.key in features.prefs.disabled->"Включите orchestrate в магических словах"
-  MagicWord.Deep.key in features.prefs.disabled->"Включите ultrathink в магических словах"
+  !editing->bi("Включите «Изменения и команды»","Enable “Edits and commands”")
+  !advancedTools->bi("Включите «Субагенты и JavaScript»","Enable “Subagents and JavaScript”")
+  !features.prefs.magic->bi("Включите магические слова","Enable magic words")
+  MagicWord.Delegate.key in features.prefs.disabled->bi("Включите orchestrate в магических словах","Enable orchestrate under Magic words")
+  MagicWord.Deep.key in features.prefs.disabled->bi("Включите ultrathink в магических словах","Enable ultrathink under Magic words")
   else->null
  }
 
@@ -85,7 +85,7 @@ internal fun deliveryAt(x:Float,up:Float):Delivery?=when{
 // reachable above an open keyboard; the origin is always the cancel target.
 internal class SendMenu(val anchor:Offset,roomDp:Float,val choices:List<SendChoice>){
  val intelligence=choices[0].intelligence
- val title=if(intelligence)"Интеллект" else "Отправка"
+ val title=if(intelligence)bi("Интеллект","Intelligence") else bi("Отправка","Send")
  val showTitle=intelligence&&roomDp>=42+32*(choices.size+.5f)
  private val room=roomDp-if(showTitle)42f else 2f
  private val firstLift:Float=minOf(if(intelligence)50f else 56f,room/(choices.size+.5f)).coerceAtLeast(32f)
@@ -96,7 +96,7 @@ internal class SendMenu(val anchor:Offset,roomDp:Float,val choices:List<SendChoi
  fun hit(x:Float,up:Float):Int{
   if(x !in -210f..54f||up<maxOf(24f,firstLift-pitch*.5f))return -1
   val shift=(up-firstLift)/pitch
-  if(!intelligence)return deliveryAt(x,56f*(1+shift))?.ordinal?:-1
+  if(!intelligence&&choices.none{it.destination})return deliveryAt(x,56f*(1+shift))?.ordinal?:-1
   return shift.roundToInt().takeIf{it in choices.indices}?:-1
  }
 }
@@ -112,11 +112,23 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
 @Composable internal fun SendButton(run:LiveRun?,vm:Pocket?=null,submit:(Delivery)->Unit){
  val picker=LocalSendPicker.current
  val model=vm?.current?.takeIf{it.source in vm.accounts}
- val options=remember(run,model){sendChoices(run!=null,model)}
+ val remote=vm?.collab?.current
+ val canForward=vm!=null&&!vm.composingInProject&&vm.collab.showInChat&&vm.attachments.isEmpty()&&
+  vm.collab.all.any{it!==remote&&it.writable}
+ var targeting by remember(vm?.active?.id){mutableStateOf(false)}
+ if(targeting&&vm!=null)RemoteSendSheet(vm){targeting=false}
+ val options=remember(run,model,remote,remote?.running,canForward){
+  val normal=sendChoices(run!=null||remote?.running==true,model.takeIf{remote==null})
+  if(canForward)normal+SendChoice(destination=true) else normal
+ }
  val pulse=rememberPulse()
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  val send by rememberUpdatedState<(SendChoice)->Unit>{choice->
   if(vm!=null&&(vm.activeRun!==run||vm.sheet!=PocketSheet.None))return@rememberUpdatedState
+  if(choice.destination){
+   if(canForward){targeting=true;pulse(Pulse.Open)}
+   return@rememberUpdatedState
+  }
   if(choice.intelligence&&(vm==null||model==null||!vm.chooseReasoning(model,choice))){
    pulse(Pulse.Cancel)
    return@rememberUpdatedState
@@ -176,8 +188,8 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
    role=Role.Button
    contentDescription=label
    onClick(if(run==null)label else Delivery.Steer.label){send(SendChoice());true}
-   customActions=options.filter{it.mode!=Delivery.Steer||it.intelligence}.map{
-    val action=if(it.intelligence)"Отправить · "+it.label else it.label
+   customActions=options.filter{it.mode!=Delivery.Steer||it.intelligence||it.destination}.map{
+    val action=if(it.intelligence)bi("Отправить · ","Send · ")+it.label else it.label
     CustomAccessibilityAction(action){send(it);true}
    }
   }.onKeyEvent{
@@ -210,7 +222,7 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
   val top=with(LocalDensity.current){at.y.toDp()}-menu.lift(menu.choices.lastIndex).dp
   if(menu.showTitle){
    val orchestration=menu.choices.getOrNull(picker.selected)?.orchestration==true
-   Text(if(orchestration)"Расходует лимит быстрее" else menu.title,Modifier.align(Alignment.TopCenter).offset(y=top-rail/2-36.dp),
+   Text(if(orchestration)bi("Расходует лимит быстрее","Uses your allowance faster") else menu.title,Modifier.align(Alignment.TopCenter).offset(y=top-rail/2-36.dp),
     color=if(orchestration)Muted else ink,fontWeight=Medium,fontSize=if(orchestration)14.sp else 17.sp,maxLines=1)
   }
   Canvas(Modifier.matchParentSize()){
@@ -222,7 +234,7 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
    drawLine(ink,at-Offset(r,r),at+Offset(r,r),1.7.dp.toPx(),StrokeCap.Round)
    drawLine(ink,at-Offset(-r,r),at+Offset(-r,r),1.7.dp.toPx(),StrokeCap.Round)
   }
-  fun caption(choice:SendChoice)=if(choice.orchestration&&!menu.showTitle)"Orchestration · ↑ расход" else choice.label
+  fun caption(choice:SendChoice)=if(choice.orchestration&&!menu.showTitle)bi("Orchestration · ↑ расход","Orchestration · ↑ usage") else choice.label
   if(condensed){
    val current=menu.choices.getOrNull(picker.selected)?.let(::caption)?:menu.title
    Text(current,Modifier.align(Alignment.CenterStart).width((width-rail-12.dp).coerceAtLeast(1.dp))

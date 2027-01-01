@@ -1,4 +1,4 @@
-"""Fetch pinned 64-bit Android and Linux components for Pocket's OMP1 reader."""
+"""Prepare native launchers, optional compressed release assets or a developer smoke image."""
 import argparse
 import gzip
 import hashlib
@@ -130,6 +130,42 @@ def pack_image(output, rootfs, packages, omp):
             shutil.copyfileobj(f, stream, 1024 * 1024)
 
 
+def prepare_native(abi, offline):
+    import termux
+    x64 = abi == 'x86_64'
+    files = termux.PACKAGES if x64 else {
+        name: (f'{NATIVE}/{name}', digest) for name, digest in LIBRARIES.items()}
+    inputs = fetch_all(files, offline)
+    native = MAIN / 'jniLibs' / abi
+    native.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=MAIN) as temp:
+        if x64:
+            termux.extract(inputs, Path(temp))
+        for name in LIBRARIES:
+            library = Path(temp) / name
+            if not x64:
+                shutil.copyfile(inputs[name], library)
+            library.replace(native / name)
+
+
+def release_asset(abi, offline):
+    pin = RUNTIME['omp']
+    name = 'omp-linux-musl-x64' if abi == 'x86_64' else 'omp-linux-musl-arm64'
+    url = f"https://github.com/{pin['repo']}/releases/download/v{pin['version']}/{name}"
+    binary = fetch(name, url, pin['sha256'][abi], offline)
+    if binary.stat().st_size != pin['bytes'][abi]:
+        raise SystemExit(f'Incorrect size pin for {name}')
+    dest = PROJECT / 'app/build/runtime-assets'
+    dest.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=dest) as temp:
+        packed = Path(temp) / (name + '.gz')
+        with packed.open('wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb',
+                           mtime=0, compresslevel=6) as out, binary.open('rb') as src:
+            shutil.copyfileobj(src, out, 1024 * 1024)
+        packed.replace(dest / packed.name)
+    print(f'{name}.gz · {sha256(dest / packed.name)}')
+
+
 def prepare_runtime(abi, offline):
     x64 = abi == 'x86_64'
     arch = 'x86_64' if x64 else 'aarch64'
@@ -146,30 +182,17 @@ def prepare_runtime(abi, offline):
         name = f"{entry['P']}-{entry['V']}.apk"
         packages[name] = (f'{ALPINE}/main/{arch}/{name}', entry['sha256_x86_64' if x64 else 'sha256'])
     files.update(packages)
-    if x64:
-        import termux
-        files.update(termux.PACKAGES)
-    else:
-        files.update({name: (f'{NATIVE}/{name}', digest) for name, digest in LIBRARIES.items()})
     inputs = fetch_all(files, offline)
 
     suffix = '-x86_64' if x64 else ''
-    assets = MAIN / 'assets'
-    native = MAIN / 'jniLibs' / abi
-    native.mkdir(parents=True, exist_ok=True)
+    assets = PROJECT / 'app/build/smoke'
+    assets.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=MAIN) as temp:
         image = Path(temp) / f'alpine{suffix}.opm'
         checksum = Path(temp) / f'image{suffix}.sha256'
         pack_image(image, inputs[rootfs], (inputs[name] for name in packages), inputs[binary])
         digest = sha256(image)
         checksum.write_bytes((digest + '\n').encode())
-        if x64:
-            termux.extract(inputs, Path(temp))
-        for name in LIBRARIES:
-            library = Path(temp) / name
-            if not x64:
-                shutil.copyfile(inputs[name], library)
-            library.replace(native / name)
         image.replace(assets / image.name)
         checksum.replace(assets / checksum.name)
         print(f'{image.name} SHA-256 {digest}')
@@ -179,10 +202,17 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--offline', action='store_true', help='Use verified cached files only',
                         default=os.environ.get('OMP_POCKET_OFFLINE') == 'true')
-    parser.add_argument('--sources', action='store_true', help='Only prepare source archives for distribution')
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--native', action='store_true', help='Only prepare Android launchers')
+    action.add_argument('--release-assets', action='store_true', help='Pack optional OMP release mirror')
+    action.add_argument('--sources', action='store_true', help='Only prepare source archives for distribution')
     parser.add_argument('--abi', choices=['arm64-v8a', 'x86_64'], default='arm64-v8a')
     args = parser.parse_args()
-    if args.sources:
+    if args.native:
+        prepare_native(args.abi, args.offline)
+    elif args.release_assets:
+        release_asset(args.abi, args.offline)
+    elif args.sources:
         import termux
         archives = fetch_all({**SOURCES, **termux.SOURCES}, args.offline)
         dest = PROJECT / 'third-party'

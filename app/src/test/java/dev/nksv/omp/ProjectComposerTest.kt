@@ -16,7 +16,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w392dp-h860dp-420dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w392dp-h860dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ProjectComposerTest{
@@ -78,7 +78,7 @@ class ProjectComposerTest{
   val old=vm.active.id
   ui.onNodeWithText("Источники").performClick()
   ui.onNodeWithContentDescription("Действия проекта").performClick()
-  listOf("Открепить проект","Редактировать проект","Редактировать инструкции",
+  listOf("Закрепить проект","Редактировать проект","Редактировать инструкции",
    "Добавить на главный экран","Удалить проект").forEach{ui.onNodeWithText(it).assertIsDisplayed()}
   ui.onNodeWithText("Новый чат в проекте").performClick()
   ui.onNode(hasSetTextAction()).assertIsFocused()
@@ -152,7 +152,9 @@ class ProjectComposerTest{
   val dock=ui.onNodeWithContentDescription("Чат")
   dock.performTouchInput{down(center);moveTo(center.copy(x=center.x+width*2f))}
   ui.mainClock.advanceTimeBy(600)
-  check(colors(corner=true).second==ground)
+  // Both layers recede together. The toolbar must remain visible even
+  // with the pointer two tabs away instead of fading to a blank screen.
+  check(colors(corner=true)==(panel to ground))
   dock.performTouchInput{up()}
   ui.onNodeWithContentDescription("Провайдеры").assertIsSelected()
  }
@@ -170,9 +172,9 @@ class ProjectComposerTest{
     .getUnclippedBoundsInRoot()
    check(button.top==menu.top)
    val first=when(tab){
-    Tabs.Projects->ui.onNodeWithText("Все")
+    Tabs.Projects->{ui.onNodeWithText("Все").assertDoesNotExist();ui.onNodeWithText("Закреплённые").assertDoesNotExist();ui.onNode(hasSetTextAction())}
     Tabs.Providers->ui.onNode(hasSetTextAction())
-    Tabs.Settings->ui.onNodeWithText("Среда OMP")
+    Tabs.Settings->ui.onNodeWithText("Среда OMP",substring=true)
     else->continue
    }
    check(first.getUnclippedBoundsInRoot().top-menu.bottom>=18.dp){"Crowded header on $tab"}

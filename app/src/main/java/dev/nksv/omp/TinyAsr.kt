@@ -1,6 +1,7 @@
 package dev.nksv.omp
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -8,17 +9,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.EOFException
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
-import java.net.URL
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
 import java.util.function.Consumer
 import java.util.zip.GZIPInputStream
-import javax.net.ssl.HttpsURLConnection
+import java.util.zip.ZipException
 
 // SHA-256 and length refer to the uncompressed files consumed by the native library.
 internal data class TinyAsrFile(val name:String, val packed:Int, val bytes:Int, val sha256:String, val url:String = "")
@@ -37,7 +37,7 @@ internal class TinyAsrError(val messageId:Int, val status:Int = 0, cause:Throwab
 internal class TinyAsr(
     private val dir:File,
     private val files:List<TinyAsrFile> = models,
-    private val download:(TinyAsrFile, (InputStream) -> Unit) -> Unit = ::fetchModel
+    private val download:TinyAsrDownload = TinyAsrDownload()
 ) {
     constructor(context:Context):this(File(context.noBackupFilesDir, "tinyasr"))
 
@@ -49,11 +49,12 @@ internal class TinyAsr(
     }
 
     private val staging = File(dir.parentFile, "${dir.name}.part")
+    private fun archive(file:TinyAsrFile) = File(staging, "${file.name}.${file.sha256}.gz")
 
-    // 0.1.7 stored the stock model with exactly the same decompressed length.
-    // Keep it until both replacement files have passed verification.
-    fun legacyPack():Boolean = Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS) &&
-        Files.isRegularFile(File(dir, "en-ru-uk.tzf").toPath(), NOFOLLOW_LINKS)
+    fun hasPartial():Boolean = Files.isDirectory(staging.toPath(), NOFOLLOW_LINKS) && files.any {
+        val part = archive(it)
+        Files.isRegularFile(part.toPath(), NOFOLLOW_LINKS) && part.length() in 1..it.packed.toLong()
+    }
 
     fun installed():Boolean = Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS) && files.all {
         val path = File(dir, it.name)
@@ -68,36 +69,60 @@ internal class TinyAsr(
                 progress(100)
                 return@withLock
             }
-            erase(staging)
-            if (!staging.mkdirs()) throw TinyAsrError(R.string.asr_storage)
+            // Keep packed partials separate from decoded files. Only a fully
+            // verified pair is moved into the directory used by native code.
+            if (!Files.isDirectory(staging.toPath(), NOFOLLOW_LINKS)) {
+                erase(staging)
+                if (!staging.mkdirs()) throw TinyAsrError(R.string.asr_storage)
+            }
+            val ready = File(staging, "ready")
+            erase(ready)
+            if (!ready.mkdir()) throw TinyAsrError(R.string.asr_storage)
             try {
-                val total = files.sumOf { it.bytes.toLong() }
-                var written = 0L
+                val total = files.sumOf { it.packed.toLong() }
+                var completed = 0L
                 var previous = 0
                 progress(0)
                 for (file in files) {
                     ensureActive()
-                    download(file) { input ->
-                        file.unpack(input, File(staging, file.name)) { n ->
-                            ensureActive()
-                            written += n
-                            val percent = (written * 100 / total).toInt().coerceAtMost(99)
-                            if (percent > previous) {
-                                previous = percent
-                                progress(percent)
-                            }
+                    val part = archive(file)
+                    download.fetch(file, part) { received ->
+                        ensureActive()
+                        val percent = ((completed + received) * 100 / total).toInt().coerceAtMost(99)
+                        if (percent > previous) {
+                            previous = percent
+                            progress(percent)
                         }
                     }
+                    modelStorage {
+                        try {
+                            part.inputStream().use { input ->
+                                file.unpack(input, File(ready, file.name)) { ensureActive() }
+                            }
+                        } catch (_:EOFException) {
+                            throw TinyAsrError(R.string.asr_invalid)
+                        } catch (e:ZipException) {
+                            throw TinyAsrError(R.string.asr_invalid, cause = e)
+                        }
+                    }
+                    completed += file.packed
                 }
                 ensureActive()
-                erase(dir)
-                Files.move(staging.toPath(), dir.toPath(), ATOMIC_MOVE)
-                progress(100)
-            } catch (e:IOException) {
-                ensureActive()
-                throw TinyAsrError(R.string.voice_download_error, cause = e)
-            } finally {
+                modelStorage {
+                    erase(dir)
+                    Files.move(ready.toPath(), dir.toPath(), ATOMIC_MOVE)
+                }
                 erase(staging)
+                progress(100)
+            } catch (e:CancellationException) {
+                erase(staging)
+                throw e
+            } catch (e:TinyAsrError) {
+                if (e.messageId == R.string.asr_invalid) erase(staging)
+                throw e
+            } finally {
+                erase(ready)
+                staging.delete() // Remove only when empty, keep partials on interruption.
             }
         }
     }
@@ -184,7 +209,7 @@ internal fun appendWords(out:StringBuilder, words:JSONArray) {
     }
 }
 
-private fun TinyAsrFile.unpack(input:InputStream, dest:File, count:(Int) -> Unit) {
+private fun TinyAsrFile.unpack(input:InputStream, dest:File, checkActive:() -> Unit) {
     val digest = MessageDigest.getInstance("SHA-256")
     var written = 0
     GZIPInputStream(input, 65536).use { decoded ->
@@ -197,46 +222,11 @@ private fun TinyAsrFile.unpack(input:InputStream, dest:File, count:(Int) -> Unit
                 if (written > bytes) throw TinyAsrError(R.string.asr_invalid)
                 digest.update(buffer, 0, n)
                 out.write(buffer, 0, n)
-                count(n)
+                checkActive()
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             if (written != bytes || hash != sha256) throw TinyAsrError(R.string.asr_invalid)
             out.fd.sync()
         }
     }
-}
-
-internal fun modelUrl(url:URL):URL {
-    val host = url.host.lowercase()
-    val trusted = url.protocol == "https" && url.userInfo == null && url.port in listOf(-1, 443) &&
-        (host == "huggingface.co" || host.endsWith(".huggingface.co") || host.endsWith(".hf.co"))
-    if (!trusted) throw TinyAsrError(R.string.asr_host)
-    return url
-}
-
-private fun fetchModel(file:TinyAsrFile, read:(InputStream) -> Unit) {
-    var url = URL(file.url)
-    repeat(5) {
-        val connection = modelUrl(url).openConnection() as HttpsURLConnection
-        try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 15000
-            connection.readTimeout = 20000
-            connection.setRequestProperty("Accept-Encoding", "identity")
-            when (val status = connection.responseCode) {
-                301, 302, 303, 307, 308 -> url = URL(url, connection.getHeaderField("Location")
-                    ?: throw TinyAsrError(R.string.asr_host))
-                200 -> {
-                    val length = connection.contentLengthLong
-                    if (length != -1L && length != file.packed.toLong()) throw TinyAsrError(R.string.asr_invalid)
-                    connection.inputStream.use(read)
-                    return
-                }
-                else -> throw TinyAsrError(R.string.asr_http, status)
-            }
-        } finally {
-            connection.disconnect()
-        }
-    }
-    throw TinyAsrError(R.string.asr_host)
 }
