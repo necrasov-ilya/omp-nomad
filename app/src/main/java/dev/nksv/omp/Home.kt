@@ -105,6 +105,7 @@ import kotlin.math.*
    EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
+     panel==PocketPanel.Storage->StoragePanel(vm)
      panel==PocketPanel.Collab->CollabPanel(vm)
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)
@@ -139,7 +140,6 @@ import kotlin.math.*
   PocketSheet.Shortcuts->AgentShortcuts(vm)
   PocketSheet.ForgetMemory->Confirm(bi("Очистить память OMP?","Clear OMP memory?"),bi("Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","This removes Mnemopi entries for this folder. Existing messages and context stay intact."),bi("Очистить","Clear"),{vm.sheet=PocketSheet.None}){vm.clearMemory()}
   PocketSheet.Connection->CompositionLocalProvider(LocalCompactUi provides false){ConnectionSheet(vm)}
-  PocketSheet.Storage->StorageSheet(vm)
   PocketSheet.Runtime->RuntimeSheet(vm)
   PocketSheet.Add,PocketSheet.Menu->Unit // Positioned at the initiating button.
   PocketSheet.Voice,PocketSheet.Dictate->VoiceSheet(vm,systemVoice)
@@ -232,7 +232,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   listOf(
    listOfNotNull(
     Setting(bi("Среда OMP на телефоне обновление","OMP environment device update install")){RuntimeStatus(vm)},
-    Setting(bi("Хранилище кеш пакеты Storage cache","Storage cache packages")){Item(R.drawable.ic_hard_drive,bi("Хранилище","Storage")){vm.sheet=PocketSheet.Storage}},
+    Setting(bi("Хранилище кеш пакеты Storage cache","Storage cache packages")){Item(R.drawable.ic_hard_drive,bi("Хранилище","Storage")){vm.panel=PocketPanel.Storage}},
     Setting("Collab компьютер удалённо remote"){Item(R.drawable.ic_monitor_smartphone,"Collab"){vm.panel=PocketPanel.Collab}},
     Setting("Активные задачи parallel tasks"){Item(R.drawable.ic_activity,bi("Параллельные задачи","Parallel tasks"),extra=vm.runs.size.toString()){vm.sheet=PocketSheet.Runs}}
    ),

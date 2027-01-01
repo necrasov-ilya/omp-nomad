@@ -174,9 +174,9 @@ class IntroductionTest {
   start()
   ui.onNodeWithText("Storage").performClick()
   ui.waitForIdle()
-  ui.waitUntil(10000){ui.onAllNodesWithText("Available on device",substring=true).fetchSemanticsNodes().isNotEmpty()}
-  ui.onNodeWithText("Available on device",substring=true).assertIsDisplayed()
-  ui.runOnIdle{vm.sheet=PocketSheet.None}
+  ui.waitUntil(10000){ui.onAllNodesWithTag("storage-chart").fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithTag("storage-chart").assertIsDisplayed()
+  ui.runOnIdle{check(vm.panel==PocketPanel.Storage);ui.activity.onBackPressedDispatcher.onBackPressed()}
   ui.onNodeWithText("Collab").performClick()
   ui.onNodeWithText("Scan QR code").assertIsDisplayed()
   ui.onNodeWithText("Show in chats").assertIsDisplayed()

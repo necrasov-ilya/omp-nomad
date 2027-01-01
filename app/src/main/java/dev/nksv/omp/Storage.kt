@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit
 
 internal const val CacheMbKey="storage.limitMb"
 internal const val CacheDaysKey="storage.days"
+internal val cacheLimits=listOf(512,1024,2048,5120,10240,0)
+internal val cacheAges=listOf(3,7,14,30,0)
 
 private fun File.regularFiles(visit:(File,Long,Long)->Unit){
  // Walk without following symlinks, including symlinks to other app-owned data.
@@ -85,6 +87,13 @@ internal data class StorageInfo(
  val chats:List<StorageRow>,val files:List<StorageRow>,val packages:Map<String,Long>
 ){
  val total=groups.values.sum()
+ // These are disjoint slices. Detail screens still use the original categories.
+ val breakdown=groups.entries.groupBy{(group,_)->when(group){
+  StorageGroup.Sources,StorageGroup.Output->StorageGroup.Projects
+  StorageGroup.Tools->StorageGroup.System
+  else->group
+ }}.mapValues{(_,rows)->rows.sumOf{it.value}}.filterValues{it>0L}
+  .toList().sortedByDescending{it.second}.toMap()
 }
 
 // Installed sizes from apk's database (including transitive dependencies).
