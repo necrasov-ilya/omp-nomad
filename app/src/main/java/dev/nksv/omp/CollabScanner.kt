@@ -211,6 +211,7 @@ private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->U
    reader=frames
    val decoder=QrCodeDecoder()
    var last=0L
+   var lastTerminal=-420L
    val timeout=Runnable{finish(null)}
    main.postDelayed(timeout,8000)
    frames.setOnImageAvailableListener({source->
@@ -223,7 +224,10 @@ private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->U
       main.removeCallbacks(timeout)
       main.postDelayed(timeout,6000)
       val plane=frame.planes[0]
-      val text=decoder.camera(plane.buffer,frame.width,frame.height,plane.rowStride,plane.pixelStride)
+      // Keep autofocus and the ordinary QR path responsive on slower devices.
+      val tryTerminal=now-lastTerminal>=420
+      if(tryTerminal)lastTerminal=now
+      val text=decoder.camera(plane.buffer,frame.width,frame.height,plane.rowStride,plane.pixelStride,tryTerminal)
       if(text!=null)main.post{finish(text)}
      }
     }catch(_:Exception){main.post{finish(null)}}
