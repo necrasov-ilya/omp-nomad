@@ -3,7 +3,7 @@ package dev.nksv.omp
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.font.FontFamily
 
 internal enum class ThemeMode(val labelRu:String){
  SYSTEM("Авто"),LIGHT("Светлая"),DARK("Тёмная"),OLED("OLED"),SAVER("Эко")
@@ -32,15 +32,8 @@ internal enum class Glass(val labelRu:String){GLOSSY("Линза"),CLEAR("Про
 internal enum class Strength(val labelRu:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
 internal enum class Speed(val labelRu:String,val factor:Float){SLOW("Медленно",.5f),NORMAL("Обычно",1f),FAST("Быстро",2f)}
 internal enum class Motion(val labelRu:String){FULL("Полное"),CALM("Спокойное"),OFF("Без анимации")}
-@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private fun cormorant()=FontFamily(listOf(400,500,600,700).flatMap{weight->
- val w=FontWeight(weight)
- val settings=FontVariation.Settings(FontVariation.weight(weight))
- listOf(Font(R.font.cormorant,w,variationSettings=settings),
-  Font(R.font.cormorant_italic,w,FontStyle.Italic,variationSettings=settings))
-})
 internal enum class Lettering(val labelRu:String,val family:FontFamily){
- SYSTEM("Системный",FontFamily.Default),SERIF("С засечками",cormorant()),MONO("Моно",FontFamily.Monospace)
+ SYSTEM("Системный",FontFamily.Default),SERIF("С засечками",FontFamily.Serif),MONO("Моно",FontFamily.Monospace)
 }
 internal const val minScale=90
 internal const val maxScale=130
