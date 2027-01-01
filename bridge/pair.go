@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,7 +27,6 @@ type pairing struct {
 }
 
 func (p pairing) bytes() []byte { b, _ := json.Marshal(p); return b }
-func (p pairing) code() string  { return "bivak://pair/v1#" + encoding.EncodeToString(p.bytes()) }
 
 var dnsLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
@@ -65,7 +63,7 @@ func invalidLabel(r rune) bool {
 func (p pairing) valid() bool {
 	key, err := encoding.DecodeString(p.Key)
 	return err == nil && len(key) == 32 && encoding.EncodeToString(key) == p.Key &&
-		p.Version == 1 && validOrigin(p.URL) && len(p.code()) <= maxQRBytes &&
+		p.Version == 2 && validOrigin(p.URL) && len(p.bytes()) <= 480 &&
 		strings.TrimSpace(p.Name) != "" && len([]rune(p.Name)) <= 48 && strings.IndexFunc(p.Name, invalidLabel) < 0
 }
 
@@ -73,12 +71,9 @@ func privateFile(f os.FileInfo) bool {
 	return runtime.GOOS == "windows" || f.Mode().Perm()&0077 == 0
 }
 
-func pair(file, relay, name string) (pairing, error) {
-	var key [32]byte
-	rand.Read(key[:])
-	p := pairing{1, strings.TrimSuffix(strings.TrimSpace(relay), "/"), encoding.EncodeToString(key[:]), strings.TrimSpace(name)}
+func savePair(file string, p pairing) (pairing, error) {
 	if !p.valid() {
-		return pairing{}, errors.New("Use an HTTPS origin without a path and a short computer name.")
+		return pairing{}, errors.New("Invalid device or origin.")
 	}
 	dir := filepath.Dir(file)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -107,7 +102,7 @@ func pair(file, relay, name string) (pairing, error) {
 }
 
 func readPair(file string) (pairing, error) {
-	invalid := errors.New("No valid private pairing. Run bivak-bridge pair --relay https://host first.")
+	invalid := errors.New("No valid private pairing. Run bivak-bridge pair first.")
 	dir, err := os.Lstat(filepath.Dir(file))
 	if err != nil || !dir.IsDir() || !privateFile(dir) {
 		return pairing{}, invalid

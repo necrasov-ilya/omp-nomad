@@ -2,7 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
-	"encoding/json"
+
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,23 +14,18 @@ import (
 func TestPrivatePair(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "private", "pair")
 	for _, bad := range []string{"http://test.invalid", "https://u:test@test.invalid", "https://test.invalid/dir", "https://test.invalid?x", "https://test.invalid#x", "https://test.invalid:0", "https://test.invalid:", "https://test.invalid:65536", "https://bad_name.invalid"} {
-		if _, err := pair(file, bad, "Test"); err == nil {
+		if _, err := savePair(file, pairing{2, bad, testKey, "Test"}); err == nil {
 			t.Fatal("invalid origin")
 		}
 	}
-	p, err := pair(file, "https://test.invalid/", "Компьютер")
+	p, err := savePair(file, pairing{2, "https://test.invalid", testKey, "Компьютер"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !p.matches(file) || p.URL != "https://test.invalid" {
 		t.Fatal("pair not stored")
 	}
-	raw, err := encoding.DecodeString(strings.TrimPrefix(p.code(), "bivak://pair/v1#"))
-	var got pairing
-	if err != nil || json.Unmarshal(raw, &got) != nil || got != p {
-		t.Fatal("invalid pairing code")
-	}
-	if _, err := pair(file, p.URL, p.Name); err == nil || !p.matches(file) {
+	if _, err := savePair(file, p); err == nil || !p.matches(file) {
 		t.Fatal("pair overwritten")
 	}
 	if runtime.GOOS != "windows" {

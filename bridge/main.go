@@ -17,7 +17,7 @@ import (
 )
 
 const usage = `Usage:
-  bivak-bridge pair --relay https://host [--name MacBook]
+  bivak-bridge pair [--name Computer]
   bivak-bridge run [--control]
   bivak-bridge reset`
 
@@ -33,6 +33,11 @@ func start(args []string) error {
 		fmt.Println(usage)
 		return nil
 	}
+	if len(args) == 1 && args[0] == "desktop" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return desktop(ctx, os.Stdin, os.Stdout)
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return err
@@ -42,7 +47,7 @@ func start(args []string) error {
 	flags.SetOutput(io.Discard)
 	switch args[0] {
 	case "pair":
-		relay := flags.String("relay", "", "")
+		relay := flags.String("relay", desktopRelay, "")
 		name := flags.String("name", "Computer", "")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 			return errors.New(usage)
@@ -50,14 +55,10 @@ func start(args []string) error {
 		if !term.IsTerminal(int(os.Stdout.Fd())) {
 			return errors.New("Pairing requires a private interactive terminal.")
 		}
-		pairing, err := pair(file, *relay, *name)
-		if err != nil {
-			return err
+		if *relay != desktopRelay {
+			return errors.New("Pair this build using " + desktopRelay)
 		}
-		fmt.Println("Open Collab in Bivak and scan this private code. Do not share it.")
-		fmt.Print(renderQR(pairing.code()))
-		fmt.Printf("Or paste this secret in Bivak:\n%s\n\nStart the bridge with: bivak-bridge run\n", pairing.code())
-		return nil
+		return terminalInvite(file, *name)
 	case "reset":
 		if len(args) != 1 {
 			return errors.New(usage)
