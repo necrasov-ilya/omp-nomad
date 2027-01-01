@@ -16,12 +16,14 @@ internal object Language {
  fun localized(context:Context):Context{
   val cfg=Configuration(context.resources.configuration)
   cfg.setLocale(Locale.forLanguageTag(if(english)"en" else "ru"))
-  return context.createConfigurationContext(cfg)
+  // Keep the Activity in the base-context chain for activity results, Back and permissions.
+  return android.view.ContextThemeWrapper(context,0).apply{applyOverrideConfiguration(cfg)}
  }
  fun cycle(vm:Pocket){
   val next=when(choice){"system"->"ru";"ru"->"en";else->"system"}
   vm.prefs.edit().putString("locale",next).apply()
   load(vm.ctx)
+  vm.runtime.visibility()
  }
 }
 internal fun bi(ru:String,en:String)=if(Language.english)en else ru
