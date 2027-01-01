@@ -112,7 +112,7 @@ class PocketRuntime(val ctx:Context){
  private fun apk(where:File,names:List<String>,add:Boolean){
   writeDNS(where)
   val args=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR",
-   "/sbin/apk","--no-progress","--no-cache",if(add)"add" else "del")+names
+   "/sbin/apk","--no-cache",if(add)"add" else "del")+names
   pkgScratch{scratch->runApk(launch(where,scratch,args,emptyMap(),true,home=scratch))}
  }
  @Synchronized internal fun modifyTools(changes:Set<ToolSet>,add:Boolean){

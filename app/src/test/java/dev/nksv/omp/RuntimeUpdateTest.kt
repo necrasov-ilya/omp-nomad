@@ -80,6 +80,14 @@ class RuntimeUpdateTest{
   }finally{erase(root)}
  }
 
+ @Test fun universalUsesOnly64BitFallbacks(){
+  val legacy=arrayOf("armeabi-v7a","armeabi")
+  assertEquals(GuestArch.ARM64,GuestArch.select("universal",legacy,"aarch64"))
+  assertEquals(GuestArch.X64,GuestArch.select("universal",emptyArray(),"amd64"))
+  assertEquals(GuestArch.X64,GuestArch.select("universal",arrayOf("x86_64"),"aarch64"))
+  assertThrows(IllegalStateException::class.java){GuestArch.select("universal",legacy,"armv7l")}
+ }
+
  @Test fun universalUsesThePreferredAbiAndChecksItsElfHeader()=withInstallation{root,_->
   val abis=arrayOf("x86_64","arm64-v8a")
   val arch=GuestArch.select("universal",abis)
