@@ -184,7 +184,10 @@ import kotlin.math.*
     }
    }
   }else{
-   if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено"||row.note=="Stopped")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
+   if(row.note.isNotBlank())Group{
+    val stopped=row.note=="Остановлено"||row.note=="Stopped"
+    SelectionContainer{Text(if(stopped)bi("Остановлено","Stopped") else row.note,Modifier.padding(14.dp),color=if(stopped)Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}
+   }
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
     if(row.body.isNotBlank()){
      Round(R.drawable.ic_copy,bi("Скопировать","Copy"),Color.Transparent,Muted,48,18){copy(ctx,row.body)}

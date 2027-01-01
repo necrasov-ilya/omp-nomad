@@ -31,12 +31,21 @@ class IntroductionTest {
  }
  private fun button(label:String)=ui.onNode(hasText(label) and hasClickAction())
  private fun start(){ui.setContent{BivakApp(vm)}}
- private fun save(name:String){
+ private fun save(name:String,dialog:Boolean=false){
   ui.waitForIdle()
   ui.runOnIdle{
    val v=ui.activity.window.decorView
    val b=Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888)
-   v.draw(Canvas(b))
+   val canvas=Canvas(b)
+   v.draw(canvas)
+   if(dialog){
+    val overlay=android.view.inspector.WindowInspector.getGlobalWindowViews().last()
+    check(overlay!==v)
+    val pos=IntArray(2)
+    overlay.getLocationOnScreen(pos)
+    canvas.translate(pos[0].toFloat(),pos[1].toFloat())
+    overlay.draw(canvas)
+   }
    val dir=File("build/screens").also{it.mkdirs()}
    File(dir,"$name.png").outputStream().use{b.compress(Bitmap.CompressFormat.PNG,95,it)}
   }
@@ -161,6 +170,13 @@ class IntroductionTest {
   ui.onNodeWithContentDescription("Search settings").assertIsDisplayed()
   save("SettingsEN")
   ui.onNodeWithText("Language").performClick()
+  ui.onNodeWithText("Русский").assertIsDisplayed()
+  ui.runOnIdle{check(Language.english&&vm.sheet==PocketSheet.Language)}
+  save("Language",dialog=true)
+  ui.onNode(hasAnyAncestor(isDialog()) and hasText("English")).performTouchInput{
+   swipe(center,center.copy(x=center.x-width),durationMillis=310)
+  }
+  ui.runOnIdle{check(!Language.english);vm.sheet=PocketSheet.None}
   ui.onNodeWithText("Хранилище").assertIsDisplayed()
  }
  @Test fun storageAndCollabAreAccessibleWithoutInstallingAlpine(){

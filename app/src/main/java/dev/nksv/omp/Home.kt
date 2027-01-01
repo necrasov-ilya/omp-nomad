@@ -140,6 +140,7 @@ import kotlin.math.*
   PocketSheet.Shortcuts->AgentShortcuts(vm)
   PocketSheet.ForgetMemory->Confirm(bi("Очистить память OMP?","Clear OMP memory?"),bi("Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","This removes Mnemopi entries for this folder. Existing messages and context stay intact."),bi("Очистить","Clear"),{vm.sheet=PocketSheet.None}){vm.clearMemory()}
   PocketSheet.Connection->CompositionLocalProvider(LocalCompactUi provides false){ConnectionSheet(vm)}
+  PocketSheet.Language->LanguageSheet(vm)
   PocketSheet.Runtime->RuntimeSheet(vm)
   PocketSheet.Add,PocketSheet.Menu->Unit // Positioned at the initiating button.
   PocketSheet.Voice,PocketSheet.Dictate->VoiceSheet(vm,systemVoice)
@@ -240,7 +241,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     Setting(bi("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация цветные значки иконки статусы эффекты выбор модели список OpenAI","Appearance theme palette accent style color font glass animation size text light dark OLED contrast motion Ambient navigation icons effects model picker OpenAI")){
      Item(R.drawable.ic_sliders_horizontal,bi("Оформление","Appearance")){vm.panel=PocketPanel.Appearance}
     },
-    Setting("Язык Language English Русский"){Item(R.drawable.ic_globe,bi("Язык","Language"),extra=when(Language.choice){"en"->"English";"ru"->"Русский";else->bi("Системный","System")}){Language.cycle(vm)}},
+    Setting("Язык Language English Русский"){Item(R.drawable.ic_globe,bi("Язык","Language"),extra=Language.labels[Language.index]){vm.sheet=PocketSheet.Language}},
     Setting(bi("Уведомления оповещения разрешения Android","Notifications alerts Android permission")){NotificationSetting(vm)},
     Setting(bi("Виброотклик вибрация тактильный","Haptics vibration feedback")){Item(R.drawable.ic_vibrate,bi("Виброотклик","Haptics"),toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
    ),
@@ -323,6 +324,12 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
      fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp,vertical=6.dp))
    }
   }
+ }
+}
+
+@Composable private fun LanguageSheet(vm:Pocket){
+ Sheet(vm,bi("Язык","Language")){
+  ChoiceBar(Language.labels,Language.index){Language.select(vm,it)}
  }
 }
 

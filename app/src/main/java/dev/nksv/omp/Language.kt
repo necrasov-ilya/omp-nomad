@@ -19,13 +19,22 @@ internal object Language {
   // Keep the Activity in the base-context chain for activity results, Back and permissions.
   return android.view.ContextThemeWrapper(context,0).apply{applyOverrideConfiguration(cfg)}
  }
- fun cycle(vm:Pocket){
-  val next=when(choice){"system"->"ru";"ru"->"en";else->"system"}
+ val codes=listOf("system","ru","en")
+ val labels get()=listOf(bi("Системный","System"),"Русский","English")
+ val index get()=codes.indexOf(choice).coerceAtLeast(0)
+ fun select(vm:Pocket,position:Int){
+  val next=codes.getOrNull(position)?:return
+  if(next==choice)return
   vm.prefs.edit().putString("locale",next).apply()
   load(vm.ctx)
   vm.runtime.visibility()
  }
 }
+// Keep both variants until composition, including for errors produced before a language change.
+data class UiText(val ru:String,val en:String){
+ val text get()=bi(ru,en)
+}
+
 internal fun bi(ru:String,en:String)=if(Language.english)en else ru
 
 internal fun styleTitle(ru:String)=if(!Language.english)ru else when(ru){
