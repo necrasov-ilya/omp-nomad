@@ -117,9 +117,6 @@ private enum class PickerPage(private val text:()->String){
   }
  }
  val motion=LocalMotion.current
- val hub=vm.collab
- val targets=hub.showInChat&&hub.all.isNotEmpty()&&vm.pickerSource.isEmpty()&&!vm.pickerEfforts&&!vm.composingInProject
- var remote by remember{mutableStateOf(targets&&(vm.active.remote||vm.accounts.isEmpty()))}
  Sheet(vm,"",handleBack=false){
   BackHandler{back()}
   Box(Modifier.fillMaxWidth().heightIn(min=48.dp),contentAlignment=Alignment.Center){
@@ -127,25 +124,17 @@ private enum class PickerPage(private val text:()->String){
     if(page==start)Round(R.drawable.ic_x,bi("Закрыть","Close"),Color.Transparent,Ink,48,20,::close)
     else Round(R.drawable.ic_arrow_left,bi("Назад","Back"),Color.Transparent,Ink,48,20,::back)
    }
-   Text(if(remote)bi("Где выполнять","Run on") else if(page==PickerPage.Library&&start==PickerPage.Library)PickerPage.Main.title else page.title,
+   Text(if(page==PickerPage.Library&&start==PickerPage.Library)PickerPage.Main.title else page.title,
     Modifier.padding(horizontal=65.dp).semantics{heading()},fontWeight=Bold,fontSize=16.sp,
     color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
    if(page==PickerPage.Pins){
     Text(bi("Готово","Done"),Modifier.align(Alignment.CenterEnd).clip(rounded(14)).clickable(onClick=touch(::back))
       .padding(horizontal=6.dp,vertical=15.dp),fontSize=14.sp,fontWeight=Medium,color=Sky)
-   }else if(!remote&&accounts.isNotEmpty()){
+   }else if(accounts.isNotEmpty()){
     Text(bi("Готово","Done"),Modifier.align(Alignment.CenterEnd).clip(rounded(14))
      .clickable(enabled=allowed,role=Role.Button,onClick=touch(confirmSelection)).padding(horizontal=6.dp,vertical=15.dp),
      fontSize=14.sp,fontWeight=Medium,color=if(allowed)Sky else Quiet)
    }
-  }
-  if(targets&&page==start){
-   if(remote){
-    RemotePicker(vm){remote=false}
-    return@Sheet
-   }
-   ChoiceBar(listOf(bi("На устройстве","On device"),bi("Удалённо","Remote")),0){if(it==1)remote=true}
-   Spacer(Modifier.height(9.dp))
   }
   if(vm.activeBusy)Text(bi("Дождитесь завершения задачи","Wait for the task to finish"),fontSize=13.sp,color=Muted)
   Spacer(Modifier.height(9.dp))

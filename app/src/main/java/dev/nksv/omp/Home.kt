@@ -106,6 +106,7 @@ import kotlin.math.*
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
      panel==PocketPanel.Collab->CollabPanel(vm)
+     panel==PocketPanel.Computers->CollabPanel(vm,computers=true)
      panel==PocketPanel.Storage->StoragePanel(vm)
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)
@@ -154,7 +155,7 @@ import kotlin.math.*
  ForkDialog(vm)
  vm.pendingDelete?.let{d->
   val details=when{
-   d.remote->bi("Ссылка и черновик удалятся с телефона. Работа на компьютере продолжится.","The link and draft will be removed from this phone. Work will continue on the computer.")
+   d.remote->bi("История, ссылка и черновик удалятся с телефона. Работа на компьютере продолжится.","History, link and draft will be removed from this phone. Work will continue on the computer.")
    d.projectId!=null->bi("Общие файлы проекта сохранятся.","Shared project files will be kept.")
    vm.chats.any{it.id!=d.id&&it.workspaceId==d.workspaceId}->bi("Другие ветки и общие файлы сохранятся.","Other branches and shared files will be kept.")
    else->bi("История и локальные файлы будут удалены.","History and local files will be deleted.")
@@ -234,7 +235,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
    listOfNotNull(
     Setting(bi("Среда OMP на телефоне обновление","OMP environment device update install")){RuntimeStatus(vm)},
     Setting(bi("Хранилище кеш пакеты Storage cache","Storage cache packages")){Item(R.drawable.ic_hard_drive,bi("Хранилище","Storage")){vm.panel=PocketPanel.Storage}},
-    Setting("Collab компьютер удалённо remote"){Item(R.drawable.ic_monitor_smartphone,"Collab"){vm.panel=PocketPanel.Collab}},
+    Setting("Collab компьютер удалённо remote bridge"){Item(R.drawable.ic_monitor_smartphone,bi("Компьютеры","Computers")){vm.panel=PocketPanel.Computers}},
     Setting("Активные задачи parallel tasks"){Item(R.drawable.ic_activity,bi("Параллельные задачи","Parallel tasks"),extra=vm.runs.size.toString()){vm.sheet=PocketSheet.Runs}}
    ),
    listOf(

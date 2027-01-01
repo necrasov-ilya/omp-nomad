@@ -26,7 +26,8 @@ import org.robolectric.annotation.LooperMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class CollabScannerUiTest {
- @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+ @get:Rule(order=0) internal val snapshotUpdates=PausedSnapshotRule()
+ @get:Rule(order=1) val ui=createAndroidComposeRule<ComponentActivity>()
 
  @Test fun cameraDenialStillAllowsPickingAnImageAndCancelling(){
   val vm=Pocket(ui.activity)

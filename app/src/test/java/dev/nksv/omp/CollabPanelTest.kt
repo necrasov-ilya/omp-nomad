@@ -17,7 +17,8 @@ import org.robolectric.annotation.LooperMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class CollabPanelTest {
- @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
+ @get:Rule(order=0) internal val snapshotUpdates=PausedSnapshotRule()
+ @get:Rule(order=1) val ui=createAndroidComposeRule<ComponentActivity>()
 
  @Test fun scannerIsPrimaryAndManualLinksNeedConfirmation(){
   val vm=Pocket(ui.activity)
@@ -47,7 +48,17 @@ class CollabPanelTest {
    ui.activity.onBackPressedDispatcher.onBackPressed()
   }
   ui.onNode(hasSetTextAction()).assertDoesNotExist()
-  ui.onNodeWithText("Показывать в чатах").performScrollTo().performClick()
-  ui.runOnIdle{check(!vm.collab.showInChat)}
+  ui.onNodeWithText("Показывать в чатах").assertDoesNotExist()
+  ui.onNodeWithText("Ввести ссылку или код").performClick()
+  val code=json("v" to 1,"url" to "https://bridge.example","name" to "Office","key" to "A".repeat(43))
+  ui.onNode(hasSetTextAction()).performTextInput("bivak://pair/v1#"+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(code.toString().toByteArray()))
+  ui.onNodeWithText("Office  ·  bridge.example").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Привязать").performScrollTo().assertIsEnabled()
+  ui.runOnIdle{
+   check(vm.computers.all.isEmpty()&&vm.collab.all.isEmpty())
+   ui.activity.onBackPressedDispatcher.onBackPressed()
+  }
+  ui.onNode(hasSetTextAction()).assertDoesNotExist()
+  ui.waitForIdle()
  }
 }

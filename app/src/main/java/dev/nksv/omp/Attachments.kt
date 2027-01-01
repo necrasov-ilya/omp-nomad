@@ -158,7 +158,7 @@ internal class AddAnchor {
   BubbleAction(R.drawable.ic_camera,stringResource(R.string.add_camera)){close();pick(Camera)}
   BubbleAction(R.drawable.ic_image,stringResource(R.string.add_photo)){close();pick("image/*")}
   if(vm.collab.showInChat&&!vm.composingInProject)
-   BubbleAction(R.drawable.ic_monitor_smartphone,bi("Подключить сеанс","Connect session")){
+   BubbleAction(R.drawable.ic_monitor_smartphone,bi("Подключиться к диалогу","Connect to chat")){
     close();vm.panel=PocketPanel.Collab
    }
   if(vm.active.remote)return

@@ -248,7 +248,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
    if(openness<=.58f)Spacer(Modifier.weight(1f))
    else if(remote!=null){
     Row(Modifier.weight(1f).heightIn(min=48.dp).clip(rounded(15))
-     .clickable(enabled=vm.collab.showInChat,onClick=touch{vm.pickModels()}).padding(start=4.dp),
+     .clickable(onClick=touch{vm.panel=PocketPanel.Computers}).padding(start=4.dp),
      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
      Glyph(R.drawable.ic_monitor_smartphone,Sky,16,"Collab")
      Text(remote.model.ifBlank{remote.chat.pretty},color=Ink,fontSize=12.5.sp,maxLines=1,overflow=TextOverflow.Ellipsis)

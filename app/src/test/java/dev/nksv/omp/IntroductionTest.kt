@@ -219,9 +219,14 @@ class IntroductionTest {
   ui.waitUntil(10000){ui.onAllNodesWithTag("storage-chart").fetchSemanticsNodes().isNotEmpty()}
   ui.onNodeWithTag("storage-chart").assertIsDisplayed()
   ui.runOnIdle{check(vm.panel==PocketPanel.Storage);ui.activity.onBackPressedDispatcher.onBackPressed()}
-  ui.onNodeWithText("Collab").performClick()
-  ui.onNodeWithText("Scan QR code").assertIsDisplayed()
+  ui.onNodeWithText("Computers").performClick()
+  ui.onNodeWithText("Pair computer").assertIsDisplayed()
   ui.onNodeWithText("Show in chats").assertIsDisplayed()
+  save("Computers")
+  ui.onNodeWithText("Show in chats").performClick()
+  ui.runOnIdle{check(!vm.collab.showInChat)}
+  ui.onNodeWithText("Connect to chat").performClick()
+  ui.onNodeWithText("Scan QR code").assertIsDisplayed()
   save("Collab")
   ui.runOnIdle{check(!vm.setup.ready&&!vm.setup.active)}
  }

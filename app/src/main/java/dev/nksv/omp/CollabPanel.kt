@@ -21,8 +21,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.json.JSONObject
 import java.net.URI
+import kotlinx.coroutines.*
 
-private enum class CollabInput { Scan, Manual, Review }
+private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
 
 // A terminal sending three pixels to the phone. Draw in the current palette,
 // at integer pixel boundaries, so the mark stays sharp at small densities.
@@ -92,154 +93,249 @@ private enum class CollabInput { Scan, Manual, Review }
     DropdownMenuItem(text={Text(bi("Отключиться","Disconnect"))},
      leadingIcon={Glyph(R.drawable.ic_cloud_off,Muted,18)},onClick={expanded=false;session.disconnect()})
    }
+   if(session.history&&!session.archived)DropdownMenuItem(
+    text={Text(bi("Оставить в истории","Keep in history"))},
+    leadingIcon={Glyph(R.drawable.ic_archive,Muted,18)},onClick={expanded=false;session.archive()})
    DropdownMenuItem(text={Text(bi("Забыть","Forget"),color=Alarm)},
     leadingIcon={Glyph(R.drawable.ic_trash_2,Alarm,18)},onClick={expanded=false;forget()})
   }
  }
 }
 
-@Composable internal fun CollabPanel(vm:Pocket,done:(()->Unit)?=null){
+@Composable internal fun CollabPanel(vm:Pocket,done:(()->Unit)?=null,computers:Boolean=false){
  val hub=vm.collab
+ val devices=vm.computers
+ val scope=rememberCoroutineScope()
+ val prior=remember{hub.all.find{it.chat.id==vm.reconnectFrom}}
+ val origin=if(computers)CollabInput.Computers else CollabInput.Scan
+ var selected by remember{mutableStateOf(devices.all.find{it.id==prior?.computer})}
+ var input by remember{mutableStateOf(if(selected!=null)CollabInput.Rooms else origin)}
  var link by remember{mutableStateOf("")}
- var input by remember{mutableStateOf(CollabInput.Scan)}
- fun resetInput(){link="";input=CollabInput.Scan}
- var persist by remember{mutableStateOf(true)}
+ var persist by remember{mutableStateOf(prior?.savedLink?:false)}
+ var history by remember{mutableStateOf(prior?.history?:vm.prefs.getBoolean("collab.keep",true))}
  var scan by remember{mutableStateOf(false)}
  var joining by remember{mutableStateOf<CollabSession?>(null)}
  var remove by remember{mutableStateOf<CollabSession?>(null)}
  var inspecting by remember{mutableStateOf<CollabSession?>(null)}
+ var requesting by remember{mutableStateOf<Job?>(null)}
+ var failure by remember{mutableStateOf("")}
+ var pairing by remember{mutableStateOf(false)}
  val valid=remember(link){CollabLink.parse(link)}
+ val pair=remember(link){BridgePair.parse(link)}
  val pending=joining
- val previous=hub.all.filter{it!=pending}
- fun enter(session:CollabSession){
-  if(vm.importing)return
-  vm.open(session.chat)
-  done?.invoke()
- }
+ val previous=hub.all.filter{it.admitted&&!it.archived}
+ val back=LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
  fun cancelJoin(){
-  joining?.let{vm.remove(it.chat)}
+  requesting?.cancel();requesting=null
+  joining?.let{hub.forget(it.chat.id)}
   joining=null
  }
+ fun navigate(page:CollabInput){
+  cancelJoin()
+  link="";failure="";input=page
+ }
+ fun goBack(){
+  when{
+   scan->scan=false
+   pending!=null||requesting!=null->cancelJoin()
+   input==CollabInput.Review||input==CollabInput.Manual->navigate(CollabInput.Scan)
+   input!=origin->{pairing=false;navigate(origin)}
+   pairing->{pairing=false}
+   done==null->vm.panel=PocketPanel.None
+   else->back?.onBackPressed()
+  }
+ }
+ fun enter(s:CollabSession){
+  if(vm.importing)return
+  vm.open(s.chat)
+  done?.invoke()
+ }
+ fun request(block:suspend ()->Unit){
+  if(requesting!=null||joining!=null||vm.importing)return
+  failure=""
+  requesting=scope.launch(start=CoroutineStart.LAZY){
+   try{block()}catch(e:BridgeFailure){failure=bridgeError(e.code)}
+   finally{if(requesting===coroutineContext[Job])requesting=null}
+  }
+  requesting?.start()
+ }
  DisposableEffect(Unit){
-  onDispose{if(!vm.importing)cancelJoin()}
+  onDispose{vm.reconnectFrom=null;cancelJoin()}
  }
- BackHandler(scan||pending!=null||input!=CollabInput.Scan){
-  when{scan->scan=false;pending!=null->cancelJoin();else->resetInput()}
- }
+ BackHandler(scan||pending!=null||input!=origin||pairing||requesting!=null){goBack()}
  LaunchedEffect(pending,pending?.phase,vm.importing){
   if(pending!=null&&pending.phase==RemotePhase.Live&&!vm.importing){
-   if(persist)hub.remember(pending,link)
-   link=""
+   val pc=selected?.takeIf{input==CollabInput.Rooms}
+   val admitted=hub.finishJoin(pending,link,persist&&pc==null,history,prior?.chat?.id,pc?.id)
    joining=null
-   enter(pending)
+   link=""
+   enter(admitted)
   }
  }
  if(scan){
   CollabScanner(vm,{scan=false}){value->
    scan=false
-   if(CollabLink.parse(value)==null)vm.toast(bi("Это не ссылка OMP Collab","Not an OMP Collab link"))
-   else {link=value;input=CollabInput.Review}
+   val code=value.trim()
+   if(CollabLink.parse(code)==null&&BridgePair.parse(code)==null)
+    vm.toast(bi("Нужен QR-код OMP или Bivak Bridge","Expected an OMP or Bivak Bridge QR code"))
+   else{link=code;input=CollabInput.Review}
   }
   return
  }
- val back=LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+ val directory=input==CollabInput.Computers
  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
-  Head("Collab",onBack={
-   when{
-    pending!=null->cancelJoin()
-    input!=CollabInput.Scan->resetInput()
-    done==null->vm.panel=PocketPanel.None
-    else->back?.onBackPressed()
-   }
-  })
-  Column(Modifier.widthIn(max=520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding()
-    .padding(horizontal=16.dp),horizontalAlignment=Alignment.CenterHorizontally){
-   PairingMark()
-   val review=input==CollabInput.Review
-   Text(if(review&&pending==null)bi("Подтвердите подключение","Confirm connection")
-    else bi("Подключить компьютер","Connect a computer"),Modifier.padding(top=6.dp).semantics{heading()},
-    color=Ink,textAlign=TextAlign.Center,fontSize=22.sp,lineHeight=28.sp,fontWeight=Bold)
-   if(pending==null){
-    if(!review){
-     val hint=if(input==CollabInput.Manual)bi("Выполните команду в OMP на компьютере и вставьте ссылку или код комнаты.",
-      "Run a command in OMP on your computer, then paste the room link or code.")
-     else bi("Выполните одну из команд в OMP на компьютере и отсканируйте QR-код.",
-      "Run one of these commands in OMP on your computer, then scan the QR code.")
-     Text(hint,Modifier.padding(start=8.dp,end=8.dp,top=6.dp,bottom=18.dp),color=Muted,textAlign=TextAlign.Center,
-      fontSize=14.sp,lineHeight=20.sp)
-     Group{
-      TerminalCommand("/collab",bi("Управление","Control"))
-      HorizontalDivider(Modifier.padding(horizontal=16.dp),color=LineColor)
-      TerminalCommand("/collab view",bi("Только чтение","Read only"))
-     }
+  Head(when(input){
+   CollabInput.Computers->bi("Компьютеры","Computers")
+   CollabInput.Rooms->selected?.name.orEmpty()
+   else->if(pairing||pair!=null)"Bivak Bridge" else "Collab"
+  },onBack=::goBack)
+  key(input,pending){
+   Column(Modifier.widthIn(max=520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding()
+    .padding(start=16.dp,end=16.dp,bottom=28.dp),horizontalAlignment=Alignment.CenterHorizontally) content@{
+    if(pending!=null){
+     PairingMark()
+     Text(pending.label,Modifier.padding(vertical=14.dp).semantics{liveRegion=LiveRegionMode.Polite},color=Sky,fontSize=15.sp)
+     if(pending.notice.isNotBlank())Text(pending.notice,color=Alarm,fontSize=14.sp,textAlign=TextAlign.Center)
+     TextButton(onClick=::cancelJoin){Text(bi("Назад","Back"),color=Muted)}
+     return@content
     }
-    Spacer(Modifier.height(18.dp))
-    val scanLabel=bi("Сканировать QR-код","Scan QR code")
-    val manualLabel=bi("Ввести ссылку или код","Enter link or code")
-    val startScan={scan=true}
-    if(input==CollabInput.Scan){
-     Primary(scanLabel,icon=R.drawable.ic_scan_text,onTap=startScan)
-    }else{
-     if(input==CollabInput.Manual){
-      Field(link,bi("Ссылка или код комнаты","Room link or code"),password=true){link=it.trim().take(4096)}
-     }
-     if(link.isNotBlank()){
-      val relay=valid?.let{URI(it.endpoint).rawAuthority}
-      Text(when{
-       valid==null->bi("Проверьте ссылку или код комнаты","Check the room link or code")
-       valid.writable->"$relay  ·  "+bi("Управление","Control")
-       else->"$relay  ·  "+bi("Только чтение","Read only")
-      },Modifier.padding(vertical=10.dp).semantics{liveRegion=LiveRegionMode.Polite},textAlign=TextAlign.Center,
-       fontSize=14.sp,lineHeight=19.sp,color=if(valid==null)Alarm else Ink)
-     }
-     if(valid!=null)Primary(bi("Подключиться","Connect"),enabled=!vm.importing){
-      if(joining==null)joining=hub.create(link)
-     }
-    }
-    val manual=input==CollabInput.Manual
-    TextButton(onClick=touch{
-     if(manual)startScan() else {link="";input=CollabInput.Manual}
-    },modifier=Modifier.heightIn(min=48.dp)){
-     Glyph(if(manual)R.drawable.ic_scan_text else R.drawable.ic_keyboard,Sky,17)
-     Spacer(Modifier.width(7.dp))
-     Text(if(manual)scanLabel else manualLabel,color=Sky,fontWeight=Medium,fontSize=14.sp)
-    }
-   }else{
-    Text(pending.label,Modifier.padding(vertical=14.dp).semantics{liveRegion=LiveRegionMode.Polite},color=Sky,fontSize=15.sp)
-    if(pending.notice.isNotBlank())Text(pending.notice,color=Alarm,fontSize=14.sp,textAlign=TextAlign.Center)
-    TextButton(onClick=::cancelJoin){Text(bi("Назад","Back"),color=Muted)}
-   }
-   Column(Modifier.fillMaxWidth().padding(top=8.dp)){
-    if(previous.isNotEmpty()){
-     Section(bi("Сеансы","Sessions"))
+    if(directory){
+     if(devices.all.isEmpty()){
+      PairingMark()
+      TitleLine(bi("Ваши компьютеры","Your computers"))
+      BridgeHint(bi("Свяжите телефон с Bivak Bridge один раз или откройте отдельный диалог по ссылке OMP.",
+       "Pair once with Bivak Bridge or open a single chat with an OMP link."))
+     }else Section(bi("Мои устройства","My devices"))
      SettingGroup{
-      previous.forEachIndexed{i,s->
-       if(i!=0)Rule()
-       key(s.chat.id){
-        RemoteRow(s,{enter(s)}){SessionActions(s,{inspecting=s},{remove=s})}
+      devices.all.forEach{pc->
+       Item(R.drawable.ic_monitor_smartphone,pc.name,pc.host){selected=pc;navigate(CollabInput.Rooms)}
+       Rule()
+      }
+      Item(R.drawable.ic_plus,bi("Привязать компьютер","Pair computer"),tint=Sky){
+       pairing=true;navigate(CollabInput.Scan)
+      }
+     }
+     Spacer(Modifier.height(14.dp))
+     SettingGroup{
+      Item(R.drawable.ic_scan_text,bi("Подключиться к диалогу","Connect to chat"),bi("QR-код или ссылка /collab","QR code or /collab link")){
+       pairing=false;navigate(CollabInput.Scan)
+      }
+     }
+     if(previous.isNotEmpty()){
+      Section(bi("Диалоги Collab","Collab chats"))
+      SettingGroup{
+       previous.forEachIndexed{i,s->
+        if(i!=0)Rule()
+        key(s.chat.id){RemoteRow(s,{enter(s)}){SessionActions(s,{inspecting=s},{remove=s})}}
        }
       }
      }
-     Spacer(Modifier.height(16.dp))
-    }
-    if(pending==null||done==null)SettingGroup{
-     if(pending==null)Item(R.drawable.ic_shield_check,bi("Запомнить ссылку","Remember link"),
-      toggle=persist,arrow=false){persist=!persist}
-     if(done==null){
-      if(pending==null)Rule()
+     Section(bi("Настройки","Preferences"))
+     SettingGroup{
       Item(R.drawable.ic_monitor_smartphone,bi("Показывать в чатах","Show in chats"),arrow=false,toggle=hub.showInChat){hub.toggle()}
+      Rule()
+      HistoryChoice(history){history=!history;vm.prefs.edit().putBoolean("collab.keep",history).apply()}
+     }
+     BridgeHint(bi("Для новых подключений. История шифруется на телефоне. Когда сеанс завершится, диалог останется доступен для чтения.",
+      "Applies to new connections. History is encrypted on this phone. Saved chats stay readable after a session ends."))
+    }else if(input==CollabInput.Rooms){
+     selected?.let{pc->
+      ComputerRooms(vm,pc,prior,requesting!=null,history,{history=!history},{navigate(origin)}){room->
+       request{
+        val raw=BridgeClient.link(pc,room)
+        currentCoroutineContext().ensureActive()
+        link=raw
+        joining=hub.create(raw,expectedSession=room.sessionId)?:throw BridgeFailure("invalid")
+       }
+      }
+     }
+    }else{
+     val initial=input==CollabInput.Scan
+     val manual=input==CollabInput.Manual
+     val scanLabel=bi("Сканировать QR-код","Scan QR code")
+     val manualLabel=bi("Ввести ссылку или код","Enter link or code")
+     if(!manual)PairingMark()
+     TitleLine(when{
+      pair!=null->pair.name
+      !initial&&!manual->bi("Подтвердите подключение","Confirm connection")
+      pairing->bi("Привязать компьютер","Pair computer")
+      prior!=null->bi("Новая ссылка на диалог","New chat link")
+      else->bi("Открыть диалог OMP","Open an OMP chat")
+     })
+     if(initial){
+      if(pairing){
+       BridgeHint(bi("На компьютере выполните bivak-bridge pair --relay с адресом сервера. Сохраните QR-код на экране, запустите Bridge и отсканируйте код.",
+        "Run bivak-bridge pair --relay with your server address. Keep the QR code visible, start Bridge, then scan the code."))
+       Group{TerminalCommand("bivak-bridge run",bi("Просмотр","View"))}
+      }else{
+       BridgeHint(bi("Выполните команду в нужном диалоге на компьютере. Ссылка действует, пока открыт доступ.",
+        "Run a command in the chat on your computer. The link works while sharing is on."))
+       Group{
+        TerminalCommand("/collab",bi("Управление","Control"))
+        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=LineColor)
+        TerminalCommand("/collab view",bi("Только чтение","Read only"))
+       }
+      }
+      Spacer(Modifier.height(18.dp))
+      Primary(scanLabel,icon=R.drawable.ic_scan_text){scan=true}
+     }else{
+      if(manual){
+       Spacer(Modifier.height(14.dp))
+       Field(link,bi("Ссылка или код","Link or code"),password=true){link=it.trim().take(4096);failure=""}
+      }
+      if(link.isNotBlank()){
+       val relay=valid?.let{URI(it.endpoint).rawAuthority}
+       Text(when{
+        pair!=null->if(manual)pair.name+"  ·  "+pair.host else pair.host
+        valid==null->bi("Проверьте ссылку или код","Check the link or code")
+        valid.writable->"$relay  ·  "+bi("Управление","Control")
+        else->"$relay  ·  "+bi("Только чтение","Read only")
+       },Modifier.padding(vertical=12.dp).semantics{liveRegion=LiveRegionMode.Polite},textAlign=TextAlign.Center,
+        fontSize=14.sp,lineHeight=19.sp,color=if(valid==null&&pair==null)Alarm else Ink)
+      }
+      if(pair!=null){
+       BridgeHint(bi("Сохранить ключ на телефоне и запросить список открытых диалогов на этом компьютере?",
+        "Save the key on this phone and request the list of shared chats from this computer?"))
+       Primary(bi("Привязать","Pair"),enabled=requesting==null&&!vm.importing){
+        request{
+         withContext(Dispatchers.IO){devices.save(pair)}
+         selected=pair;link="";input=CollabInput.Rooms
+        }
+       }
+      }else if(valid!=null){
+       SettingGroup{
+        HistoryChoice(history){history=!history}
+        Rule()
+        Item(R.drawable.ic_shield_check,bi("Запомнить ссылку","Remember link"),toggle=persist,arrow=false){persist=!persist}
+       }
+       BridgeHint(bi("Команды и изменения файлов выполняются на компьютере. Новая ссылка на другой диалог откроется отдельно.",
+        "Commands and file changes run on the computer. A link to a different chat opens separately."))
+       Primary(bi("Подключиться","Connect"),enabled=!vm.importing){
+        if(joining==null)joining=hub.create(link)
+       }
+      }
+     }
+     TextButton(onClick=touch{
+      if(manual)scan=true else navigate(CollabInput.Manual)
+     },modifier=Modifier.heightIn(min=48.dp)){
+      Glyph(if(manual)R.drawable.ic_scan_text else R.drawable.ic_keyboard,Sky,17)
+      Spacer(Modifier.width(7.dp))
+      Text(if(manual)scanLabel else manualLabel,color=Sky,fontWeight=Medium,fontSize=14.sp)
+     }
+     if(initial&&!pairing&&!computers&&prior==null){
+      if(devices.all.isNotEmpty())SettingGroup{
+       devices.all.forEach{pc->Item(R.drawable.ic_monitor_smartphone,pc.name){selected=pc;navigate(CollabInput.Rooms)}}
+      }else TextButton({pairing=true}){Text(bi("Привязать через Bivak Bridge","Pair via Bivak Bridge"),color=Muted)}
      }
     }
-    Text(bi("Ссылка открывает доступ к переписке. Сохранённые ссылки шифруются ключом Android. Команды и изменения файлов выполняются на компьютере.",
-     "Anyone with the link can read the chat. Saved links are encrypted with Android Keystore. Commands and file edits run on your computer."),
-     Modifier.padding(start=8.dp,end=8.dp,top=12.dp,bottom=24.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
+    if(failure.isNotEmpty())Text(failure,Modifier.padding(vertical=10.dp).semantics{liveRegion=LiveRegionMode.Polite},color=Alarm,fontSize=14.sp)
    }
   }
  }
  inspecting?.let{s->AgentHub(vm,s){inspecting=null}}
  remove?.let{s->Confirm(bi("Забыть сеанс?","Forget session?"),
-  bi("Ссылка и черновик удалятся с телефона. OMP продолжит работу на компьютере.",
-   "The link and draft will be removed from this phone. OMP will keep running on the computer."),
+  bi("История, ссылка и черновик удалятся с телефона. OMP продолжит работу на компьютере.",
+   "History, link and draft will be removed from this phone. OMP will keep running on the computer."),
   bi("Забыть","Forget"),{remove=null}){vm.remove(s.chat);remove=null}}
 }
 
@@ -255,41 +351,7 @@ private enum class CollabInput { Scan, Manual, Review }
  }
 }
 
-@Composable internal fun RemotePicker(vm:Pocket,local:()->Unit){
- val sessions=vm.collab.all
- var carry by remember{mutableStateOf(false)}
- fun choose(chat:ThreadData){
-  val text=vm.draft.takeIf{carry&&vm.active.id!=chat.id}
-  vm.open(chat)
-  if(!text.isNullOrBlank()&&vm.active.id==chat.id&&text!=vm.draft)vm.insertRemoteDraft(text)
- }
- ChoiceBar(listOf(bi("На устройстве","On device"),bi("Удалённо","Remote")),1){
-  if(it==0){
-   if(vm.active.remote){
-    if(vm.importing)return@ChoiceBar
-    choose(ThreadData())
-    vm.pickModels()
-   }
-   local()
-  }
- }
- Spacer(Modifier.height(10.dp))
- Column(Modifier.weightlessScroll()){
-  if(vm.draft.isNotBlank())Item(R.drawable.ic_copy,bi("Скопировать текст черновика","Copy draft text"),arrow=false,toggle=carry){carry=!carry}
-  sessions.forEach{s->RemoteRow(s,{choose(s.chat)}){if(s.chat.id==vm.active.id)Glyph(R.drawable.ic_check,Sky,18)}}
-  Item(R.drawable.ic_plus,bi("Подключить сеанс","Connect session")){
-   vm.sheet=PocketSheet.None
-   vm.panel=PocketPanel.Collab
-  }
- }
-}
-
 @Composable private fun Modifier.weightlessScroll()=this.fillMaxWidth().heightIn(max=450.dp).verticalScroll(rememberScrollState())
-
-private fun Pocket.insertRemoteDraft(text:String){
- val merged=if(draft.isBlank())text else draft+"\n"+text
- if(merged.length>DraftLimit)toast(bi("Черновик слишком большой","Draft is too large")) else updateDraft(merged)
-}
 
 @Composable internal fun CollabBar(vm:Pocket,session:CollabSession){
  val blocked=!session.writable
@@ -304,18 +366,33 @@ private fun Pocket.insertRemoteDraft(text:String){
   }
  }
  if(session.notice.isNotBlank())Text(session.notice,Modifier.padding(horizontal=18.dp),color=Alarm,fontSize=13.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
- if(blocked)Row(Modifier.padding(horizontal=12.dp,vertical=6.dp).fillMaxWidth().pane(Surface2,24)
-   .clickable(onClick=touch{
-    if(session.phase in setOf(RemotePhase.Offline,RemotePhase.Ended)){
-     if(!session.reconnect())vm.panel=PocketPanel.Collab
-    }else if(vm.collab.showInChat)vm.pickModels()
-   }).heightIn(min=50.dp).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,
-   horizontalArrangement=Arrangement.spacedBy(8.dp)){
-   Glyph(R.drawable.ic_monitor_smartphone,Sky,18)
-   Text(session.chat.pretty,color=Ink,fontSize=14.sp,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-   Text(session.label,color=Muted,fontSize=13.sp)
-   if(session.phase==RemotePhase.Ended)Glyph(R.drawable.ic_refresh_cw,Sky,15)
+ if(blocked){
+  val ended=session.phase in setOf(RemotePhase.Offline,RemotePhase.Ended)
+  val pc=session.computer?.let{id->vm.computers.all.find{it.id==id}}
+  val stamp=remember(session.lastContact){
+   java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date(session.lastContact))
   }
+  Column(Modifier.padding(horizontal=12.dp,vertical=6.dp).fillMaxWidth().pane(Surface2,22).padding(horizontal=14.dp,vertical=10.dp)){
+   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+    Glyph(if(ended)R.drawable.ic_archive else R.drawable.ic_monitor_smartphone,Sky,18)
+    Column(Modifier.weight(1f)){
+     Text(if(session.archived)bi("В истории · только чтение","History · read only") else session.label,color=Ink,fontSize=14.sp)
+     Text(listOfNotNull(pc?.name,session.model.ifBlank{null},if(ended)stamp else null).joinToString(" · ").ifBlank{session.chat.pretty},
+      color=Muted,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+    }
+    if(!ended)Round(R.drawable.ic_ellipsis,bi("Компьютеры","Computers"),Color.Transparent,Muted){vm.panel=PocketPanel.Computers}
+   }
+   if(ended)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+    if(session.hasLink)TextButton({
+     if(!session.reconnect())vm.collab.ensure(session.chat.id,retry=true)
+    }){Text(bi("Повторить","Retry"),color=Sky)}
+    TextButton({vm.reconnectFrom=session.chat.id;vm.panel=PocketPanel.Collab}){
+     Text(if(pc!=null)bi("Открыть на компьютере","Browse computer")
+      else if(session.hasLink)bi("Новая ссылка","New link") else bi("Подключиться снова","Reconnect"),color=Sky)
+    }
+   }
+  }
+ }
  if(vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.sheet==PocketSheet.None)
   session.pending?.let{request->key(request){RemoteDialog(vm,session,request)}}
 }

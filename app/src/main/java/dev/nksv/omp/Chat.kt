@@ -138,8 +138,11 @@ import kotlin.math.*
    }
    val remote=vm.collab.current
    if(!searchOnly||expanded){
-    if(remote!=null&&!expanded)CollabBar(vm,remote)
-    if(!vm.active.remote||remote?.writable==true||expanded)Composer(vm,dictate,compact=compact)
+    if(remote!=null&&(!expanded||!remote.writable)){
+     LaunchedEffect(remote.writable){if(!remote.writable)vm.draftExpanded=false}
+     CollabBar(vm,remote)
+    }
+    if(!vm.active.remote||remote?.writable==true)Composer(vm,dictate,compact=compact)
    }
   }
  }
