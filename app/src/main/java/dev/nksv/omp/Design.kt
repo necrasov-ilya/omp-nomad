@@ -436,6 +436,12 @@ private val LocalSymbols=staticCompositionLocalOf{false}
   scrimColor=Color.Black.copy(if(floating).50f else .58f),shape=shape,dragHandle=null,
   properties=ModalBottomSheetProperties(shouldDismissOnBackPress=handleBack),
   contentWindowInsets={WindowInsets(0,0,0,0)}){
+  SheetFace(title,close,shape,floating,content=content)
+ }
+}
+
+@Composable internal fun SheetFace(title:String,close:()->Unit,shape:Shape,floating:Boolean,
+ aboveIme:Boolean=false,content:@Composable ColumnScope.()->Unit){
   CompositionLocalProvider(LocalFrost provides null){
    val insets=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom)
    val face=if(floating)Modifier.windowInsetsPadding(insets).padding(horizontal=10.dp).padding(bottom=8.dp)
@@ -446,7 +452,8 @@ private val LocalSymbols=staticCompositionLocalOf{false}
     // Keep the header fixed. Short windows need room for forms and footers; lists must
     // still receive finite constraints, even inside the overflow scroller.
     val bodyHeight=(260+200*LocalDensity.current.fontScale).dp
-    val overflow=if(maxHeight<bodyHeight+100.dp)Modifier.verticalScroll(rememberScrollState()).heightIn(max=bodyHeight) else Modifier
+    val minRoom=if(aboveIme)295.dp else bodyHeight+100.dp
+    val overflow=if(maxHeight<minRoom)Modifier.verticalScroll(rememberScrollState()).heightIn(max=bodyHeight) else Modifier
     Column(Modifier.fillMaxWidth().padding(bottom=if(compact)8.dp else 14.dp)){
      Box(Modifier.fillMaxWidth().padding(vertical=if(floating)6.dp else if(compact)6.dp else 10.dp),contentAlignment=Alignment.Center){
       Box(Modifier.size(if(floating)30.dp else 39.dp,if(floating)3.dp else 4.dp).background(Ink.copy(.28f),CircleShape))
@@ -463,7 +470,6 @@ private val LocalSymbols=staticCompositionLocalOf{false}
     }
    }
   }
- }
 }
 @Composable fun Brand(v:Vendor,size:Int=44){
  val tint=if(Panel.luminance()>.5f)Color.Black.copy(alpha=.48f).compositeOver(v.tint) else v.tint

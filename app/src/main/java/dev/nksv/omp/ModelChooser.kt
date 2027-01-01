@@ -3,7 +3,13 @@ package dev.nksv.omp
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -50,7 +56,69 @@ private enum class PickerPage(private val text:()->String){
  val title get()=text()
 }
 
-@Composable fun Models(vm:Pocket){
+// A dialog owns a different window, so showing it disconnects the editor from
+// the IME. Keep an already-open keyboard and slide the same list over the chat.
+internal class KeyboardModels {
+ var editor by mutableStateOf<FocusRequester?>(null)
+ var back:()->Unit={}
+}
+internal val LocalKeyboardModels=compositionLocalOf<KeyboardModels?>{null}
+
+@Composable internal fun KeyboardModelOverlay(vm:Pocket,host:KeyboardModels,visible:Boolean){
+ val motion=LocalLook.current.motion
+ val slide=motion==Motion.FULL
+ val fade=motion!=Motion.OFF
+ LaunchedEffect(visible){
+  if(!visible){
+   if(vm.sheet==PocketSheet.None)host.editor?.requestFocus()
+   host.editor=null
+   host.back={}
+  }
+ }
+ androidx.compose.animation.AnimatedVisibility(visible,modifier=Modifier.fillMaxSize(),
+  enter=if(fade)fadeIn(tween(145)) else EnterTransition.None,
+  exit=if(fade)fadeOut(tween(155)) else ExitTransition.None){
+  val close={if(visible)vm.sheet=PocketSheet.None}
+  val density=LocalDensity.current
+  var drag by remember{mutableFloatStateOf(0f)}
+  var dragging by remember{mutableStateOf(false)}
+  val offset=animateFloatAsState(drag,if(dragging||!slide)snap() else spring(.94f,750f),label="picker drag")
+  val title=bi("Модель","Model")
+  Box(Modifier.fillMaxSize().background(Color.Black.copy(.5f))
+   .then(if(visible)Modifier.semantics{paneTitle=title} else Modifier.clearAndSetSemantics{}),
+   contentAlignment=Alignment.BottomCenter){
+   Box(Modifier.matchParentSize().clickable(remember{MutableInteractionSource()},indication=null,
+    onClickLabel=bi("Закрыть","Close"),role=Role.Button,onClick=close))
+   Box(Modifier.widthIn(max=640.dp).fillMaxWidth().imePadding().navigationBarsPadding().padding(top=16.dp)
+    .animateEnterExit(
+     enter=if(slide)slideInVertically(tween(240,easing=LinearOutSlowInEasing)){it} else EnterTransition.None,
+     exit=if(slide)slideOutVertically(tween(185,easing=FastOutLinearInEasing)){it} else ExitTransition.None)
+    .graphicsLayer{translationY=offset.value}
+    .draggable(rememberDraggableState{drag=(drag+it).coerceAtLeast(0f)},orientation=Orientation.Vertical,
+     enabled=visible,onDragStarted={dragging=true},onDragStopped={speed->
+      if(drag>with(density){72.dp.toPx()}||speed>with(density){900.dp.toPx()})close()
+      else drag=0f
+      dragging=false
+     })){
+    ModelPicker(vm,host)
+   }
+  }
+ }
+}
+
+@Composable private fun ModelSheet(vm:Pocket,host:KeyboardModels?,back:()->Unit,content:@Composable ColumnScope.()->Unit){
+ if(host==null)Sheet(vm,"",handleBack=false){
+  BackHandler(onBack=back)
+  content()
+ }else{
+  SideEffect{if(vm.sheet==PocketSheet.Models)host.back=back}
+  SheetFace("",back,rounded(26),floating=true,aboveIme=true,content=content)
+ }
+}
+
+@Composable fun Models(vm:Pocket)=ModelPicker(vm,null)
+
+@Composable private fun ModelPicker(vm:Pocket,host:KeyboardModels?){
  val accounts=remember(vm.accounts){providerOrder.filter{it.id in vm.accounts}}
  val current=remember(vm.models,vm.chosen,vm.accounts){vm.current?.takeIf{it.source in vm.accounts}}
  val shelf=remember(vm.models,vm.accounts,vm.favourites,vm.recent){modelShelf(vm.models,vm.accounts,vm.favourites,vm.recent)}
@@ -117,8 +185,10 @@ private enum class PickerPage(private val text:()->String){
   }
  }
  val motion=LocalMotion.current
- Sheet(vm,"",handleBack=false){
-  BackHandler{back()}
+ if(host!=null)LaunchedEffect(page){
+  if(page!=PickerPage.Library&&vm.sheet==PocketSheet.Models)host.editor?.requestFocus()
+ }
+ ModelSheet(vm,host,::back){
   Box(Modifier.fillMaxWidth().heightIn(min=48.dp),contentAlignment=Alignment.Center){
    Box(Modifier.align(Alignment.CenterStart)){
     if(page==start)Round(R.drawable.ic_x,bi("Закрыть","Close"),Color.Transparent,Ink,48,20,::close)
@@ -142,7 +212,7 @@ private enum class PickerPage(private val text:()->String){
    Message(bi("Нет подключений","No connections")){
     EmptyAction(bi("Подключить провайдера","Connect provider")){if(vm.leaveProject()){close();vm.tab=Tabs.Providers}}
    }
-   return@Sheet
+   return@ModelSheet
   }
   val height=(LocalConfiguration.current.screenHeightDp*.66f).dp.coerceAtLeast(270.dp)
   val sort={parent=page;page=PickerPage.Pins}

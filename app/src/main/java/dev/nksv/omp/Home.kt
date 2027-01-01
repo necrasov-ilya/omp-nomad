@@ -71,7 +71,8 @@ import kotlin.math.*
 }
 @Composable fun Root(vm:Pocket){
  val pick=rememberImport(vm)
- CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick){
+ val keyboardModels=remember(vm.active.id,vm.tab,vm.projectPage,vm.panel){KeyboardModels()}
+ CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick,LocalKeyboardModels provides keyboardModels){
  val addSources=rememberSourcePicker(vm)
  val drawer=rememberDrawerState(DrawerValue.Closed)
  LaunchedEffect(vm.tab,vm.projectPage){
@@ -133,7 +134,7 @@ import kotlin.math.*
  key(vm.sheet){
  when(vm.sheet){
   PocketSheet.None->Unit
-  PocketSheet.Models->Models(vm)
+  PocketSheet.Models->if(keyboardModels.editor==null)Models(vm)
   PocketSheet.Runs->RunSheet(vm)
   PocketSheet.Project->ProjectEditor(vm)
   PocketSheet.Access->AccessSheet(vm)

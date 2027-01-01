@@ -157,10 +157,9 @@ import kotlin.math.*
  }
  val connected=vm.accounts.isNotEmpty()
  val ready=connected&&vm.current?.source in vm.accounts
- val mark=LocalConfiguration.current.screenHeightDp>=560&&!WindowInsets.isImeVisible
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
   horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-  if(mark)PocketEmblem()
+  PocketEmblem()
   if(ready)Message(bi("Что соберём?","What shall we build?"),hero=true)
   else Message(bi("Что соберём?","What shall we build?"),hero=true){
    EmptyAction(if(connected)bi("Выбрать модель","Choose a model") else bi("Подключить провайдера","Connect provider")){

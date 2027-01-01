@@ -50,14 +50,19 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
  val picker=remember(vm.active.id,model,vm.activeBusy,vm.sheet,vm.tab,vm.panel,vm.projectPage){EffortPicker(model)}
  val add=remember{AddAnchor()}
  val adding=vm.sheet==PocketSheet.Add
- val dismiss:()->Unit={if(adding)vm.sheet=PocketSheet.None else picker.open=false}
- val overlay=picker.open||adding
+ val models=LocalKeyboardModels.current
+ val choosing=models?.editor!=null&&vm.sheet==PocketSheet.Models
+ val dismiss:()->Unit={
+  if(choosing)models?.back?.invoke() else if(adding)vm.sheet=PocketSheet.None else picker.open=false
+ }
+ val overlay=picker.open||adding||choosing
  Box(modifier.onGloballyPositioned{add.origin=it.positionInRoot().round()}
   .then(if(overlay)effortBack(dismiss) else Modifier),contentAlignment=Alignment.BottomCenter){
   CompositionLocalProvider(LocalEffortPicker provides picker,LocalAddAnchor provides add){
    Box(Modifier.fillMaxSize().then(if(overlay)Modifier.clearAndSetSemantics{} else Modifier)){body()}
   }
   AddBubble(vm,add)
+  if(models!=null)KeyboardModelOverlay(vm,models,choosing)
   if(model!=null)key(picker){
    val motion=LocalLook.current.motion
    androidx.compose.animation.AnimatedVisibility(picker.open,modifier=Modifier.matchParentSize(),
@@ -194,6 +199,12 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  val motion=LocalMotion.current
  val pulse=rememberPulse()
  val openAiPicker=LocalLook.current.openAiPicker
+ val keyboardModels=LocalKeyboardModels.current
+ val overKeyboard=!openAiPicker&&focused&&WindowInsets.isImeVisible
+ fun chooseModel(efforts:Boolean=false){
+  if(overKeyboard&&vm.accounts.isNotEmpty())keyboardModels?.editor=input
+  vm.pickModels(efforts=efforts)
+ }
  fun expandDraft(open:Boolean){
   if(!motion&&draft.action==null)vm.draftExpanded=open
   else draft.action=if(open)DraftAction.Open else DraftAction.Close
@@ -205,7 +216,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
   else->Modifier
  }
  fun send(mode:Delivery){
-  if(!hasContent||vm.importing||vm.sheet==PocketSheet.Add||picker.open||voice.active||run?.submitting!=null)return
+  if(!hasContent||vm.importing||vm.sheet==PocketSheet.Add||vm.sheet==PocketSheet.Models||picker.open||voice.active||run?.submitting!=null)return
   keyboard?.hide()
   focus.clearFocus()
   // Sending never waits for the editor transition, even mid-expansion.
@@ -254,7 +265,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
      Text(remote.model.ifBlank{remote.chat.pretty},color=Ink,fontSize=12.5.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
    }else ModelControls(picker.model,level,Modifier.weight(1f).graphicsLayer{alpha=(openness-.58f)/.42f},
-    !brief&&run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{if(openAiPicker)picker.open=true else vm.pickModels(efforts=true)})
+    !brief&&run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{chooseModel()},{if(openAiPicker)picker.open=true else chooseModel(efforts=true)})
    if(long&&!brief&&!expanded){
     InputButton(R.drawable.ic_expand,bi("Развернуть поле ввода","Expand composer"),17){expandDraft(true)}
    }
@@ -335,6 +346,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
      BasicTextField(value,{next->
       if(voice.active)return@BasicTextField
       picker.open=false
+      if(keyboardModels?.editor===input&&vm.sheet==PocketSheet.Models&&next.text!=value.text)vm.sheet=PocketSheet.None
       editing=next
       if(next.text!=vm.draft)vm.updateDraft(next.text)
      },Modifier.fillMaxSize().then(if(recording)Modifier.alpha(0f).clearAndSetSemantics{} else Modifier).focusRequester(input).verticalScroll(scroll).onPreviewKeyEvent{
