@@ -121,7 +121,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
 }
 
 @Composable fun Providers(vm:Pocket,drawer:()->Unit,setup:Boolean=false){
- var query by remember{mutableStateOf("")}
+ var query by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
  val word=query.trim()
  val groups=remember(vm.models){vm.models.groupBy{it.source}}
  val current=remember(vm.chosen,vm.models){vm.current}
@@ -222,9 +222,7 @@ private fun Vendor.keyHint()=when(id){
  val methods=routesByVendor[baseId].orEmpty()
  val count=remember(vm.models,v.id){vm.models.count{it.source==v.id}}
  var saving by remember{mutableStateOf(false)}
- Sheet(vm,if(has)bi("Подключение","Connection") else bi("Новый провайдер","New provider"),close={
-  if(!saving)vm.sheet=PocketSheet.None
- }){
+ Sheet(vm,if(has)bi("Подключение","Connection") else bi("Новый провайдер","New provider"),canDismiss=!saving){
   val keyboard=LocalSoftwareKeyboardController.current
   val focus=LocalFocusManager.current
   Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=6.dp)){

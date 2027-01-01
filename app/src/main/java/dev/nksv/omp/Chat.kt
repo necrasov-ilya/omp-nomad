@@ -176,7 +176,7 @@ import kotlin.math.*
  if(!appeared||motion==Motion.OFF){content();return}
  val visible=remember{MutableTransitionState(false).apply{targetState=true}}
  val grow=if(motion==Motion.FULL)expandVertically(tween(190,easing=LinearOutSlowInEasing),
-  expandFrom=Alignment.Top,initialHeight={minOf(it,it/2)}) else EnterTransition.None
+  expandFrom=Alignment.Top,initialHeight={it/2}) else EnterTransition.None
  AnimatedVisibility(visible,enter=fadeIn(tween(160))+grow,exit=ExitTransition.None){content()}
 }
 
@@ -301,9 +301,9 @@ import kotlin.math.*
 
 @Composable private fun ChatMenu(vm:Pocket){
  val ctx=LocalContext.current
- val chat=vm.active
  val close={vm.sheet=PocketSheet.None}
  ActionBubble(bi("Действия чата","Chat actions"),end=true,close=close,visible=vm.sheet==PocketSheet.Menu){
+  val chat=vm.active
   if(vm.busy)BubbleAction(R.drawable.ic_activity,bi("Активные задачи","Active tasks")){vm.sheet=PocketSheet.Runs}
   if(!chat.remote)BubbleAction(R.drawable.ic_folder_open,bi("Файлы проекта","Project files")){close();vm.panel=PocketPanel.Files}
   if(chat.lines.isNotEmpty()){

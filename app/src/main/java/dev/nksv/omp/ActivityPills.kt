@@ -112,13 +112,16 @@ private enum class ActivityType{Agents,Plan}
 
 @Composable internal fun AgentDetail(agent:AgentStatus){
  var open by remember(agent.id){mutableStateOf(false)}
- Column(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{open=!open}).padding(vertical=6.dp)){
+ val move=LocalLook.current.motion==Motion.FULL
+ val degrees=animateFloatAsState(if(open)180f else 0f,if(move)tween(190) else snap(),label="agent details")
+ val reveal=if(move)Modifier.animateContentSize(tween(190,easing=LinearOutSlowInEasing)) else Modifier
+ Column(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{open=!open}).then(reveal).padding(vertical=6.dp)){
   Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
    Glyph(if(agent.active)R.drawable.ic_sparkles else if(agent.state=="completed")R.drawable.ic_check else R.drawable.ic_circle_alert,
     if(agent.active)Sky else if(agent.state=="completed")Mint else Alarm,14)
    Text(agent.name,Modifier.weight(1f),color=Ink,fontSize=13.sp,fontWeight=Medium)
    if(agent.millis>0)Text(elapsedLabel(agent.millis),color=Muted,fontSize=11.sp)
-   Glyph(R.drawable.ic_chevron_down,Muted,13,mod=Modifier.rotate(if(open)180f else 0f))
+   Glyph(R.drawable.ic_chevron_down,Muted,13,mod=Modifier.graphicsLayer{rotationZ=degrees.value})
   }
   if(agent.task.isNotBlank())Text(agent.task,color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=if(open)Int.MAX_VALUE else 2,overflow=TextOverflow.Ellipsis)
   if(agent.activity.isNotBlank()&&agent.active)Text(agent.activity,color=Sky,fontSize=12.sp,lineHeight=16.sp)

@@ -157,7 +157,7 @@ internal class AddAnchor {
   val pick=LocalAttachmentPicker.current
   BubbleAction(R.drawable.ic_camera,stringResource(R.string.add_camera)){close();pick(Camera)}
   BubbleAction(R.drawable.ic_image,stringResource(R.string.add_photo)){close();pick("image/*")}
-  if(!vm.active.remote){
+  if(!vm.activeRemote){
    BubbleAction(R.drawable.ic_paperclip,stringResource(R.string.add_files)){close();pick("*/*")}
    Rule()
    BubbleAction(R.drawable.ic_zap,bi("Быстрые действия","Quick actions")){vm.sheet=PocketSheet.Shortcuts}

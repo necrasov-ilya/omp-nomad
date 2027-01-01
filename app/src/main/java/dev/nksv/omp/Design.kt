@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.launch
 import kotlin.math.*
 
 val Ground:Color @Composable get()=MaterialTheme.colorScheme.background
@@ -168,7 +169,7 @@ private fun typography(family:FontFamily):Typography{
   if(scale==1f)system else Density(system.density,system.fontScale*scale)
  }
  LocalActivity.current?.window?.let{window->
-  SideEffect{
+  LaunchedEffect(window,dark,darkBars){
    WindowCompat.getInsetsController(window,window.decorView).apply{
     isAppearanceLightStatusBars=!dark&&!darkBars
     isAppearanceLightNavigationBars=!dark&&!darkBars
@@ -424,19 +425,39 @@ private val LocalSymbols=staticCompositionLocalOf{false}
   else if(value.isNotEmpty())Round(R.drawable.ic_x,bi("Очистить","Clear"),Color.Transparent,Muted,40,17){onChange("")}
  }
 }
-@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},handleBack:Boolean=true,content:@Composable ColumnScope.()->Unit){
- val state=rememberModalBottomSheetState(skipPartiallyExpanded=true)
+@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},handleBack:Boolean=true,canDismiss:Boolean=true,content:@Composable ColumnScope.()->Unit){
+ val allowed by rememberUpdatedState(canDismiss)
+ val state=rememberModalBottomSheetState(skipPartiallyExpanded=true,confirmValueChange={it!=SheetValue.Hidden||allowed})
+ val scope=rememberCoroutineScope()
+ val latestClose by rememberUpdatedState(close)
+ val animate=LocalMotion.current
+ var closing by remember{mutableStateOf(false)}
+ // The close button follows the same sheet anchors as a drag or system Back.
+ // The host can replace a modal mid-transition, cancelling this scope.
+ val dismiss:()->Unit={
+  if(allowed&&!closing){
+   if(!animate)latestClose() else{
+    closing=true
+    scope.launch{
+     try{
+      state.hide()
+      if(!state.isVisible&&allowed)latestClose()
+     }finally{closing=false}
+    }
+   }
+  }
+ }
  val floating=LocalCompactUi.current
  val corner=((if(floating)26 else 30)*LocalRadius.current).dp
  val shape=if(floating)RoundedCornerShape(corner) else RoundedCornerShape(topStart=corner,topEnd=corner)
  val gap=if(LocalConfiguration.current.screenHeightDp<600)16.dp else 20.dp
  // Outside both the surface and Material's drag anchors. The dialog already removes the IME.
  val bounds=Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=gap)
- ModalBottomSheet(onDismissRequest=close,modifier=bounds,sheetState=state,containerColor=if(floating)Color.Transparent else Panel,contentColor=Ink,
+ ModalBottomSheet(onDismissRequest={if(!closing&&allowed)latestClose()},modifier=bounds,sheetState=state,containerColor=if(floating)Color.Transparent else Panel,contentColor=Ink,
   scrimColor=Color.Black.copy(if(floating).50f else .58f),shape=shape,dragHandle=null,
   properties=ModalBottomSheetProperties(shouldDismissOnBackPress=handleBack),
   contentWindowInsets={WindowInsets(0,0,0,0)}){
-  SheetFace(title,close,shape,floating,content=content)
+  SheetFace(title,dismiss,shape,floating,content=content)
  }
 }
 

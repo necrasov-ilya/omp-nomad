@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.json.JSONArray
+import kotlinx.coroutines.launch
 
 internal fun readModelPins(prefs:SharedPreferences):List<String>{
  val raw=prefs.getString("modelPins",null)
@@ -37,7 +39,15 @@ internal fun readModelPins(prefs:SharedPreferences):List<String>{
 internal fun modelShelf(models:List<Model>,accounts:Set<String>,pins:List<String>,recent:List<String>,
  source:String="",query:String=""):List<Model>{
  val rank=(pins+recent).distinct().withIndex().associate{it.value to it.index}
- val words=query.trim().split(Regex("\\s+")).filter{it.isNotEmpty()}
+ return filterModels(models,accounts,source,query).sortedBy{rank[it.key]?:Int.MAX_VALUE}
+}
+
+private val splitQuery=Regex("\\s+")
+// Filtering a ranked shelf preserves its order. Avoid rebuilding the pin
+// index and sorting the entire model catalogue for every keystroke.
+private fun filterModels(models:List<Model>,accounts:Set<String>,source:String,query:String):List<Model>{
+ if(query.isBlank())return models.filter{it.source in accounts&&(source.isEmpty()||it.source==source)}
+ val words=query.trim().split(splitQuery)
  val providers=accounts.associateWith{key->words.filterNot{word->
   val v=vendor(key)
   when(word.lowercase()){
@@ -48,7 +58,7 @@ internal fun modelShelf(models:List<Model>,accounts:Set<String>,pins:List<String
  }}
  return models.filter{m->(source.isEmpty()||source==m.source)&&providers[m.source]?.all{
   m.name.contains(it,true)||m.key.contains(it,true)
- }==true}.sortedBy{rank[it.key]?:Int.MAX_VALUE}
+ }==true}
 }
 
 private enum class PickerPage(private val text:()->String){
@@ -82,7 +92,8 @@ internal val LocalKeyboardModels=compositionLocalOf<KeyboardModels?>{null}
   val density=LocalDensity.current
   var drag by remember{mutableFloatStateOf(0f)}
   var dragging by remember{mutableStateOf(false)}
-  val offset=animateFloatAsState(drag,if(dragging||!slide)snap() else spring(.94f,750f),label="picker drag")
+  val settle=remember{Animatable(0f)}
+  val scope=rememberCoroutineScope()
   val title=bi("Модель","Model")
   Box(Modifier.fillMaxSize().background(Color.Black.copy(.5f))
    .then(if(visible)Modifier.semantics{paneTitle=title} else Modifier.clearAndSetSemantics{}),
@@ -93,12 +104,19 @@ internal val LocalKeyboardModels=compositionLocalOf<KeyboardModels?>{null}
     .animateEnterExit(
      enter=if(slide)slideInVertically(tween(240,easing=LinearOutSlowInEasing)){it} else EnterTransition.None,
      exit=if(slide)slideOutVertically(tween(185,easing=FastOutLinearInEasing)){it} else ExitTransition.None)
-    .graphicsLayer{translationY=offset.value}
+    .graphicsLayer{translationY=if(dragging)drag else settle.value}
     .draggable(rememberDraggableState{drag=(drag+it).coerceAtLeast(0f)},orientation=Orientation.Vertical,
-     enabled=visible,onDragStarted={dragging=true},onDragStopped={speed->
+     enabled=visible,onDragStarted={
+      settle.stop()
+      drag=settle.value
+      dragging=true
+     },onDragStopped={speed->
       if(drag>with(density){72.dp.toPx()}||speed>with(density){900.dp.toPx()})close()
-      else drag=0f
-      dragging=false
+      else{
+       settle.snapTo(if(slide)drag else 0f)
+       dragging=false
+       if(slide)scope.launch{settle.animateTo(0f,spring(.94f,750f),initialVelocity=speed.coerceIn(-1800f,0f))}
+      }
      })){
     ModelPicker(vm,host)
    }
@@ -122,7 +140,8 @@ internal val LocalKeyboardModels=compositionLocalOf<KeyboardModels?>{null}
  val accounts=remember(vm.accounts){providerOrder.filter{it.id in vm.accounts}}
  val current=remember(vm.models,vm.chosen,vm.accounts){vm.current?.takeIf{it.source in vm.accounts}}
  val shelf=remember(vm.models,vm.accounts,vm.favourites,vm.recent){modelShelf(vm.models,vm.accounts,vm.favourites,vm.recent)}
- val pins=remember(shelf,vm.favourites){shelf.filter{it.key in vm.favourites}}
+ val favourites=remember(vm.favourites){vm.favourites.toSet()}
+ val pins=remember(shelf,favourites){shelf.filter{it.key in favourites}}
  val legacy=LocalLook.current.openAiPicker
  val start=when{
   legacy||vm.pickerSource.isNotEmpty()->PickerPage.Library
@@ -149,17 +168,17 @@ internal val LocalKeyboardModels=compositionLocalOf<KeyboardModels?>{null}
  // closes this sheet. An extra library choice gets its own trailing slot.
  val suggestions=remember(shelf,pins,vm.pinnedOnly,current){
   if(vm.pinnedOnly&&pins.isNotEmpty())pins else
-   (pins+listOfNotNull(current)+shelf).distinctBy{it.key}.take(maxOf(4,pins.size+1))
+   (pins.asSequence()+listOfNotNull(current)+shelf).distinctBy{it.key}.take(maxOf(4,pins.size+1)).toList()
  }
  val quick=remember(suggestions,fromLibrary){
   val extra=fromLibrary
   if(extra!=null&&extra !in suggestions)suggestions+extra else suggestions
  }
  val quickList=rememberLazyListState()
- val found=remember(shelf,source,query){
-  if(source.isEmpty()&&query.isBlank())shelf else modelShelf(shelf,vm.accounts,vm.favourites,vm.recent,source,query)
+ val found=remember(shelf,vm.accounts,source,query){
+  if(source.isEmpty()&&query.isBlank())shelf else filterModels(shelf,vm.accounts,source,query)
  }
- val subset=remember(only,pins,found){if(only&&pins.isNotEmpty())found.filter{it.key in vm.favourites} else found}
+ val subset=remember(only,pins,found,favourites){if(only&&pins.isNotEmpty())found.filter{it.key in favourites} else found}
  val visible=when(page){
   PickerPage.Library->selected in subset
   PickerPage.Main->selected in quick
@@ -185,6 +204,8 @@ internal val LocalKeyboardModels=compositionLocalOf<KeyboardModels?>{null}
   }
  }
  val motion=LocalMotion.current
+ val style=LocalLook.current.motion
+ val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  if(host!=null)LaunchedEffect(page){
   if(page!=PickerPage.Library&&vm.sheet==PocketSheet.Models)host.editor?.requestFocus()
  }
@@ -218,10 +239,12 @@ internal val LocalKeyboardModels=compositionLocalOf<KeyboardModels?>{null}
   val sort={parent=page;page=PickerPage.Pins}
   AnimatedContent(page,modifier=Modifier.fillMaxWidth().heightIn(max=height).weight(1f,fill=false),
    contentAlignment=Alignment.TopCenter,transitionSpec={
-    val direction=if(targetState.ordinal>initialState.ordinal)1 else -1
-    if(!motion)EnterTransition.None togetherWith ExitTransition.None else
-     (fadeIn(tween(160))+slideInHorizontally(tween(195)){direction*it/6}) togetherWith
-      (fadeOut(tween(95))+slideOutHorizontally(tween(170)){-direction*it/9})
+    val forward=(targetState.ordinal>initialState.ordinal)!=rtl
+    when(style){
+     Motion.OFF->(EnterTransition.None togetherWith ExitTransition.None) using null
+     Motion.CALM->(fadeIn(tween(110)) togetherWith fadeOut(tween(105))) using null
+     Motion.FULL->sectionChange(forward) using SizeTransform{_,_->tween(220,easing=LinearOutSlowInEasing)}
+    }
    },label="Model pages"){screen->
    when(screen){
     PickerPage.Main->{

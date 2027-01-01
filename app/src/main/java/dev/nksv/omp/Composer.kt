@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -171,6 +172,38 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  key(vm.activeId){ComposerBody(vm,voice,begin,compact,project)}
 }
 
+// Read IME travel in the same measure pass as the scaffold. Reading it in
+// composition makes the editor trail the keyboard by one frame.
+private fun Modifier.keyboardGap(ime:WindowInsets)=layout{measurable,limits->
+ val gap=(4.dp.roundToPx()+minOf(8.dp.roundToPx(),(ime.getBottom(this)*.06f).roundToInt()))
+  .coerceAtMost(limits.maxHeight)
+ val child=measurable.measure(limits.offset(vertical=-gap))
+ layout(child.width,child.height+gap){child.place(0,0)}
+}
+
+// The trailing slot grows from the right, with a fixed icon and touch target.
+// A disappearing action becomes inert immediately, even during a rapid resend.
+@Composable private fun ActionSlot(visible:Boolean,content:@Composable ()->Unit){
+ val motion=LocalLook.current.motion
+ val progress=animateFloatAsState(if(visible)1f else 0f,
+  if(motion==Motion.FULL)tween(165,easing=LinearOutSlowInEasing) else snap(),label="editor action")
+ Box(Modifier.layout{measurable,limits->
+  val width=48.dp.roundToPx().coerceAtMost(limits.maxWidth)
+  val child=measurable.measure(limits.copy(minWidth=width,maxWidth=width))
+  val shown=(width*progress.value).roundToInt()
+  layout(shown,child.height){
+   if(shown>0)child.placeRelativeWithLayer(shown-width,0){
+    val t=progress.value
+    alpha=((t-.28f)/.72f).coerceIn(0f,1f)
+    scaleX=.82f+.18f*t
+    scaleY=scaleX
+   }
+  }
+ }.height(48.dp),contentAlignment=Alignment.Center){
+  if(visible)content()
+ }
+}
+
 @Composable internal fun ComposerBody(vm:Pocket,voice:Dictation,begin:()->Unit,compact:Boolean=false,project:Boolean=false){
  val keyboard=LocalSoftwareKeyboardController.current
  val focus=LocalFocusManager.current
@@ -188,7 +221,8 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  SideEffect{if(editing!=value)editing=value}
  var layout by remember{mutableStateOf<TextLayoutResult?>(null)}
  val scroll=rememberScrollState()
- val long=(layout?.lineCount?:0)>5||scroll.canScrollForward||scroll.canScrollBackward
+ val long by remember(scroll){derivedStateOf{(layout?.lineCount?:0)>5||scroll.canScrollForward||scroll.canScrollBackward}}
+ val textHeight by remember{derivedStateOf{layout?.size?.height?:0}}
  val brief=compact&&remote==null&&!voice.active&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!expanded&&
   vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
  val level=picker.values.firstOrNull{
@@ -224,16 +258,17 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
   vm.draftExpanded=false
   vm.sendTo(run,mode)
  }
- LaunchedEffect(value,layout,scroll.viewportSize,focused){
-  // Restoring an unfocused draft must not scroll an empty trailing line into view.
+ // The caret needs glyph geometry on every edit. Recompose the outer
+ // controls only when the line height or the overflow flag actually changes.
+ LaunchedEffect(scroll,focused){
   if(!focused)return@LaunchedEffect
-  val result=layout?:return@LaunchedEffect
-  if(result.layoutInput.text.text!=value.text||scroll.viewportSize<=0)return@LaunchedEffect
-  val caret=result.getCursorRect(value.selection.end)
-  val bottom=scroll.value+scroll.viewportSize
-  when{
-   caret.bottom>bottom->scroll.scrollTo((caret.bottom-scroll.viewportSize).roundToInt())
-   caret.top<scroll.value->scroll.scrollTo(caret.top.roundToInt())
+  snapshotFlow{Triple(editing,layout,scroll.viewportSize)}.collect{(field,result,viewport)->
+   if(result==null||result.layoutInput.text.text!=field.text||viewport<=0)return@collect
+   val caret=result.getCursorRect(field.selection.end)
+   when{
+    caret.bottom>scroll.value+viewport->scroll.scrollTo((caret.bottom-viewport).roundToInt())
+    caret.top<scroll.value->scroll.scrollTo(caret.top.roundToInt())
+   }
   }
  }
  val recording=voice.active
@@ -266,31 +301,32 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
     }
    }else ModelControls(picker.model,level,Modifier.weight(1f).graphicsLayer{alpha=(openness-.58f)/.42f},
     !brief&&run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{chooseModel()},{if(openAiPicker)picker.open=true else chooseModel(efforts=true)})
-   if(long&&!brief&&!expanded){
+   ActionSlot(long&&!brief&&!expanded){
     InputButton(R.drawable.ic_expand,bi("Развернуть поле ввода","Expand composer"),17){expandDraft(true)}
    }
    InputButton(R.drawable.ic_mic,stringResource(R.string.voice_mic),19,feedback=null,onClick=begin)
-   when{
-    vm.importing||remote?.submitting==true||run?.submitting!=null||run?.stopping==true->Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
-     val description=when{vm.importing->stringResource(R.string.importing);run?.stopping==true->bi("Остановка","Stopping");else->bi("Отправка","Sending")}
-     CircularProgressIndicator(modifier=Modifier.size(18.dp).semantics{contentDescription=description},strokeWidth=2.dp,color=Sky)
+   val pending=vm.importing||remote?.submitting==true||run?.submitting!=null||run?.stopping==true
+   ActionSlot(pending||hasContent||run!=null||remote?.running==true){
+    when{
+     pending->Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
+      val description=when{vm.importing->stringResource(R.string.importing);run?.stopping==true->bi("Остановка","Stopping");else->bi("Отправка","Sending")}
+      CircularProgressIndicator(modifier=Modifier.size(18.dp).semantics{contentDescription=description},strokeWidth=2.dp,color=Sky)
+     }
+     hasContent->SendButton(run,vm,::send)
+     run!=null||remote?.running==true->InputButton(R.drawable.ic_square,stringResource(R.string.stop_task),13,Ink,Ground,Pulse.Stop){vm.stop()}
     }
-    hasContent->SendButton(run,vm,::send)
-    run!=null||remote?.running==true->InputButton(R.drawable.ic_square,stringResource(R.string.stop_task),13,Ink,Ground,Pulse.Stop){vm.stop()}
    }
   }
  }
- // Increase the clearance continuously with IME travel. A boolean visibility
- // switch here would kick the field before the keyboard starts moving.
  val ime=WindowInsets.ime.exclude(WindowInsets.navigationBars)
- val travel=with(LocalDensity.current){ime.getBottom(this).toDp()}
- val bottom=4.dp+(travel*.08f).coerceAtMost(10.dp)
- val editor=if(expanded)Modifier.fillMaxSize().background(Ground).padding(6.dp,0.dp,6.dp,bottom)
+ val editor=if(expanded)Modifier.fillMaxSize().background(Ground).padding(horizontal=6.dp)
   .semantics{paneTitle=bi("Черновик","Draft")} else
-  Modifier.widthIn(max=720.dp).fillMaxWidth().padding(start=11.dp,end=11.dp,top=3.dp,bottom=bottom)
+  Modifier.widthIn(max=720.dp).fillMaxWidth().padding(start=11.dp,end=11.dp,top=3.dp)
+ val editorAlpha=animateFloatAsState(if(picker.open)0f else 1f,
+  if(motion)tween(if(picker.open)130 else 108) else snap(),label="effort editor")
  val shift=if(expanded)32.dp else (-12).dp
- BoxWithConstraints(editor.then(back).onSizeChanged{if(!expanded)draft.compactHeight=it.height}.graphicsLayer{
-  alpha=if(picker.open)0f else 1f
+ BoxWithConstraints(editor.keyboardGap(ime).then(back).onSizeChanged{if(!expanded)draft.compactHeight=it.height}.graphicsLayer{
+  alpha=editorAlpha.value
   translationY=if(fullMotion)shift.toPx()*(1f-draft.visible.value) else 0f
  }){
   val short=maxHeight<210.dp
@@ -305,7 +341,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
   val line=with(LocalDensity.current){21.sp.toDp()}
   val available=(maxHeight-68.dp-(if(vm.attachments.isEmpty()||!roomForFiles)0.dp else photoHeight+8.dp)
    -(if(waiting.isNotEmpty()&&!short)26.dp else 0.dp)).coerceAtLeast(line)
-  val natural=with(LocalDensity.current){(layout?.size?.height?:0).toDp()}.coerceAtLeast(line)
+  val natural=with(LocalDensity.current){textHeight.toDp()}.coerceAtLeast(line)
   val target=if(recording)minOf(available,line*2) else minOf(available,natural,line*6)
   val height by animateDpAsState(target,if(motion)spring(.92f,710f) else snap(),label="editor height")
   // Keep the same BasicTextField and focus connection in both layouts.

@@ -51,6 +51,45 @@ class NavigationLogicTest {
 class NavigationTest {
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
+ @Test fun fastTabReversalsKeepTheDraftAndTheProviderFilter(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.FULL)}
+  vm.updateDraft("Мой черновик")
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  ui.onNodeWithText("Мой черновик").assertIsDisplayed()
+  ui.runOnIdle{vm.tab=Tabs.Providers}
+  ui.onNode(hasSetTextAction()).performTextInput("Nano")
+  ui.mainClock.autoAdvance=false
+  try{
+   for(tab in listOf(Tabs.Projects,Tabs.Settings,Tabs.Chat,Tabs.Providers,Tabs.Chat)){
+    ui.runOnIdle{vm.tab=tab}
+    ui.mainClock.advanceTimeBy(64)
+   }
+   ui.mainClock.advanceTimeBy(440)
+  }finally{ui.mainClock.autoAdvance=true}
+  ui.onNodeWithText("Мой черновик").assertIsDisplayed()
+  ui.onNodeWithContentDescription("Чат").assertIsSelected()
+  ui.runOnIdle{vm.tab=Tabs.Providers}
+  ui.onNode(hasSetTextAction()).assertTextContains("Nano")
+ }
+
+ @Test fun closeButtonLetsTheSheetFinishItsExit(){
+  val vm=Pocket(ui.activity)
+  vm.appearance.update{copy(motion=Motion.FULL)}
+  vm.sheet=PocketSheet.Language
+  ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
+  val close=ui.onNodeWithContentDescription("Закрыть")
+  close.assertIsDisplayed()
+  ui.mainClock.autoAdvance=false
+  try{
+   close.performClick()
+   ui.mainClock.advanceTimeByFrame()
+   ui.runOnIdle{check(vm.sheet==PocketSheet.Language)}
+   ui.mainClock.advanceTimeBy(1000)
+  }finally{ui.mainClock.autoAdvance=true}
+  ui.runOnIdle{check(vm.sheet==PocketSheet.None)}
+ }
+
  @Test fun iconOnlyDockKeepsAccessibleTargetsAndChatSwitchesOnTap(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(scale=maxScale,font=Lettering.MONO,motion=Motion.OFF)}

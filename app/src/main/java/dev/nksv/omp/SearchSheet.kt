@@ -122,7 +122,7 @@ import androidx.compose.ui.unit.*
  var saving by remember{mutableStateOf(false)}
  val scroll=rememberScrollState()
  val service=editor
- Sheet(vm,service?.title?:bi("Поиск в интернете","Web search"),close={if(!saving)vm.sheet=PocketSheet.None}){
+ Sheet(vm,service?.title?:bi("Поиск в интернете","Web search"),canDismiss=!saving){
   if(service!=null){
    SearchEditor(vm,service,saving,{saving=it},onSelected){editor=null}
    return@Sheet
