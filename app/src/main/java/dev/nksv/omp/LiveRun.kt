@@ -69,4 +69,20 @@ internal class LiveRun(chat:ThreadData,val slot:Int,val model:Model?=null,val to
  }
 }
 
-internal fun ThreadData.withReply(line:Line)=copy(lines=lines.toMutableList().apply{set(lastIndex,line)})
+// Every token replaces just the last line. Share a single immutable history
+// across snapshots, without chaining lists or retaining previous replies.
+internal class ReplyLines(val history:List<Line>,private val reply:Line):AbstractList<Line>(),RandomAccess{
+ override val size get()=history.size+1
+ override fun get(index:Int)=if(index==history.size)reply else history[index]
+ override fun equals(other:Any?):Boolean{
+  if(other is ReplyLines&&other.history===history)return reply==other.reply
+  return super.equals(other)
+ }
+ override fun hashCode()=super.hashCode()
+}
+
+internal fun ThreadData.withReply(line:Line):ThreadData{
+ require(lines.isNotEmpty())
+ val history=(lines as? ReplyLines)?.history?:lines.dropLast(1)
+ return copy(lines=ReplyLines(history,line))
+}

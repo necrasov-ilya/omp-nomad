@@ -26,6 +26,21 @@ import kotlin.math.abs
 class ConversationTest{
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
+ @Test fun incomingPacketsShareHistoryAndLeavePreviousSnapshotsUnchanged(){
+  val original=ThreadData(lines=List(250){Line("user","Сообщение $it")}+Line("agent"))
+  val first=original.withReply(original.lines.last().copy(body="Один"))
+  val history=(first.lines as ReplyLines).history
+  var chat=first
+  repeat(100){i->
+   chat=chat.withReply(chat.lines.last().copy(body="Ответ $i"))
+   check((chat.lines as ReplyLines).history===history)
+  }
+  check(original.lines.last().body.isEmpty()&&first.lines.last().body=="Один")
+  check(chat.lines==history+chat.lines.last())
+  check(chat.lines.hashCode()==chat.lines.toList().hashCode())
+  check(ThreadData.read(chat.asJson()).lines==chat.lines)
+ }
+
  @Test fun movingThroughFinishedHistoryDoesNotTriggerMoreScrolling(){
   val vm=Pocket(ui.activity)
   val lines=List(35){Line("user","Сообщение $it")}

@@ -195,17 +195,29 @@ private fun Modifier.pauseFollowOnTouch(anchor:TailAnchor)=pointerInput(anchor){
  }
 }
 
+// Split the lazy-list structure from the contents of its final row. A live
+// answer can now grow off screen without invalidating the visible history.
+private data class Timeline(val earlier:List<Line>,val tail:String?,val parent:String?,val inherited:Int){
+ val size get()=earlier.size+if(tail==null)0 else 1
+ val lastIndex get()=size-1
+ fun key(index:Int)=if(index<earlier.size)earlier[index].id else requireNotNull(tail)
+}
+
+private fun ThreadData.timeline(term:String):Timeline{
+ if(term.isNotEmpty())return Timeline(lines.filter{it.body.contains(term,true)},null,parentId,inherited)
+ val prefix=(lines as? ReplyLines)?.history?:lines.subList(0,lines.lastIndex.coerceAtLeast(0))
+ return Timeline(prefix,lines.lastOrNull()?.id,parentId,inherited)
+}
+
 @Composable private fun BoxScope.MessageThread(vm:Pocket,top:Dp,bottom:Dp,height:Dp,turn:NewTurn?,reading:MutableState<Reading>){
  // Read the same flag in the gesture and after every suspended scroll frame.
  // A Boolean captured at composition time can still push the user back down.
  var mode by reading
  val term=vm.filter.trim()
- val rows=remember(vm.active.lines,term){
-  if(term.isEmpty())vm.active.lines else vm.active.lines.filter{it.body.contains(term,true)}
- }
- val chat=vm.active
- val children=remember(vm.chats,chat.id){vm.chats.filter{it.parentId==chat.id}.groupBy{it.forkAt}}
- val parents=remember(vm.chats,chat.parentId){vm.chats.filter{it.id==chat.parentId}}
+ val rows=remember(vm,term){derivedStateOf(structuralEqualityPolicy()){vm.active.timeline(term)}}.value
+ val id=vm.activeId
+ val children=remember(vm.chats,id){vm.chats.filter{it.parentId==id}.groupBy{it.forkAt}}
+ val parents=remember(vm.chats,rows.parent){vm.chats.filter{it.id==rows.parent}}
  val list=rememberLazyListState(if(term.isEmpty())rows.size else 0)
  val rise=remember(turn){if(turn?.first==true)height else 72.dp}
  val scope=rememberCoroutineScope()
@@ -247,7 +259,7 @@ private fun Modifier.pauseFollowOnTouch(anchor:TailAnchor)=pointerInput(anchor){
  // same measure pass as the keyboard/input resize, without a second easing curve.
  val request=vm.goBottom
  var handled by rememberSaveable{mutableIntStateOf(request)}
- val anchor=remember{TailAnchor(Dp.Unspecified,term,rows.lastOrNull()?.id)}
+ val anchor=remember{TailAnchor(Dp.Unspecified,term,rows.tail)}
  SideEffect{
   val jump=anchor.filter!=term||handled!=request
   if(jump){
@@ -287,7 +299,9 @@ private fun Modifier.pauseFollowOnTouch(anchor:TailAnchor)=pointerInput(anchor){
  }
  val fadeDepth=if(vm.filtering||vm.project!=null)32.dp else 84.dp
  LazyColumn(Modifier.fillMaxSize().fadingEdge(top,bottom,fadeDepth).nestedScroll(gesture).pauseFollowOnTouch(anchor),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=top+10.dp,bottom=bottom+10.dp)){
-  itemsIndexed(rows,key={_,r->r.id}){index,r->
+  items(rows.size,key=rows::key){index->
+   val r=if(index<rows.earlier.size)rows.earlier[index]
+    else vm.active.lines.lastOrNull()?.takeIf{it.id==rows.tail}?:return@items
    val entry=when(r.id){
     turn?.user->Modifier.enterTurn(turn,rise,bubble=true)
     turn?.reply->Modifier.enterTurn(turn)
@@ -296,7 +310,7 @@ private fun Modifier.pauseFollowOnTouch(anchor:TailAnchor)=pointerInput(anchor){
    val measure=if(index==rows.lastIndex)Modifier.onSizeChanged{anchor.measure(r.id,it.height)} else Modifier
    Column(Modifier.fillMaxWidth().then(entry).then(measure)){
     if(index>0)Spacer(Modifier.height(14.dp+RowGap))
-    if(term.isEmpty()&&index==0&&chat.inherited==0)BranchLink(vm,parents,parent=true)
+    if(term.isEmpty()&&index==0&&rows.inherited==0)BranchLink(vm,parents,parent=true)
     if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
      UserBubble(vm,r)
     }else AgentMessage(vm,r,index==rows.lastIndex&&r.id==vm.lastLineId&&vm.activeBusy){
@@ -304,11 +318,11 @@ private fun Modifier.pauseFollowOnTouch(anchor:TailAnchor)=pointerInput(anchor){
      // height is not a new token and must not pull the header offscreen.
      if(mode==Reading.Follow)mode=Reading.Paused
     }
-    if(term.isEmpty()&&index+1==chat.inherited)BranchLink(vm,parents,parent=true)
+    if(term.isEmpty()&&index+1==rows.inherited)BranchLink(vm,parents,parent=true)
     children[r.id]?.let{BranchLink(vm,it)}
    }
   }
-  if(rows.isEmpty())item{Message(bi("Нет совпадений","No matches"))}
+  if(rows.size==0)item{Message(bi("Нет совпадений","No matches"))}
   item("end"){Spacer(Modifier.height(1.dp))}
  }
  if(mode!=Reading.Follow&&term.isEmpty()&&(list.canScrollBackward||list.canScrollForward))Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
