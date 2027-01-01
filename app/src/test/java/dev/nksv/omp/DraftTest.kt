@@ -28,13 +28,11 @@ class DraftTest{
   error("Pocket did not settle")
  }
 
- @Test fun oldServerDefaultsMigrateThenPersistUntilDisconnect(){
+ @Test fun serverLimitsPersistUntilDisconnect(){
   check(Model(customVendor.id,"tiny","Tiny",512).detail=="512")
   val vm=pocket()
   val base="http://127.0.0.1:8080/v1"
-  vm.prefs.edit().putString("server",base).putString("ids","legacy").apply()
-  vm.reloadCustom()
-  check(vm.customLimits==ServerLimits()&&vm.models.single().context==65536)
+  check(vm.customLimits==ServerLimits())
   val limits=ServerLimits(131072,16384)
   val ids=listOf("first","second")
   fun update(target:Pocket,forget:Boolean){

@@ -56,8 +56,8 @@ private class TransferMeter(initial:Long,val total:Long,val show:(OmpTransferPro
 }
 
 // Each worker owns a disjoint, append-only piece. File lengths are the durable
-// offsets, never a preallocated file's apparent size. The old Preview 2 prefix
-// remains contiguous and untouched until all missing bytes have arrived.
+// offsets, never a preallocated file's apparent size. Resume an interrupted assembly from the
+// last contiguous byte, without fetching completed pieces again.
 internal class OmpTransfer(
  private val client:OkHttpClient=ompClient(),
  private val chunk:Long=PART,
