@@ -76,6 +76,26 @@ class IntroductionTest {
   ui.onNodeWithText("Language").performClick()
   ui.onNodeWithText("Хранилище").assertIsDisplayed()
  }
+ @Test fun storageAndCollabAreAccessibleWithoutInstallingAlpine(){
+  vm.intro.move(Stage.Finished)
+  vm.tab=Tabs.Settings
+  vm.prefs.edit().putString("locale","en").apply()
+  Language.load(ui.activity)
+  vm.engine.toolCaches.mkdirs()
+  File(vm.engine.toolCaches,"cache").writeBytes(ByteArray(8192))
+  File(vm.engine.workspace,"notes").writeText("Keep this file.")
+  start()
+  ui.onNodeWithText("Storage").performClick()
+  ui.waitUntil(5000){ui.onAllNodesWithText("Available on device",substring=true).fetchSemanticsNodes().isNotEmpty()}
+  ui.onNodeWithText("Available on device",substring=true).assertIsDisplayed()
+  save("Storage")
+  ui.runOnIdle{vm.sheet=PocketSheet.None}
+  ui.onNodeWithText("Collab").performClick()
+  ui.onNodeWithText("Scan QR code").assertIsDisplayed()
+  ui.onNodeWithText("Show in chats").assertIsDisplayed()
+  save("Collab")
+  ui.runOnIdle{check(!vm.setup.ready&&!vm.setup.active)}
+ }
  @Test fun customAccentAndSpeedSurviveRestart(){
   val red=0xfffa3218.toInt()
   vm.appearance.update{copy(accent=Accent.CUSTOM,custom=red,recentColors=listOf(red),speed=Speed.FAST,backdrop=Backdrop.TERRAIN)}
