@@ -23,6 +23,7 @@ import java.net.URI
  var scan by remember{mutableStateOf(false)}
  var joining by remember{mutableStateOf<CollabSession?>(null)}
  var remove by remember{mutableStateOf<CollabSession?>(null)}
+ var inspecting by remember{mutableStateOf<CollabSession?>(null)}
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
   scan=granted
   if(!granted)vm.toast(bi("Нет доступа к камере. Вставьте ссылку.","No camera access. Paste a link."))
@@ -92,7 +93,15 @@ import java.net.URI
     Group{
      previous.forEachIndexed{i,s->
       if(i!=0)Rule()
-      RemoteRow(s,{enter(s)}){Round(R.drawable.ic_trash_2,bi("Забыть","Forget"),Color.Transparent,Muted,48,18){remove=s}}
+      RemoteRow(s,{enter(s)}){
+       if(s.phase==RemotePhase.Live&&s.agents.isNotEmpty()){
+        Round(R.drawable.ic_sparkles,bi("Субагенты","Subagents"),Color.Transparent,Sky,48,18){inspecting=s}
+       }
+       if(s.phase==RemotePhase.Live){
+        Round(R.drawable.ic_cloud_off,bi("Отключиться","Disconnect"),Color.Transparent,Muted,48,18){s.disconnect()}
+       }
+       Round(R.drawable.ic_trash_2,bi("Забыть","Forget"),Color.Transparent,Muted,48,18){remove=s}
+      }
      }
     }
    }
@@ -105,6 +114,7 @@ import java.net.URI
    Spacer(Modifier.height(20.dp))
   }
  }
+ inspecting?.let{s->AgentHub(vm,s){inspecting=null}}
  remove?.let{s->Confirm(bi("Забыть сеанс?","Forget session?"),
   bi("Ссылка и черновик удалятся с телефона. OMP продолжит работу на компьютере.",
    "The link and draft will be removed from this phone. OMP will keep running on the computer."),
@@ -212,6 +222,14 @@ private fun Pocket.insertRemoteDraft(text:String){
  }
 }
 
+internal val RemoteAgent.statusLabel get()=when(status){
+ "running"->bi("В работе","Working")
+ "idle"->bi("Свободен","Idle")
+ "parked"->bi("Приостановлен","Paused")
+ "aborted"->bi("Остановлен","Stopped")
+ else->status
+}
+
 @Composable internal fun AgentHub(vm:Pocket,session:CollabSession,dismiss:()->Unit){
  var id by remember{mutableStateOf("")}
  var draft by remember(id){mutableStateOf("")}
@@ -219,10 +237,10 @@ private fun Pocket.insertRemoteDraft(text:String){
  Sheet(vm,agent?.name?:bi("Субагенты","Subagents"),close=dismiss){
   Column(Modifier.weightlessScroll().animateContentSize()){
    if(agent==null)session.agents.forEach{a->
-    Item(R.drawable.ic_sparkles,a.name,listOf(a.status,a.detail).filter{it.isNotBlank()}.joinToString(" · ")){id=a.id}
+    Item(R.drawable.ic_sparkles,a.name,listOf(a.statusLabel,a.detail).filter{it.isNotBlank()}.joinToString(" · ")){id=a.id}
    }else{
     TextButton({id=""}){Text(bi("Все субагенты","All subagents"),color=Muted)}
-    Text(agent.detail.ifBlank{agent.status},color=Ink,fontSize=14.sp)
+    Text(agent.detail.ifBlank{agent.statusLabel},color=Ink,fontSize=14.sp)
     if(session.writable){
      Spacer(Modifier.height(8.dp))
      Field(draft,bi("Сообщение субагенту","Message subagent"),lines=3){draft=it.take(DraftLimit)}
@@ -240,6 +258,22 @@ private fun Pocket.insertRemoteDraft(text:String){
      session.transcript?.let{Text(it.ifBlank{bi("Пустой журнал","Empty log")},color=Muted,fontSize=13.sp,lineHeight=18.sp)}
     }
    }
+  }
+ }
+}
+
+@Composable internal fun RemoteSendSheet(vm:Pocket,dismiss:()->Unit){
+ val origin=remember{vm.active.id}
+ val text=remember{vm.draft}
+ val choices=remember{vm.collab.all.filter{it.chat.id!=origin&&it.writable}.map{it to it.generation}}
+ Sheet(vm,bi("Отправить в…","Send to…"),close=dismiss){
+  Text(text,Modifier.padding(horizontal=12.dp,vertical=5.dp),color=Muted,fontSize=14.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+  Column(Modifier.weightlessScroll()){
+   for((s,epoch) in choices)RemoteRow(s,{
+    if(!vm.collab.forward(origin,text,s,epoch))
+     vm.toast(bi("Сеанс или черновик изменился. Сообщение не отправлено.","Session or draft changed. Message not sent."))
+    dismiss()
+   }){Glyph(R.drawable.ic_arrow_up,Sky,16)}
   }
  }
 }

@@ -1,0 +1,99 @@
+package dev.nksv.omp
+
+import android.os.Looper
+import java.io.IOException
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import okhttp3.*
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class CollabSessionTest{
+ private val url="test_room_1122."+Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(48){it.toByte()})
+ private val codec=CollabLink.parse(url)!!
+ private inner class Relay:WebSocket.Factory{
+  val frames=mutableListOf<JSONObject>()
+  lateinit var listen:WebSocketListener
+  lateinit var open:WebSocket
+  override fun newWebSocket(request:Request,listener:WebSocketListener):WebSocket{
+   listen=listener
+   check(request.url.toString()=="https://my.omp.sh/r/test_room_1122?role=guest")
+   open=object:WebSocket{
+    override fun cancel(){}
+    override fun close(code:Int,reason:String?)=true
+    override fun queueSize()=0L
+    override fun request()=request
+    override fun send(text:String)=error("No plaintext frames")
+    override fun send(bytes:ByteString):Boolean{frames+=codec.open(bytes.toByteArray());return true}
+   }
+   return open
+  }
+  fun welcome(read:Boolean=false){
+   val frame=json("t" to "welcome","proto" to 3,"state" to json("isStreaming" to false),
+    "header" to json("title" to "Desktop"),"entryCount" to 0,"readOnly" to read)
+   listen.onMessage(open,codec.seal(frame).toByteString())
+  }
+ }
+ private fun drain(done:()->Boolean){
+  val main=shadowOf(Looper.getMainLooper())
+  repeat(500){main.idle();if(done())return;Thread.sleep(4)}
+  error("Timed out waiting for Collab")
+ }
+ @Test fun reconnectOnlyResendsHelloAndRechecksPermissions(){
+  val vm=Pocket(RuntimeEnvironment.getApplication())
+  val relay=Relay()
+  val session=vm.collab.create(url,relay)!!
+  try{
+   relay.welcome()
+   drain{session.writable}
+   vm.open(session.chat)
+   vm.updateDraft("once")
+   vm.send()
+   check(vm.runs.isEmpty()&&vm.draft.isEmpty()&&relay.frames.last().getString("text")=="once")
+   relay.listen.onFailure(relay.open,IOException("link lost"),null)
+   drain{session.phase==RemotePhase.Retry}
+   vm.updateDraft("keep this")
+   vm.send()
+   check(vm.draft=="keep this")
+   shadowOf(Looper.getMainLooper()).idleFor(1010,TimeUnit.MILLISECONDS)
+   drain{relay.frames.size==3}
+   relay.welcome(true)
+   drain{session.phase==RemotePhase.Live}
+   vm.stop();vm.send()
+   check(vm.draft=="keep this"&&!session.writable)
+   check(relay.frames.map{it.getString("t")}==listOf("hello","prompt","hello"))
+  }finally{session.disconnect()}
+ }
+ @Test fun targetingGuardsTheSourceAndNeverCombinesTwoDrafts(){
+  val vm=Pocket(RuntimeEnvironment.getApplication())
+  val relay=Relay()
+  val session=vm.collab.create(url,relay)!!
+  try{
+   relay.welcome();drain{session.writable}
+   val original=vm.active.id
+   vm.prefs.edit().putString("draft."+session.chat.id,"unrelated").apply()
+   val epoch=session.generation
+   vm.updateDraft("local")
+   check(!vm.collab.forward(original,"outdated",session,epoch))
+   check(!vm.collab.forward(original,"local",session,epoch-1))
+   vm.attachments=listOf(Attachment("local.txt"))
+   check(!vm.collab.forward(original,"local",session,epoch))
+   vm.attachments=emptyList()
+   check(vm.collab.forward(original,"local",session,epoch))
+   check(vm.draft=="unrelated"&&vm.active.id==session.chat.id)
+   check(relay.frames.size==2&&relay.frames.last().getString("text")=="local")
+   check(!vm.collab.forward(original,"local",session,epoch))
+  }finally{session.disconnect()}
+ }
+}

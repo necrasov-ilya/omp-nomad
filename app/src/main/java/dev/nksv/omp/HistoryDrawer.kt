@@ -57,7 +57,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,query:String):List<Hi
  var searching by remember(visible){mutableStateOf(false)}
  var menuId by remember(visible,query){mutableStateOf<String?>(null)}
  val term=query.trim()
- val chats=if(visible)vm.chats else emptyList()
+ val chats=if(visible){if(vm.collab.showInChat)vm.chats else vm.chats.filterNot{it.remote}} else emptyList()
  val matches=if(term.isEmpty())remember(chats){chats.standaloneChats().map{HistoryMatch(it)}.toList()}
  else key(term){
   produceState<List<HistoryMatch>?>(null,chats){
@@ -119,7 +119,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,query:String):List<Hi
    }
    if(!searching)Box(Modifier.padding(vertical=6.dp)){
     Primary(stringResource(R.string.nav_new_chat),icon=R.drawable.ic_square_pen){
-     if(vm.importing)vm.toast(vm.ctx.getString(R.string.import_wait))
+     if(vm.importing)vm.toast(Language.localized(vm.ctx).getString(R.string.import_wait))
      else{vm.newChat(null);close()}
     }
    }
@@ -159,7 +159,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,query:String):List<Hi
  val pulse=rememberPulse()
  Box(Modifier.fillMaxWidth()){
   DrawerEntry(active,menu||active,gap=10.dp,onClick=touch{vm.openProject(p.id);close()},
-   onLongClickLabel="Действия проекта",onLongClick={pulse(Pulse.Open);menu=true}){
+   onLongClickLabel=bi("Действия проекта","Project actions"),onLongClick={pulse(Pulse.Open);menu=true}){
    ProjectBadge(p,small=true)
    Text(p.name,color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   }
@@ -195,14 +195,15 @@ internal suspend fun historyMatches(chats:List<ThreadData>,query:String):List<Hi
  fun show(){pulse(Pulse.Open);setMenu(chat.id)}
  Box(Modifier.fillMaxWidth()){
   DrawerEntry(active,if(menuId==null)active else menu,onClick={
-    if(vm.importing&&!active)vm.toast(vm.ctx.getString(R.string.import_wait))
+    if(vm.importing&&!active)vm.toast(Language.localized(vm.ctx).getString(R.string.import_wait))
     else{
      pulse(Pulse.Tick);vm.open(chat);close()
      if(match.excerpt!=null){vm.filter=term;vm.filtering=true}
     }
    },onLongClickLabel=actions,onLongClick=::show){
+    if(chat.remote)Glyph(R.drawable.ic_monitor_smartphone,Sky,16,"Collab")
     if(chat.pinned)Glyph(R.drawable.ic_pin,Muted,14)
-    if(chat.parentId!=null)Glyph(R.drawable.ic_git_branch,Muted,15,"Ветка")
+    if(chat.parentId!=null)Glyph(R.drawable.ic_git_branch,Muted,15,bi("Ветка","Branch"))
     Column(Modifier.weight(1f)){
      Text(chat.pretty,color=Ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      match.excerpt?.let{Text(it,color=Muted,fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}
@@ -214,8 +215,8 @@ internal suspend fun historyMatches(chats:List<ThreadData>,query:String):List<Hi
    Text(time,fontSize=13.sp,color=Muted,modifier=Modifier.padding(start=14.dp,top=9.dp,bottom=4.dp))
    ManageChat(vm,chat,{setMenu(null)},{rename=true}){
     if(chat.lines.isNotEmpty()){
-     BubbleAction(R.drawable.ic_share_2,"Поделиться"){setMenu(null);vm.shareChat(ctx,chat.lines)}
-     if(chat.id !in vm.runs&&!vm.importing)BubbleAction(R.drawable.ic_git_branch,"Новая ветка"){
+     BubbleAction(R.drawable.ic_share_2,bi("Поделиться","Share")){setMenu(null);vm.shareChat(ctx,chat.lines)}
+     if(!chat.remote&&chat.id !in vm.runs&&!vm.importing)BubbleAction(R.drawable.ic_git_branch,bi("Новая ветка","New branch")){
       setMenu(null);close();vm.forkChat(chat)
      }
     }

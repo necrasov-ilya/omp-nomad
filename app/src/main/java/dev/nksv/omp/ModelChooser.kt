@@ -24,7 +24,7 @@ import org.json.JSONArray
 internal fun readModelPins(prefs:SharedPreferences):List<String>{
  val raw=prefs.getString("modelPins",null)
  if(raw!=null)runCatching{return JSONArray(raw).texts().filter{it.isNotBlank()}.distinct()}
- return prefs.getStringSet("fav",emptySet()).orEmpty().sorted()
+ return emptyList()
 }
 
 // Pin order precedes recency. A temporarily disconnected account keeps its slot.
@@ -45,8 +45,9 @@ internal fun modelShelf(models:List<Model>,accounts:Set<String>,pins:List<String
  }==true}.sortedBy{rank[it.key]?:Int.MAX_VALUE}
 }
 
-private enum class PickerPage(val title:String){
- Main("Модель"),Library("Другие модели"),Pins("Закреплённые"),Effort("Уровень усилий")
+private enum class PickerPage(private val text:()->String){
+ Main({bi("Модель","Model")}),Library({bi("Другие модели","More models")}),Pins({bi("Закреплённые","Pinned")}),Effort({bi("Уровень усилий","Reasoning effort")});
+ val title get()=text()
 }
 
 @Composable fun Models(vm:Pocket){
@@ -116,30 +117,41 @@ private enum class PickerPage(val title:String){
   }
  }
  val motion=LocalMotion.current
+ val hub=vm.collab
+ val targets=hub.showInChat&&hub.all.isNotEmpty()&&vm.pickerSource.isEmpty()&&!vm.pickerEfforts&&!vm.composingInProject
+ var remote by remember{mutableStateOf(targets&&(vm.active.remote||vm.accounts.isEmpty()))}
  Sheet(vm,"",handleBack=false){
   BackHandler{back()}
   Box(Modifier.fillMaxWidth().heightIn(min=48.dp),contentAlignment=Alignment.Center){
    Box(Modifier.align(Alignment.CenterStart)){
-    if(page==start)Round(R.drawable.ic_x,"Закрыть",Color.Transparent,Ink,48,20,::close)
-    else Round(R.drawable.ic_arrow_left,"Назад",Color.Transparent,Ink,48,20,::back)
+    if(page==start)Round(R.drawable.ic_x,bi("Закрыть","Close"),Color.Transparent,Ink,48,20,::close)
+    else Round(R.drawable.ic_arrow_left,bi("Назад","Back"),Color.Transparent,Ink,48,20,::back)
    }
-   Text(if(page==PickerPage.Library&&start==PickerPage.Library)"Модель" else page.title,
+   Text(if(remote)bi("Где выполнять","Run on") else if(page==PickerPage.Library&&start==PickerPage.Library)PickerPage.Main.title else page.title,
     Modifier.padding(horizontal=65.dp).semantics{heading()},fontWeight=Bold,fontSize=16.sp,
     color=Ink,maxLines=1,overflow=TextOverflow.Ellipsis)
    if(page==PickerPage.Pins){
-    Text("Готово",Modifier.align(Alignment.CenterEnd).clip(rounded(14)).clickable(onClick=touch(::back))
+    Text(bi("Готово","Done"),Modifier.align(Alignment.CenterEnd).clip(rounded(14)).clickable(onClick=touch(::back))
       .padding(horizontal=6.dp,vertical=15.dp),fontSize=14.sp,fontWeight=Medium,color=Sky)
-   }else if(accounts.isNotEmpty()){
-    Text("Готово",Modifier.align(Alignment.CenterEnd).clip(rounded(14))
+   }else if(!remote&&accounts.isNotEmpty()){
+    Text(bi("Готово","Done"),Modifier.align(Alignment.CenterEnd).clip(rounded(14))
      .clickable(enabled=allowed,role=Role.Button,onClick=touch(confirmSelection)).padding(horizontal=6.dp,vertical=15.dp),
      fontSize=14.sp,fontWeight=Medium,color=if(allowed)Sky else Quiet)
    }
   }
-  if(vm.activeBusy)Text("Дождитесь завершения задачи",fontSize=13.sp,color=Muted)
+  if(targets&&page==start){
+   if(remote){
+    RemotePicker(vm){remote=false}
+    return@Sheet
+   }
+   ChoiceBar(listOf(bi("На устройстве","On device"),bi("Удалённо","Remote")),0){if(it==1)remote=true}
+   Spacer(Modifier.height(9.dp))
+  }
+  if(vm.activeBusy)Text(bi("Дождитесь завершения задачи","Wait for the task to finish"),fontSize=13.sp,color=Muted)
   Spacer(Modifier.height(9.dp))
   if(accounts.isEmpty()){
-   Message("Нет подключений"){
-    EmptyAction("Подключить провайдера"){if(vm.leaveProject()){close();vm.tab=Tabs.Providers}}
+   Message(bi("Нет подключений","No connections")){
+    EmptyAction(bi("Подключить провайдера","Connect provider")){if(vm.leaveProject()){close();vm.tab=Tabs.Providers}}
    }
    return@Sheet
   }
@@ -162,19 +174,19 @@ private enum class PickerPage(val title:String){
         }
        }
       }
-      if(quick.isEmpty())Message("Обновите список моделей у провайдера")
+      if(quick.isEmpty())Message(bi("Обновите список моделей у провайдера","Refresh the provider’s model list"))
       Spacer(Modifier.height(12.dp))
       SettingGroup(Surface2){
        if(selected!=null&&selected in quick){
-        Item(R.drawable.ic_sliders_horizontal,"Уровень усилий",extra=if(delegate)"Orchestration" else levels[level]?:"Авто"){
+        Item(R.drawable.ic_sliders_horizontal,PickerPage.Effort.title,extra=if(delegate)"Orchestration" else levels[level]?:bi("Авто","Auto")){
          page=PickerPage.Effort
         }
         Rule()
        }
-       Item(R.drawable.ic_search,"Другие модели"){only=false;page=PickerPage.Library}
+       Item(R.drawable.ic_search,PickerPage.Library.title){only=false;page=PickerPage.Library}
        if(pins.isNotEmpty()){
         Rule()
-        Item(R.drawable.ic_pin,"Закреплённые",extra=pins.size.toString()){sort()}
+        Item(R.drawable.ic_pin,PickerPage.Pins.title,extra=pins.size.toString()){sort()}
        }
       }
      }
@@ -184,16 +196,16 @@ private enum class PickerPage(val title:String){
      LaunchedEffect(query,source,only){list.scrollToItem(0)}
      Column{
       Row(verticalAlignment=Alignment.CenterVertically){
-       Box(Modifier.weight(1f)){Field(query,"Поиск среди моделей",R.drawable.ic_search){query=it}}
-       if(pins.isNotEmpty())Round(R.drawable.ic_settings_2,"Настроить закреплённые",Color.Transparent,Ink,48,20,sort)
+       Box(Modifier.weight(1f)){Field(query,bi("Поиск среди моделей","Search models"),R.drawable.ic_search){query=it}}
+       if(pins.isNotEmpty())Round(R.drawable.ic_settings_2,bi("Настроить закреплённые","Manage pinned models"),Color.Transparent,Ink,48,20,sort)
       }
       LazyRow(Modifier.padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-       item{Tag("Все",source.isEmpty()&&(!only||pins.isEmpty())){source="";only=false}}
-       if(pins.isNotEmpty())item{Tag("Закреплённые",only,R.drawable.ic_pin){only=!only}}
+       item{Tag(bi("Все","All"),source.isEmpty()&&(!only||pins.isEmpty())){source="";only=false}}
+       if(pins.isNotEmpty())item{Tag(PickerPage.Pins.title,only,R.drawable.ic_pin){only=!only}}
        items(accounts,key={it.id}){v->Tag(v.name,v.id==source,v.icon){source=if(source==v.id)"" else v.id;only=false}}
       }
       LazyColumn(Modifier.fillMaxWidth().weight(1f,false).selectableGroup(),state=list,verticalArrangement=Arrangement.spacedBy(2.dp)){
-       if(subset.isEmpty())item{Message("Модели не найдены")}
+       if(subset.isEmpty())item{Message(bi("Модели не найдены","No models found"))}
        itemsIndexed(subset,key={_,m->m.key}){i,m->
         ModelTile(m,m==selected,i,subset.size,{
          choice=m
@@ -205,7 +217,7 @@ private enum class PickerPage(val title:String){
          }
         }){
          val pin=m.key in vm.favourites
-         Round(if(pin)R.drawable.ic_pin_off else R.drawable.ic_pin,(if(pin)"Открепить " else "Закрепить ")+m.name,
+         Round(if(pin)R.drawable.ic_pin_off else R.drawable.ic_pin,(if(pin)bi("Открепить ","Unpin ") else bi("Закрепить ","Pin "))+m.name,
           Color.Transparent,if(pin)Sky else Muted,48,18){
           vm.favorite(m)
           if(vm.favourites.isEmpty())only=false
@@ -217,27 +229,27 @@ private enum class PickerPage(val title:String){
     }
     PickerPage.Pins->Column{
      SettingGroup(Surface2){
-      Item(R.drawable.ic_eye_off,"Скрыть остальные",toggle=vm.pinnedOnly){
+      Item(R.drawable.ic_eye_off,bi("Скрыть остальные","Hide other models"),toggle=vm.pinnedOnly){
        if(pins.isNotEmpty()){vm.showPinnedOnly(!vm.pinnedOnly);only=vm.pinnedOnly&&legacy}
       }
      }
      Spacer(Modifier.height(12.dp))
      LazyColumn(Modifier.fillMaxWidth().weight(1f,false),verticalArrangement=Arrangement.spacedBy(2.dp)){
-      if(pins.isEmpty())item{Message("Нет закреплённых моделей")}
+      if(pins.isEmpty())item{Message(bi("Нет закреплённых моделей","No pinned models"))}
       itemsIndexed(pins,key={_,m->m.key}){i,m->
        Row(Modifier.then(if(motion)Modifier.animateItem() else Modifier).modelFace(i,pins.size)
         .padding(start=13.dp),verticalAlignment=Alignment.CenterVertically){
         ModelLabel(m,false,Modifier.weight(1f))
-        if(i>0)Round(R.drawable.ic_arrow_up,"Поднять "+m.name,Color.Transparent,Ink,48,18){vm.swapPins(m,pins[i-1])}
+        if(i>0)Round(R.drawable.ic_arrow_up,bi("Поднять ","Move up ")+m.name,Color.Transparent,Ink,48,18){vm.swapPins(m,pins[i-1])}
         else Spacer(Modifier.width(48.dp))
-        if(i<pins.lastIndex)Round(R.drawable.ic_arrow_down,"Опустить "+m.name,Color.Transparent,Ink,48,18){vm.swapPins(m,pins[i+1])}
+        if(i<pins.lastIndex)Round(R.drawable.ic_arrow_down,bi("Опустить ","Move down ")+m.name,Color.Transparent,Ink,48,18){vm.swapPins(m,pins[i+1])}
         else Spacer(Modifier.width(48.dp))
-        Round(R.drawable.ic_pin_off,"Открепить "+m.name,Color.Transparent,Muted,48,18){vm.favorite(m);if(vm.favourites.isEmpty())only=false}
+        Round(R.drawable.ic_pin_off,bi("Открепить ","Unpin ")+m.name,Color.Transparent,Muted,48,18){vm.favorite(m);if(vm.favourites.isEmpty())only=false}
        }
       }
      }
     }
-    PickerPage.Effort->Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).semantics{contentDescription="Уровень рассуждения"}){
+    PickerPage.Effort->Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).semantics{contentDescription=bi("Уровень рассуждения","Reasoning level")}){
      SettingGroup(Surface2){
       options.forEachIndexed{i,opt->
        if(i>0)Rule()
@@ -257,7 +269,7 @@ private enum class PickerPage(val title:String){
         if(opt.orchestration)Glyph(R.drawable.ic_sparkles,Sky,20)
         Column(Modifier.weight(1f)){
          Text(opt.label,color=if(checked)Sky else Ink,fontWeight=Medium,fontSize=15.sp)
-         if(opt.orchestration)Text(issue?:"На один запрос · выше расход токенов",color=Muted,fontSize=12.sp,lineHeight=16.sp)
+         if(opt.orchestration)Text(issue?:bi("На один запрос · выше расход токенов","One request · higher token usage"),color=Muted,fontSize=12.sp,lineHeight=16.sp)
         }
         if(locked)Glyph(R.drawable.ic_chevron_right,Muted,17) else if(checked)Glyph(R.drawable.ic_check,Sky,21)
        }
@@ -266,7 +278,7 @@ private enum class PickerPage(val title:String){
      if(selected?.supportsFast==true){
       Spacer(Modifier.height(12.dp))
       SettingGroup(Surface2){
-       Item(R.drawable.ic_zap,"Fast","Приоритет на один запрос",toggle=fast){
+       Item(R.drawable.ic_zap,"Fast",bi("Приоритет на один запрос","Priority for one request"),toggle=fast){
         if(fast)fast=false else confirm=true
        }
       }
@@ -275,8 +287,8 @@ private enum class PickerPage(val title:String){
    }
   }
  }
- if(confirm)Confirm("Включить Fast?","Приоритетная обработка в OpenAI может стоить дороже или быстрее расходовать лимит.",
-  "Включить",{confirm=false}){fast=true;confirm=false}
+ if(confirm)Confirm(bi("Включить Fast?","Enable Fast?"),bi("Приоритетная обработка в OpenAI может стоить дороже или быстрее расходовать лимит.","OpenAI priority processing may cost more or use your allowance faster."),
+  bi("Включить","Enable"),{confirm=false}){fast=true;confirm=false}
 }
 
 @Composable private fun Modifier.modelFace(index:Int,count:Int):Modifier{

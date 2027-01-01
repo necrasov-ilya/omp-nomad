@@ -32,7 +32,7 @@ internal const val SourceFolder="pocket-sources"
 internal class SourceSpace(expected:Long?,private val usableSpace:()->Long){
  private fun allowance(minimum:Long):Long{
   val left=usableSpace()-64L*1024*1024
-  check(left>=minimum){"Недостаточно места для копии. Освободите память на устройстве."}
+  check(left>=minimum){bi("Недостаточно места для копии. Освободите память на устройстве.","Not enough room for a copy. Free up space on your device.")}
   return minOf(left,4L*1024*1024)
  }
  private var available=allowance(expected?.coerceAtLeast(0L)?:0L)
@@ -89,35 +89,35 @@ internal fun removeSource(root:File,source:ProjectSource):Boolean{
      picker.launch(arrayOf("*/*"))
     }catch(_:ActivityNotFoundException){
      owner=null
-     vm.toast(vm.ctx.getString(R.string.import_unavailable))
+     vm.toast(Language.localized(vm.ctx).getString(R.string.import_unavailable))
     }
    }
   }else SideEffect{adding=null}
  }
  return {id->
-  if(vm.importing||vm.workspaceBusy(id))vm.toast(vm.ctx.getString(R.string.import_busy))
+  if(vm.importing||vm.workspaceBusy(id))vm.toast(Language.localized(vm.ctx).getString(R.string.import_busy))
   else adding=id
  }
 }
 
 @Composable private fun SourceMenu(vm:Pocket,id:String,close:()->Unit,pick:()->Unit){
  var note by rememberSaveable(id){mutableStateOf(false)}
- Sheet(vm,if(note)"Новая заметка" else "Добавить источник",close){
+ Sheet(vm,if(note)bi("Новая заметка","New note") else bi("Добавить источник","Add source"),close){
   if(note){
    var title by rememberSaveable(id){mutableStateOf("")}
    var body by rememberSaveable(id){mutableStateOf("")}
    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-    Field(title,"Название (необязательно)"){if(!vm.importing)title=it.take(80)}
-    Field(body,"Текст заметки",lines=8){if(!vm.importing){
-     if(it.length>DraftLimit)vm.toast("В заметке до $DraftLimit символов") else body=it
+    Field(title,bi("Название (необязательно)","Title (optional)")){if(!vm.importing)title=it.take(80)}
+    Field(body,bi("Текст заметки","Note text"),lines=8){if(!vm.importing){
+     if(it.length>DraftLimit)vm.toast(bi("В заметке до $DraftLimit символов","Notes can contain up to $DraftLimit characters")) else body=it
     }}
-    Primary(if(vm.importing)"Сохраняю…" else "Сохранить",body.isNotBlank()&&!vm.importing){
+    Primary(if(vm.importing)bi("Сохраняю…","Saving…") else bi("Сохранить","Save"),body.isNotBlank()&&!vm.importing){
      vm.saveProjectNote(id,title,body,close)
     }
    }
   }else Group(bg=Surface2){
-   Item(R.drawable.ic_paperclip,"Выбрать файлы",arrow=false,action=pick)
-   Item(R.drawable.ic_pencil,"Текстовая заметка",arrow=false){note=true}
+   Item(R.drawable.ic_paperclip,bi("Выбрать файлы","Choose files"),arrow=false,action=pick)
+   Item(R.drawable.ic_pencil,bi("Текстовая заметка","Text note"),arrow=false){note=true}
   }
  }
 }
@@ -144,15 +144,15 @@ internal fun removeSource(root:File,source:ProjectSource):Boolean{
      }
      Box(Modifier.size(40.dp).pane(Panel,13),contentAlignment=Alignment.Center){Glyph(R.drawable.ic_paperclip,Ink,21)}
     }
-    Message("Источники проекта","Фото, видео, документы и заметки доступны во всех чатах проекта."){
+    Message(bi("Источники проекта","Project sources"),bi("Фото, видео, документы и заметки доступны во всех чатах проекта.","Photos, videos, documents and notes are available in all chats in this project.")){
      Box(Modifier.padding(top=6.dp).clip(CircleShape).background(Ink).clickable(role=Role.Button,onClick=touch(add))
       .heightIn(min=48.dp).padding(horizontal=22.dp,vertical=12.dp),contentAlignment=Alignment.Center){
-      Text("Добавить",fontSize=15.sp,color=Ground,fontWeight=Medium)
+      Text(bi("Добавить","Add"),fontSize=15.sp,color=Ground,fontWeight=Medium)
      }
     }
    }
    else->Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
-    Group(bg=Surface2){Item(R.drawable.ic_plus,"Добавить источник",arrow=false,action=add)}
+    Group(bg=Surface2){Item(R.drawable.ic_plus,bi("Добавить источник","Add source"),arrow=false,action=add)}
     LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(vertical=8.dp)){
      items(files,key={it.file.name}){source->
       val file=source.file
@@ -164,7 +164,7 @@ internal fun removeSource(root:File,source:ProjectSource):Boolean{
          Glyph(binarySourceIcon(file.extension)?:fileIcon(file.extension),Ink,19)
         }
        })
-       Round(R.drawable.ic_trash_2,"Удалить источник ${file.name}",Color.Transparent,Muted,48,17){remove=source}
+       Round(R.drawable.ic_trash_2,bi("Удалить источник ${file.name}","Remove source ${file.name}"),Color.Transparent,Muted,48,17){remove=source}
       }
      }
     }
@@ -172,12 +172,12 @@ internal fun removeSource(root:File,source:ProjectSource):Boolean{
   }
  }
  remove?.let{source->
-  Confirm("Удалить источник?","«${source.file.name}» исчезнет из всех чатов проекта. Отменить удаление нельзя.",
-   "Удалить",{remove=null}){
+  Confirm(bi("Удалить источник?","Remove source?"),bi("«${source.file.name}» исчезнет из всех чатов проекта. Отменить удаление нельзя.","“${source.file.name}” will be removed from all chats in this project. This can’t be undone."),
+   bi("Удалить","Remove"),{remove=null}){
    remove=null
-   if(vm.importing||vm.workspaceBusy(project.id))vm.toast(vm.ctx.getString(R.string.import_busy))
+   if(vm.importing||vm.workspaceBusy(project.id))vm.toast(Language.localized(vm.ctx).getString(R.string.import_busy))
    else{
-    if(!removeSource(root,source))vm.toast("Источник изменился или недоступен")
+    if(!removeSource(root,source))vm.toast(bi("Источник изменился или недоступен","Source changed or unavailable"))
     vm.filesKey++
    }
   }

@@ -3,6 +3,7 @@ package dev.nksv.omp
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import okhttp3.*
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -34,9 +35,9 @@ internal class CollabSessions(private val vm:Pocket){
   }
  }
  fun savedChats()=all.map{it.chat}
- fun create(raw:String):CollabSession?{
+ fun create(raw:String,factory:WebSocket.Factory=guestClient):CollabSession?{
   val parsed=CollabLink.parse(raw)?:return null
-  val session=CollabSession(vm,ThreadData(id="collab-"+uuid(),title="OMP Collab"))
+  val session=CollabSession(vm,ThreadData(id="collab-"+uuid(),title="OMP Collab"),factory)
   sessions[session.chat.id]=session
   session.connect(parsed)
   return session
@@ -81,13 +82,24 @@ internal class CollabSessions(private val vm:Pocket){
    erase(java.io.File(vm.engine.workspace,id))
   }
  }
+ // Cross-chat delivery is explicitly text-only. Check both endpoints again at
+ // tap time. In particular, never overwrite a private draft in the destination.
+ fun forward(id:String,original:String,target:CollabSession,epoch:Long):Boolean{
+  if(!showInChat||vm.active.id!=id||vm.draft!=original||original.isBlank()||vm.attachments.isNotEmpty()||
+    vm.importing||vm.composingInProject||target.chat.id==id||sessions[target.chat.id]!==target||
+    target.generation!=epoch||!target.writable)return false
+  if(!target.send(json("t" to "prompt","text" to original.trim(),"followUp" to target.running)))return false
+  vm.updateDraft("");vm.flushDraft()
+  vm.open(target.chat)
+  return true
+ }
  fun submit(mode:Delivery){
   val session=current?:return
   if(vm.importing||session.submitting)return
   if(!session.writable){vm.toast(session.label);return}
   val text=vm.draft
   val files=vm.attachments
-  val dir=vm.home
+  val dir=vm.engine.workspace.resolve(vm.active.workspaceId)
   if(text.isBlank()&&files.isEmpty())return
   if(files.any{!it.image}||files.size>VisionAttachmentLimit){
    vm.toast(bi("Collab принимает до трёх изображений","Collab accepts up to three images"));return
@@ -120,9 +132,10 @@ internal enum class RemotePhase{Offline,Joining,Live,Retry,Ended}
 private class Terminal(val explanation:String):Exception()
 private class Dropped(val code:Int):Exception()
 private class Receiver:WebSocketListener(){
- val inbox=Channel<ByteString>(32)
+ // Back-pressure on the OkHttp reader thread avoids unbounded queues during a large snapshot.
+ val inbox=Channel<ByteString>(4)
  override fun onMessage(webSocket:WebSocket,bytes:ByteString){
-  if(bytes.size>CollabLink.MaxFrame||!inbox.trySend(bytes).isSuccess){
+  if(bytes.size>CollabLink.MaxFrame||!inbox.trySendBlocking(bytes).isSuccess){
    inbox.close(Terminal(bi("Слишком большой поток данных","Too much incoming data")))
    webSocket.cancel()
   }
@@ -131,7 +144,8 @@ private class Receiver:WebSocketListener(){
  override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){inbox.close(Dropped(0))}
 }
 
-internal class CollabSession(private val vm:Pocket,initial:ThreadData){
+internal class CollabSession(private val vm:Pocket,initial:ThreadData,
+ private val socketFactory:WebSocket.Factory=guestClient){
  var chat by mutableStateOf(initial);private set
  var phase by mutableStateOf(RemotePhase.Offline)
  private var access by mutableStateOf(false)
@@ -185,7 +199,7 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData){
     val epoch=++generation
     val receiver=Receiver()
     val replica=CollabReplica(target.writable)
-    val ws=runCatching{guestClient.newWebSocket(Request.Builder().url(target.endpoint).build(),receiver)}
+    val ws=runCatching{socketFactory.newWebSocket(Request.Builder().url(target.endpoint).build(),receiver)}
      .getOrElse{fail(bi("Некорректный адрес","Invalid address"));return@launch}
     socket=ws
     responded=null
@@ -260,7 +274,7 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData){
   }
  }
  fun agentCommand(agent:RemoteAgent,action:String,text:String?=null){
-  if(agent in agents&&action in setOf("chat","kill","revive"))
+  if(agents.any{it.id==agent.id}&&action in setOf("chat","kill","revive"))
    send(json("t" to "agent-cmd","cmd" to action,"agentId" to agent.id,"text" to text))
  }
  private var transcriptId=0
