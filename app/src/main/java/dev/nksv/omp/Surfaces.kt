@@ -34,7 +34,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
   val radius=with(LocalDensity.current){when(look.glass){Glass.CLEAR->0.dp;Glass.GLOSSY->2.dp;Glass.FROSTED->16.dp}.toPx()}
   val image=rememberGraphicsLayer()
   val effect=remember(radius){if(radius>0f)BlurEffect(radius,radius,TileMode.Clamp) else null}
-  SideEffect{image.renderEffect=effect}
+  SideEffect{if(image.renderEffect!==effect)image.renderEffect=effect}
   image
  }else null
  val touch=remember{mutableStateOf(Offset.Unspecified)}
@@ -55,7 +55,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
    }
    BackdropArt(look.backdrop,Blue,LocalPartner.current,ground.luminance()<.5f,
     look.strength.factor*(if(look.highContrast).55f else 1f),look.motion==Motion.FULL,
-    Modifier.matchParentSize().then(wallpaper),touch)
+    Modifier.matchParentSize().graphicsLayer().then(wallpaper),touch)
   }
   HeaderInset()
   CompositionLocalProvider(LocalFrost provides frost,content=content)

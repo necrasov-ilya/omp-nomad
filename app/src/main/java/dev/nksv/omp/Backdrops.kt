@@ -36,12 +36,14 @@ internal enum class Backdrop(val labelRu:String){
    phase.floatValue=(phase.floatValue+dt*speed/26f)%1f
   }
  }
- Spacer(modifier.fillMaxSize().drawWithCache{
+ // Cache expensive field geometry across changes to parent modifiers.
+ val drawing=remember(look,accent,partner,strength,dark,phase,touch){Modifier.drawWithCache{
   if(size.isEmpty())return@drawWithCache onDrawBehind{}
   val art=BackdropDrawing(size,density,accent,partner,strength*(if(dark).91f else 1f),look)
   // Read time only in the draw pass: neither the composition nor the paths change per frame.
   onDrawBehind{clipRect{art.draw(this,phase.floatValue,touch?.value?:Offset.Unspecified)}}
- })
+ }}
+ Spacer(modifier.fillMaxSize().then(drawing))
 }
 
 // Dense monospace glyphs cover more of the canvas than a single line of light.

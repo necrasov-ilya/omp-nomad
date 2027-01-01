@@ -236,10 +236,15 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
   else->Unit
  }
  val start=step==Stage.Device
- var shown by remember(step,prompt){mutableIntStateOf(if(motion)0 else prompt.length)}
- LaunchedEffect(step,prompt){
-  if(motion)while(shown<prompt.length){delay(14);shown++}
-  else shown=prompt.length
+ val revealed=remember(step,prompt,motion){mutableIntStateOf(if(motion)0 else prompt.length)}
+ val typing by remember(revealed){derivedStateOf{revealed.intValue<prompt.length}}
+ LaunchedEffect(revealed){
+  if(!motion||prompt.isEmpty())return@LaunchedEffect
+  val begin=withFrameMillis{it}
+  while(revealed.intValue<prompt.length){
+   val now=withFrameMillis{it}
+   revealed.intValue=((now-begin)/14).toInt().coerceIn(0,prompt.length)
+  }
  }
  // Follow newly revealed lines, but leave the viewport alone while the user
  // reads earlier answers. Each new choice resumes following the conversation.
@@ -264,13 +269,13 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  }
  BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal=20.dp,vertical=14.dp)){
   if(step==Stage.Hello){
-   Greeting(hello,opening.value,motion)
+   Greeting(hello,opening.asState(),motion)
   }else if(scene!=null&&visible){
    Column(Modifier.align(Alignment.TopCenter).widthIn(max=540.dp).fillMaxSize()){
     Column(Modifier.fillMaxWidth().weight(1f).scrollFade(scroll,Color.Black).nestedScroll(reading).verticalScroll(scroll).padding(vertical=4.dp)){
      IntroHistory(flow.transcript,hello)
-     Text((if(start)hello else "")+prompt.take(shown),color=Color.White,fontWeight=Medium,fontSize=20.sp,lineHeight=26.sp)
-     if(shown<prompt.length)Row(Modifier.padding(top=6.dp)){ThinkingLabel(true,false,Color.Black,"")}
+     PromptText(if(start)hello else "",prompt,revealed)
+     if(typing)Row(Modifier.padding(top=6.dp)){ThinkingLabel(true,false,Color.Black,"")}
      else if(downloading>=0){
       Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
        Text("TinyASR · $downloading%",Modifier.weight(1f),fontSize=14.sp,color=Muted)
@@ -306,10 +311,14 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
       }
      }
     }
-    if(step==Stage.Launch&&(flow.remote||vm.setup.ready&&!vm.engine.packagesBusy)&&shown==prompt.length)LaunchButton(enabled,state,launch)
+    if(step==Stage.Launch&&(flow.remote||vm.setup.ready&&!vm.engine.packagesBusy)&&!typing)LaunchButton(enabled,state,launch)
    }
   }
  }
+}
+
+@Composable private fun PromptText(prefix:String,prompt:String,shown:State<Int>){
+ Text(prefix+prompt.take(shown.value),color=Color.White,fontWeight=Medium,fontSize=20.sp,lineHeight=26.sp)
 }
 
 @Composable private fun IntroHistory(log:String,hello:String){
@@ -359,32 +368,49 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  }
 }
 
-@Composable private fun BoxWithConstraintsScope.Greeting(text:String,progress:Float,motion:Boolean){
+// The radial positions and the two terms of cos(a-b) are constant.
+// Two trig calls drive the entire pixel field at each frame.
+private class HaloPixel(val x:Int,val y:Int,distance:Float){
+ val strength=(1f-distance)*.225f
+ val wave=cos(15f*distance)*strength
+ val shift=sin(15f*distance)*strength
+}
+
+@Composable private fun BoxWithConstraintsScope.Greeting(text:String,progress:State<Float>,motion:Boolean){
  val time=if(motion)rememberInfiniteTransition(label="breathing")
   .animateFloat(0f,2*PI.toFloat(),infiniteRepeatable(tween(4200,easing=LinearEasing)),label="glow") else remember{mutableFloatStateOf(0f)}
  val accent=Sky
- val x=maxWidth*(1-progress)*.5f
- val y=maxHeight*(1-progress)*.5f
- Canvas(Modifier.fillMaxSize()){
-  val c=Offset(x.toPx(),y.toPx())
-  val r=size.minDimension*(.59f+.05f*sin(time.value))
-  val fade=1-progress
-  drawCircle(Brush.radialGradient(listOf(accent.copy(.22f*fade),Color.Transparent),c,r),r,c)
-  val pitch=r/20
+ val pixels=remember{buildList{
   for(i in -20..20)for(j in -20..20){
    val distance=hypot(i.toFloat(),j.toFloat())/20
-   if(distance>=1f)continue
-   val level=(.5f+.5f*cos(15*distance-2*time.value))*(1-distance)
-   drawCircle(accent.copy(alpha=.45f*level*fade),pitch*.29f,c+Offset(i*pitch,j*pitch))
+   if(distance<1f)add(HaloPixel(i,j,distance))
+  }
+ }}
+ Canvas(Modifier.fillMaxSize().graphicsLayer()){
+  val fade=1f-progress.value
+  val c=center*fade
+  val phase=time.value
+  val r=size.minDimension*(.59f+.05f*sin(phase))
+  drawCircle(Brush.radialGradient(listOf(accent.copy(.22f*fade),Color.Transparent),c,r),r,c)
+  val pitch=r/20
+  val wave=cos(2f*phase)
+  val shift=sin(2f*phase)
+  for(p in pixels){
+   val level=(p.strength+p.wave*wave+p.shift*shift).coerceAtLeast(0f)
+   drawCircle(accent.copy(alpha=level*fade),pitch*.29f,c+Offset(p.x*pitch,p.y*pitch))
   }
  }
- var width by remember{mutableIntStateOf(0)}
- var height by remember{mutableIntStateOf(0)}
+ val width=maxWidth
+ val height=maxHeight
+ // Measure once at full resolution and transform the text on its own layer.
  Text(text,Modifier.graphicsLayer{
-  translationX=x.toPx()-width*.5f*(1-progress)
-  translationY=y.toPx()-height*.5f*(1-progress)
- },onTextLayout={width=it.size.width;height=it.size.height},fontSize=(48-27*progress).sp,
-  lineHeight=(56-27*progress).sp,fontWeight=Medium,color=Color.White)
+  val rest=1f-progress.value
+  transformOrigin=TransformOrigin(0f,0f)
+  scaleX=(20f+28f*rest)/48f
+  scaleY=scaleX
+  translationX=(width.toPx()-size.width*scaleX)*rest*.5f
+  translationY=(height.toPx()-size.height*scaleY)*rest*.5f+4.dp.toPx()*(1f-rest)
+ },fontSize=48.sp,lineHeight=60.sp,softWrap=false,fontWeight=Medium,color=Color.White)
 }
 
 @Composable private fun PreparationMark(active:Boolean){
