@@ -20,7 +20,7 @@ internal class TerminalQr {
  private val reader=Decoder()
  private val hints=mapOf(DecodeHintType.TRY_HARDER to true)
 
- fun read(source:LuminanceSource):String?{
+ fun read(source:LuminanceSource,pass:Int=-1):String?{
   val w=source.width
   val h=source.height
   val short=minOf(w,h)
@@ -34,15 +34,23 @@ internal class TerminalQr {
    high=maxOf(high,v)
   }
   if(high-low<45)return null
-  val original=BitMatrix(w,h)
-  val level=(low+high)/2
-  for(y in 0 until h)for(x in 0 until w)if((data[y*w+x].toInt() and 255)<level)original.set(x,y)
-  for(gap in intArrayOf(short/170,short/280).distinct()){
-   if(gap==0)continue
-   val bits=original.clone()
-   closeGaps(bits,gap)
-   decode(bits)?.let{return it}
-   if(repairFinders(bits))decode(bits)?.takeIf{it.startsWith("bivak://pair/v1#")}?.let{return it}
+  // The gaps between terminal lines change with distance. On live video,
+  // spread contrast and gap sizes across frames to bound time per frame.
+  // A photo has only one chance, so try the complete set on its worker.
+  val levels=intArrayOf(76,69,62,81)
+  val gaps=intArrayOf(5,7,3,6,4,8,2).map{maxOf(1,short*it/720)}.distinct()
+  for((index,scale) in levels.withIndex()){
+   if(pass>=0&&pass%levels.size!=index)continue
+   val original=BitMatrix(w,h)
+   val level=low+(high-low)*scale/100
+   for(y in 0 until h)for(x in 0 until w)if((data[y*w+x].toInt() and 255)<level)original.set(x,y)
+   for((i,gap) in gaps.withIndex()){
+    if(pass>=0&&(i/4)!=(pass/levels.size)%2)continue
+    val bits=original.clone()
+    closeGaps(bits,gap)
+    decode(bits)?.let{return it}
+    if(repairFinders(bits))decode(bits)?.takeIf{it.startsWith("bivak://pair/v1#")}?.let{return it}
+   }
   }
   return null
  }

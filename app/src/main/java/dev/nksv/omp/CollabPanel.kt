@@ -23,7 +23,23 @@ import org.json.JSONObject
 import java.net.URI
 import kotlinx.coroutines.*
 
-private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
+private enum class CollabInput { Computers, Scan, Manual, Review, Rooms }
+
+// Keep the outgoing page stable during Back, including its own device and scroll.
+private data class CollabPage(
+ val input:CollabInput,val pairing:Boolean,val camera:Boolean,val device:BridgePair?,val joining:CollabSession?
+):Comparable<CollabPage>{
+ private val depth get()=when{
+  joining!=null->7
+  camera->4
+  input==CollabInput.Computers->0
+  input==CollabInput.Scan->if(pairing)2 else 1
+  input==CollabInput.Manual->3
+  input==CollabInput.Review->5
+  else->6
+ }
+ override fun compareTo(other:CollabPage)=depth.compareTo(other.depth)
+}
 
 // A terminal sending three pixels to the phone. Draw in the current palette,
 // at integer pixel boundaries, so the mark stays sharp at small densities.
@@ -60,9 +76,9 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
  }
 }
 
-@Composable private fun TerminalCommand(command:String,label:String){
+@Composable internal fun TerminalCommand(command:String,label:String){
  val ctx=LocalContext.current
- val narrow=LocalConfiguration.current.screenWidthDp<350||LocalDensity.current.fontScale>1.18f
+ val narrow=command.length>14||LocalConfiguration.current.screenWidthDp<350||LocalDensity.current.fontScale>1.18f
  var copied by remember{mutableStateOf(false)}
  LaunchedEffect(copied){if(copied){kotlinx.coroutines.delay(1500);copied=false}}
  val action=bi("Скопировать команду","Copy command")
@@ -72,7 +88,7 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
  }).heightIn(min=50.dp).padding(horizontal=16.dp,vertical=8.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   Column(Modifier.weight(1f)){
-   Text(command,fontFamily=Mono,fontSize=14.sp,color=Ink,fontWeight=Medium,softWrap=false,maxLines=1)
+   Text(command,fontFamily=Mono,fontSize=14.sp,lineHeight=19.sp,color=Ink,fontWeight=Medium)
    if(narrow)Text(label,color=Muted,fontSize=13.sp,lineHeight=18.sp)
   }
   if(!narrow)Text(label,color=Muted,fontSize=13.sp,lineHeight=18.sp)
@@ -103,6 +119,9 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
 }
 
 @Composable internal fun CollabPanel(vm:Pocket,done:(()->Unit)?=null,computers:Boolean=false){
+ // Opening a task from a notification can retire the entire panel mid-scan.
+ val owner=remember{vm.panel}
+ val active=vm.panel==owner
  val hub=vm.collab
  val devices=vm.computers
  val scope=rememberCoroutineScope()
@@ -134,6 +153,11 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
   cancelJoin()
   link="";failure="";input=page
  }
+ fun pairAgain(){
+  pairing=true
+  navigate(CollabInput.Scan)
+  scan=true
+ }
  fun goBack(){
   when{
    scan->scan=false
@@ -162,9 +186,9 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
  DisposableEffect(Unit){
   onDispose{vm.reconnectFrom=null;cancelJoin()}
  }
- BackHandler(scan||pending!=null||input!=origin||pairing||requesting!=null){goBack()}
- LaunchedEffect(pending,pending?.phase,vm.importing){
-  if(pending!=null&&pending.phase==RemotePhase.Live&&!vm.importing){
+ BackHandler(active&&(scan||pending!=null||input!=origin||pairing||requesting!=null)){goBack()}
+ LaunchedEffect(active,pending,pending?.phase,vm.importing){
+  if(active&&pending!=null&&pending.phase==RemotePhase.Live&&!vm.importing){
    val pc=selected?.takeIf{input==CollabInput.Rooms}
    val admitted=hub.finishJoin(pending,link,persist&&pc==null,history,prior?.chat?.id,pc?.id)
    joining=null
@@ -172,24 +196,30 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
    enter(admitted)
   }
  }
- if(scan){
-  CollabScanner(vm,{scan=false}){value->
-   scan=false
-   val code=value.trim()
-   if(CollabLink.parse(code)==null&&BridgePair.parse(code)==null)
-    vm.toast(bi("Нужен QR-код OMP или Bivak Bridge","Expected an OMP or Bivak Bridge QR code"))
-   else{link=code;input=CollabInput.Review}
+ val page=CollabPage(input,pairing,scan,selected?.takeIf{input==CollabInput.Rooms},pending)
+ SectionContent(page,Modifier.fillMaxSize(),stacked=true){shown->
+  if(shown.camera){
+   // AnimatedContent retains the outgoing page. Dispose the camera immediately
+   // so its preview, callbacks and BackHandler never outlive the scan.
+   CollabScanner(vm,{scan=false},activePage=active&&scan&&shown==page){value->
+    if(scan&&vm.panel==owner&&shown==page){
+     scan=false
+     val code=value.trim()
+     if(CollabLink.parse(code)==null&&BridgePair.parse(code)==null)
+      vm.toast(bi("Нужен QR-код OMP или Bivak Bridge","Expected an OMP or Bivak Bridge QR code"))
+     else{link=code;input=CollabInput.Review}
+    }
+   }
+   return@SectionContent
   }
-  return
- }
- val directory=input==CollabInput.Computers
- Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
-  Head(when(input){
-   CollabInput.Computers->bi("Компьютеры","Computers")
-   CollabInput.Rooms->selected?.name.orEmpty()
-   else->if(pairing||pair!=null)"Bivak Bridge" else "Collab"
-  },onBack=::goBack)
-  key(input,pending){
+  val directory=shown.input==CollabInput.Computers
+  val pending=shown.joining
+  Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
+   Head(when(shown.input){
+    CollabInput.Computers->bi("Компьютеры","Computers")
+    CollabInput.Rooms->shown.device?.name.orEmpty()
+    else->if(shown.pairing||pair!=null)"Bivak Bridge" else "Collab"
+   },onBack=::goBack)
    Column(Modifier.widthIn(max=520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding()
     .padding(start=16.dp,end=16.dp,bottom=28.dp),horizontalAlignment=Alignment.CenterHorizontally) content@{
     if(pending!=null){
@@ -202,45 +232,54 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
     if(directory){
      if(devices.all.isEmpty()){
       PairingMark()
-      TitleLine(bi("Ваши компьютеры","Your computers"))
-      BridgeHint(bi("Свяжите телефон с Bivak Bridge один раз или откройте отдельный диалог по ссылке OMP.",
-       "Pair once with Bivak Bridge or open a single chat with an OMP link."))
-     }else Section(bi("Мои устройства","My devices"))
-     SettingGroup{
-      devices.all.forEach{pc->
-       Item(R.drawable.ic_monitor_smartphone,pc.name,pc.host){selected=pc;navigate(CollabInput.Rooms)}
-       Rule()
-      }
-      Item(R.drawable.ic_plus,bi("Привязать компьютер","Pair computer"),tint=Sky){
-       pairing=true;navigate(CollabInput.Scan)
-      }
+      Spacer(Modifier.height(14.dp))
      }
-     Spacer(Modifier.height(14.dp))
-     SettingGroup{
-      Item(R.drawable.ic_scan_text,bi("Подключиться к диалогу","Connect to chat"),bi("QR-код или ссылка /collab","QR code or /collab link")){
-       pairing=false;navigate(CollabInput.Scan)
+     Column(Modifier.fillMaxWidth()){
+      if(devices.all.isNotEmpty()){
+       Section(bi("Мои устройства","My devices"))
+       SettingGroup{
+        devices.all.forEachIndexed{i,pc->
+         if(i>0)Rule()
+         Item(R.drawable.ic_monitor_smartphone,pc.name,if(pc.retired)bi("Адрес устарел","Address changed") else pc.host){
+          selected=pc;navigate(CollabInput.Rooms)
+         }
+        }
+       }
+       Section(bi("Подключение","Connect"))
       }
-     }
-     if(previous.isNotEmpty()){
-      Section(bi("Диалоги Collab","Collab chats"))
       SettingGroup{
-       previous.forEachIndexed{i,s->
-        if(i!=0)Rule()
-        key(s.chat.id){RemoteRow(s,{enter(s)}){SessionActions(s,{inspecting=s},{remove=s})}}
+       Item(R.drawable.ic_monitor_smartphone,bi("Привязать компьютер","Pair computer"),
+        bi("Все доступные диалоги через Bivak Bridge","All shared chats via Bivak Bridge")){
+        pairing=true;navigate(CollabInput.Scan)
+       }
+       Rule()
+       Item(R.drawable.ic_scan_text,bi("Подключиться к диалогу","Connect to chat"),
+        bi("Один диалог по QR-коду или ссылке OMP","One chat via an OMP link or QR code")){
+        pairing=false;navigate(CollabInput.Scan)
        }
       }
+      if(previous.isNotEmpty()){
+       Section(bi("Диалоги Collab","Collab chats"))
+       SettingGroup{
+        previous.forEachIndexed{i,s->
+         if(i!=0)Rule()
+         key(s.chat.id){RemoteRow(s,{enter(s)}){SessionActions(s,{inspecting=s},{remove=s})}}
+        }
+       }
+      }
+      Section(bi("Настройки","Preferences"))
+      SettingGroup{
+       Item(R.drawable.ic_messages_square,bi("Показывать в чатах","Show in chats"),arrow=false,toggle=hub.showInChat){hub.toggle()}
+       Rule()
+       HistoryChoice(history){history=!history;vm.prefs.edit().putBoolean("collab.keep",history).apply()}
+      }
+      Text(bi("История новых диалогов шифруется на телефоне. После отключения её можно открыть для чтения.",
+       "New chat history is encrypted on this phone and stays readable after you disconnect."),
+       Modifier.padding(start=5.dp,end=5.dp,top=8.dp),color=Muted,fontSize=13.sp,lineHeight=18.sp)
      }
-     Section(bi("Настройки","Preferences"))
-     SettingGroup{
-      Item(R.drawable.ic_monitor_smartphone,bi("Показывать в чатах","Show in chats"),arrow=false,toggle=hub.showInChat){hub.toggle()}
-      Rule()
-      HistoryChoice(history){history=!history;vm.prefs.edit().putBoolean("collab.keep",history).apply()}
-     }
-     BridgeHint(bi("Для новых подключений. История шифруется на телефоне. Когда сеанс завершится, диалог останется доступен для чтения.",
-      "Applies to new connections. History is encrypted on this phone. Saved chats stay readable after a session ends."))
-    }else if(input==CollabInput.Rooms){
-     selected?.let{pc->
-      ComputerRooms(vm,pc,prior,requesting!=null,history,{history=!history},{navigate(origin)}){room->
+    }else if(shown.input==CollabInput.Rooms){
+     shown.device?.let{pc->
+      ComputerRooms(vm,pc,prior,requesting!=null,history,{history=!history},{navigate(origin)},::pairAgain){room->
        request{
         val raw=BridgeClient.link(pc,room)
         currentCoroutineContext().ensureActive()
@@ -250,23 +289,27 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
       }
      }
     }else{
-     val initial=input==CollabInput.Scan
-     val manual=input==CollabInput.Manual
+     val initial=shown.input==CollabInput.Scan
+     val manual=shown.input==CollabInput.Manual
      val scanLabel=bi("Сканировать QR-код","Scan QR code")
      val manualLabel=bi("Ввести ссылку или код","Enter link or code")
      if(!manual)PairingMark()
      TitleLine(when{
       pair!=null->pair.name
       !initial&&!manual->bi("Подтвердите подключение","Confirm connection")
-      pairing->bi("Привязать компьютер","Pair computer")
+      shown.pairing->bi("Привязать компьютер","Pair computer")
       prior!=null->bi("Новая ссылка на диалог","New chat link")
       else->bi("Открыть диалог OMP","Open an OMP chat")
      })
      if(initial){
-      if(pairing){
-       BridgeHint(bi("На компьютере выполните bivak-bridge pair --relay с адресом сервера. Сохраните QR-код на экране, запустите Bridge и отсканируйте код.",
-        "Run bivak-bridge pair --relay with your server address. Keep the QR code visible, start Bridge, then scan the code."))
-       Group{TerminalCommand("bivak-bridge run",bi("Просмотр","View"))}
+      if(shown.pairing){
+       BridgeHint(bi("В папке Bivak Bridge выполните обе команды по очереди. Оставьте терминал открытым и отсканируйте код.",
+        "In the Bivak Bridge folder, run these commands in order. Leave the terminal open and scan the code."))
+       Group{
+        TerminalCommand("./bivak-bridge pair --relay https://relay.bivak.workers.dev",bi("Создать QR-код","Generate QR code"))
+        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=LineColor)
+        TerminalCommand("./bivak-bridge run",bi("Запустить Bridge","Start Bridge"))
+       }
       }else{
        BridgeHint(bi("Выполните команду в нужном диалоге на компьютере. Ссылка действует, пока открыт доступ.",
         "Run a command in the chat on your computer. The link works while sharing is on."))
@@ -283,7 +326,7 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
        Spacer(Modifier.height(14.dp))
        Field(link,bi("Ссылка или код","Link or code"),password=true){link=it.trim().take(4096);failure=""}
       }
-      if(link.isNotBlank()){
+      if(link.isNotBlank()&&pair?.retired!=true){
        val relay=valid?.let{URI(it.endpoint).rawAuthority}
        Text(when{
         pair!=null->if(manual)pair.name+"  ·  "+pair.host else pair.host
@@ -293,7 +336,10 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
        },Modifier.padding(vertical=12.dp).semantics{liveRegion=LiveRegionMode.Polite},textAlign=TextAlign.Center,
         fontSize=14.sp,lineHeight=19.sp,color=if(valid==null&&pair==null)Alarm else Ink)
       }
-      if(pair!=null){
+      if(pair?.retired==true){
+       Spacer(Modifier.height(14.dp))
+       ConnectionCard(pair.host,"retired",action=::pairAgain)
+      }else if(pair!=null){
        BridgeHint(bi("Сохранить ключ на телефоне и запросить список открытых диалогов на этом компьютере?",
         "Save the key on this phone and request the list of shared chats from this computer?"))
        Primary(bi("Привязать","Pair"),enabled=requesting==null&&!vm.importing){
@@ -315,14 +361,14 @@ private enum class CollabInput { Scan, Manual, Review, Computers, Rooms }
        }
       }
      }
-     TextButton(onClick=touch{
+     if(!manual||pair?.retired!=true)TextButton(onClick=touch{
       if(manual)scan=true else navigate(CollabInput.Manual)
      },modifier=Modifier.heightIn(min=48.dp)){
       Glyph(if(manual)R.drawable.ic_scan_text else R.drawable.ic_keyboard,Sky,17)
       Spacer(Modifier.width(7.dp))
       Text(if(manual)scanLabel else manualLabel,color=Sky,fontWeight=Medium,fontSize=14.sp)
      }
-     if(initial&&!pairing&&!computers&&prior==null){
+     if(initial&&!shown.pairing&&!computers&&prior==null){
       if(devices.all.isNotEmpty())SettingGroup{
        devices.all.forEach{pc->Item(R.drawable.ic_monitor_smartphone,pc.name){selected=pc;navigate(CollabInput.Rooms)}}
       }else TextButton({pairing=true}){Text(bi("Привязать через Bivak Bridge","Pair via Bivak Bridge"),color=Muted)}

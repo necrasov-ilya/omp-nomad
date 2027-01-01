@@ -7,6 +7,9 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.Encoder
 import java.nio.ByteBuffer
 import org.junit.Test
+import com.google.zxing.common.PerspectiveTransform
+import kotlin.math.max
+import kotlin.math.min
 
 class CollabScannerTest {
  private val sample="https://my.omp.sh/#test-room-1234."+"A".repeat(64)
@@ -68,6 +71,48 @@ class CollabScannerTest {
    check(decoder.camera(ByteBuffer.wrap(frame),w,h,w,1)==payload){
     "version=$version legacy=$legacy rotated=$rotated"
    }
+  }
+ }
+
+ @Test fun readTiltedTerminalAcrossLiveCameraFrames(){
+  val dec=QrCodeDecoder()
+  val payload="bivak://pair/v1#"+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("""{"v":1,"url":"https://relay.example.workers.dev","key":"abcdefghijklmnopqrstuvwxyz1234567890ABCDEFG","name":"MacBook"}""".toByteArray())
+  val cells=Encoder.encode(payload,ErrorCorrectionLevel.L,mapOf(EncodeHintType.QR_VERSION to 10,EncodeHintType.QR_MASK_PATTERN to 0)).matrix
+  val n=cells.width
+  // Project a terminal with a seam every two rows, antialias the glyphs
+  // and blur the image before rotating it into the camera sensor plane.
+  for(tilt in listOf(1f,2f))for(side in listOf(340,580))for(gap in listOf(.5f,.64f))for(rot in 0..1){
+   val w=720
+   val h=1280
+   val scale=side.toFloat()
+   val x0=(w-side)/2f
+   val y0=(h-side)/2f
+   val frame=ByteArray(w*h){45}
+   val map=PerspectiveTransform.quadrilateralToQuadrilateral(
+    0.035f*tilt,0f,1f,.025f*tilt,1f-.038f*tilt,1f, -.035f*tilt,1f-.058f*tilt,
+    0f,0f,57f,0f,57f,57f,0f,57f)
+   val row=FloatArray(w*2)
+   for(y in max(0,y0.toInt()-side/5)..min(h-1,(y0+side*1.2).toInt())){
+    for(x in 0 until w){row[2*x]=(x-x0)/scale;row[2*x+1]=(y-y0)/scale}
+    map.transformPoints(row)
+    for(x in 0 until w){
+     val u=row[2*x];val v=row[2*x+1]
+     if(u< -4||v< -4||u>=n+4||v>=n+4)continue
+     val ink=u>=0&&v>=0&&u<n&&v<n&&cells[u.toInt(),v.toInt()].toInt()>0
+     val k=if(!ink)0f else if(gap==0f)1f else min((min(v%2,2-v%2)-gap/2)*side/n+.5f,(min(u%1,1-u%1)-.047f)*side/n+.5f).coerceIn(0f,1f)
+     frame[y*w+x]=(237-180*k-18*x/w).toInt().toByte()
+    }
+   }
+   val out=ByteArray(w*h)
+   for(y in 1 until h-1)for(x in 1 until w-1){
+    val i=y*w+x
+    var intensity=0
+    for(j in -1..1)for(k in -1..1)intensity+=(frame[i+j*w+k].toInt() and 255)*(if(j==0)2 else 1)*(if(k==0)2 else 1)
+    out[if(rot==0)i else x*h+h-1-y]=(intensity/16).toByte()
+   }
+   val width=if(rot==0)w else h
+   val got=(0..7).firstNotNullOfOrNull{dec.camera(ByteBuffer.wrap(out),width,w*h/width,width,1,pass=it)}
+   check(got==payload){"tilt=$tilt side=$side seam=$gap rotation=$rot"}
   }
  }
 

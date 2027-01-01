@@ -19,7 +19,7 @@ internal class QrCodeDecoder {
  private val hints=mapOf(DecodeHintType.TRY_HARDER to true)
  private var pixels=ByteArray(0)
 
- fun camera(buffer:ByteBuffer,width:Int,height:Int,stride:Int,step:Int,tryTerminal:Boolean=true):String?{
+ fun camera(buffer:ByteBuffer,width:Int,height:Int,stride:Int,step:Int,tryTerminal:Boolean=true,pass:Int=-1):String?{
   if(width !in 21..4096||height !in 21..4096||stride<=0||step<=0)return null
   val line=1L+(width-1L)*step
   if(line>stride||(height-1L)*stride+line>buffer.remaining())return null
@@ -34,7 +34,12 @@ internal class QrCodeDecoder {
    if(step==1){data.position(offset);data.get(pixels,y*width,width)}
    else for(x in 0 until width)pixels[y*width+x]=data.get(offset+x*step)
   }
-  return read(PlanarYUVLuminanceSource(pixels,width,height,0,0,width,height,false),tryTerminal)
+  val frame=PlanarYUVLuminanceSource(pixels,width,height,0,0,width,height,false)
+  // Match the square TextureView instead of scanning text and other codes
+  // outside the viewfinder. Keep the whole image for uncropped callers.
+  val side=minOf(width,height)
+  val input=if(pass<0)frame else frame.crop((width-side)/2,(height-side)/2,side,side)
+  return read(input,tryTerminal,pass)
  }
 
  fun image(source:ImageDecoder.Source):String?{
@@ -53,7 +58,7 @@ internal class QrCodeDecoder {
   }finally{bitmap.recycle()}
  }
 
- private fun read(source:LuminanceSource,tryTerminal:Boolean=true):String?{
+ private fun read(source:LuminanceSource,tryTerminal:Boolean=true,pass:Int=-1):String?{
   // Terminal QR codes often have light modules on a dark background.
   // QRCodeReader handles rotations itself but does not try the other polarity.
   fun attempt(input:LuminanceSource):String?=try{
@@ -65,6 +70,6 @@ internal class QrCodeDecoder {
   val side=minOf(source.width,source.height)*2/3
   if(side<96||!source.isCropSupported)return null
   val center=source.crop((source.width-side)/2,(source.height-side)/2,side,side)
-  return attempt(center)?:attempt(center.invert())?:if(tryTerminal)terminal.read(source) else null
+  return attempt(center)?:attempt(center.invert())?:if(tryTerminal)terminal.read(source,pass) else null
  }
 }

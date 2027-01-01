@@ -37,6 +37,9 @@ private fun String.label(limit:Int):String{
 // Never expose the bearer token as an identifier in history or settings. The
 // device identity stays stable across label changes but changes on re-pairing.
 internal class BridgePair private constructor(val host:String,val name:String,private val code:String,raw:ByteArray){
+ // The original preview subdomain was released. Never send even the
+ // channel identifier to a new owner or forward it to a different relay.
+ val retired=host.substringBefore(':').trimEnd('.').equals("bivak-relay.evart2006.workers.dev",ignoreCase=true)
  val id=digest("bivak:device:1:$host:".toByteArray()+raw)
  private val key=SecretKeySpec(raw,"AES")
  internal fun forVault()=code
@@ -145,6 +148,7 @@ internal object BridgeClient {
  internal suspend fun <T> exchange(pair:BridgePair,query:JSONObject,factory:WebSocket.Factory=client,
    timeout:Long=25_000,read:(JSONObject)->T):T=withContext(Dispatchers.IO){
   try{
+   if(pair.retired)throw BridgeFailure("retired")
    val nonce=encoded(ByteArray(16).also{random.nextBytes(it)})
    val message=pair.seal(nonce,query)
    require(message.length<=4096)

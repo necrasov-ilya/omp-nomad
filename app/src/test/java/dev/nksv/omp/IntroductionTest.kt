@@ -2,6 +2,13 @@ package dev.nksv.omp
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
+import android.view.View
+import android.view.WindowInsets
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
@@ -49,6 +56,75 @@ class IntroductionTest {
    val dir=File("build/screens").also{it.mkdirs()}
    File(dir,"$name.png").outputStream().use{b.compress(Bitmap.CompressFormat.PNG,95,it)}
   }
+ }
+ @Test fun providerPickerExtendsItsHeaderAcrossTheStatusBar(){
+  ready()
+  vm.intro.move(Stage.Providers)
+  ui.runOnUiThread{WindowCompat.setDecorFitsSystemWindows(ui.activity.window,false)}
+  lateinit var root:View
+  ui.setContent{
+   val view=LocalView.current
+   SideEffect{root=view}
+   BivakApp(vm)
+  }
+  button("Добавить").performClick()
+  val top=92
+  val bounds=WindowInsets.Builder().setInsets(WindowInsets.Type.statusBars(),Insets.of(0,top,0,0)).build()
+  ui.runOnIdle{root.dispatchApplyWindowInsets(bounds)}
+  ui.mainClock.advanceTimeBy(32)
+  check(ui.onNodeWithText("Провайдеры").fetchSemanticsNode().boundsInRoot.top>=top)
+  ui.runOnIdle{
+   val pixels=Bitmap.createBitmap(root.width,root.height,Bitmap.Config.ARGB_8888)
+   root.draw(Canvas(pixels))
+   val tone=pixels.getPixel(8,top+8)
+   check(tone!=android.graphics.Color.BLACK)
+   for(y in 0 until top step 5)check(pixels.getPixel(8,y)==tone)
+   pixels.recycle()
+  }
+ }
+ @Test fun computerPagesSlideInAndReverseOnBack(){
+  vm.appearance.update{copy(motion=Motion.FULL)}
+  vm.intro.move(Stage.Finished)
+  vm.tab=Tabs.Settings
+  start()
+  ui.waitForIdle()
+  fun slide(title:String,forward:Boolean,action:()->Unit){
+   ui.mainClock.autoAdvance=false
+   try{
+    action()
+    ui.runOnIdle{Snapshot.sendApplyNotifications()}
+    ui.mainClock.advanceTimeBy(80)
+    val node=ui.onNodeWithText(title)
+    val first=node.getUnclippedBoundsInRoot().left
+    ui.mainClock.advanceTimeBy(96)
+    val middle=node.getUnclippedBoundsInRoot().left
+    ui.mainClock.advanceTimeBy(320)
+    val end=node.getUnclippedBoundsInRoot().left
+    check(if(forward)first>middle&&middle>end else first<middle&&middle<end){
+     "$title did not slide: $first -> $middle -> $end"
+    }
+   }finally{ui.mainClock.autoAdvance=true}
+  }
+  fun back(){ui.onNodeWithContentDescription("Назад").performClick()}
+  slide("Привязать компьютер",true){ui.onNodeWithText("Компьютеры").performClick()}
+  slide("Сканировать QR-код",true){ui.onNodeWithText("Подключиться к диалогу").performClick()}
+  slide("Привязать компьютер",false){back()}
+  slide("Компьютеры",false){back()}
+  ui.onNodeWithText("Компьютеры").performClick()
+  ui.onNodeWithText("Подключиться к диалогу").performClick()
+  ui.onNodeWithText("Сканировать QR-код").assertIsDisplayed()
+  fun systemBack(){
+   ui.runOnIdle{
+    ui.activity.onBackPressedDispatcher.onBackPressed()
+    Snapshot.sendApplyNotifications()
+   }
+   ui.waitForIdle()
+  }
+  systemBack()
+  ui.onNodeWithText("Привязать компьютер").assertIsDisplayed()
+  ui.runOnIdle{check(vm.panel==PocketPanel.Computers)}
+  systemBack()
+  ui.runOnIdle{check(vm.panel==PocketPanel.None&&vm.tab==Tabs.Settings)}
  }
  @Test fun remoteOptionDoesNotStartLocalDownload(){
   start()

@@ -112,17 +112,20 @@ private fun sectionChange(forward:Boolean):ContentTransform{
   (fadeOut(tween(108))+slideOutHorizontally(slide){-sign*it/22})
 }
 
-@Composable internal fun <T:Comparable<T>> SectionContent(value:T,modifier:Modifier,content:@Composable (T)->Unit){
+@Composable internal fun <T:Comparable<T>> SectionContent(value:T,modifier:Modifier,stacked:Boolean=false,content:@Composable (T)->Unit){
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  val motion=LocalLook.current.motion
  AnimatedContent(value,modifier,transitionSpec={
   when(motion){
-   Motion.FULL->sectionChange((targetState>initialState)!=rtl)
+   Motion.FULL->if(stacked)projectTransition(targetState>initialState,if(rtl)-1 else 1)
+    else sectionChange((targetState>initialState)!=rtl)
    Motion.CALM->fadeIn(tween(105)) togetherWith fadeOut(tween(85))
    Motion.OFF->EnterTransition.None togetherWith ExitTransition.None
   } using null
  },label="section"){state->
-  Box(Modifier.fillMaxSize().then(if(state==value)Modifier else Modifier.clearAndSetSemantics{}),
+  // Cover the receding page while stacked screens overlap. Restore the wallpaper at rest.
+  val layer=if(stacked&&transition.currentState!=transition.targetState)Modifier.background(Ground) else Modifier
+  Box(Modifier.fillMaxSize().then(layer).then(if(state==value)Modifier else Modifier.clearAndSetSemantics{}),
    contentAlignment=Alignment.TopCenter){content(state)}
  }
 }

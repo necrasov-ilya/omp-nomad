@@ -42,6 +42,7 @@ class CollabScannerUiTest {
   vm.prefs.edit().putString("locale","ru").apply()
   Language.load(ui.activity)
   vm.appearance.update{copy(motion=Motion.OFF)}
+  var received=""
   var permissions=0
   var photos=0
   val registry=object:ActivityResultRegistryOwner{
@@ -64,7 +65,7 @@ class CollabScannerUiTest {
   }
   ui.setContent{
    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry){
-    PocketTheme(vm.appearance){CollabScanner(vm,{error("Unexpected back")}){error("Unexpected result")}}
+    PocketTheme(vm.appearance){CollabScanner(vm,{error("Unexpected back")}){received=it}}
    }
   }
   ui.onNodeWithText("Открыть настройки").assertIsDisplayed()
@@ -72,6 +73,14 @@ class CollabScannerUiTest {
   photo.assertIsDisplayed().assertIsEnabled().performClick()
   photo.assertIsEnabled()
   ui.runOnIdle{check(permissions==1&&photos==1)}
+  val paste=ui.onNodeWithText("Вставить ссылку или код")
+  ui.runOnIdle{copy(ui.activity,"https://example.test/")}
+  paste.performClick()
+  ui.runOnIdle{check(received.isEmpty())}
+  val code="abcdefghij."+"A".repeat(43)
+  ui.runOnIdle{copy(ui.activity,code)}
+  paste.performClick()
+  ui.runOnIdle{check(received==code)}
  }
  @Test fun galleryLoadsARealPngAndPassesTheFullTextToTheCaller(){
   val text="https://example.test/pair#device_45.aBC-123"

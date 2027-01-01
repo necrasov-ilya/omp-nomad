@@ -195,7 +195,8 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  if(modal=="remote"||modal=="providers"){
   fun close(){modal="";vm.sheet=PocketSheet.None}
   BackHandler{close()}
-  Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()){
+  HeaderInset()
+  Box(Modifier.fillMaxSize().safeDrawingPadding().background(Color.Black)){
    when(modal){
     "remote"->CollabPanel(vm,done={
      close()

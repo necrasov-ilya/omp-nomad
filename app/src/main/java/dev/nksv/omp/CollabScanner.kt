@@ -22,6 +22,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -32,6 +34,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
@@ -45,7 +55,7 @@ import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
-@Composable internal fun CollabScanner(vm:Pocket,back:()->Unit,result:(String)->Unit){
+@Composable internal fun CollabScanner(vm:Pocket,back:()->Unit,activePage:Boolean=true,result:(String)->Unit){
  val ctx=LocalContext.current
  val lifecycle=LocalLifecycleOwner.current.lifecycle
  fun granted()=ctx.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED
@@ -54,7 +64,17 @@ import kotlin.math.abs
  var failed by remember{mutableStateOf(false)}
  var picking by remember{mutableStateOf(false)}
  val scope=rememberCoroutineScope()
- val deliver by rememberUpdatedState(result)
+ val currentPage by rememberUpdatedState(activePage)
+ var warning by remember{mutableStateOf("")}
+ var focused by remember{mutableIntStateOf(0)}
+ var slow by remember{mutableStateOf(false)}
+ val deliver by rememberUpdatedState<(String)->Unit>{text->
+  if(currentPage){
+   val code=text.trim()
+   if(BridgePair.parse(code)!=null||CollabLink.parse(code)!=null)result(code)
+   else warning=bi("Нужен QR-код OMP или Bivak Bridge","Use an OMP or Bivak Bridge QR code")
+  }
+ }
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){allowed=it}
  val image=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->
   if(uri==null)picking=false
@@ -63,14 +83,12 @@ import kotlin.math.abs
     try{QrCodeDecoder().image(ImageDecoder.createSource(ctx.contentResolver,uri))}
     catch(_:Exception){null}
    }
+   picking=false
    if(value!=null)deliver(value)
-   else{
-    picking=false
-    vm.toast(bi("Не нашёл QR-код на изображении","No QR code found in the image"))
-   }
+   else warning=bi("На изображении не видно QR-кода","No QR code found in this image")
   }
  }
- LaunchedEffect(Unit){if(!allowed)permission.launch(Manifest.permission.CAMERA)}
+ LaunchedEffect(activePage){if(activePage&&!allowed)permission.launch(Manifest.permission.CAMERA)}
  DisposableEffect(lifecycle){
   val observer=LifecycleEventObserver{_,event->
    if(event==Lifecycle.Event.ON_PAUSE)active=false
@@ -79,15 +97,21 @@ import kotlin.math.abs
   lifecycle.addObserver(observer)
   onDispose{lifecycle.removeObserver(observer)}
  }
- BackHandler(onBack=back)
- Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
+ BackHandler(enabled=activePage,onBack=back)
+ val scanning=activePage&&active&&allowed&&!picking&&!failed
+ LaunchedEffect(scanning,focused){
+  slow=false
+  if(scanning){delay(3600);slow=true}
+ }
+ LaunchedEffect(warning){if(warning.isNotEmpty()){delay(3500);warning=""}}
+ Column(Modifier.fillMaxSize().background(Ground),horizontalAlignment=Alignment.CenterHorizontally){
   Head(bi("Сканировать QR-код","Scan QR code"),onBack=back)
-  Column(Modifier.widthIn(max=480.dp).fillMaxWidth().weight(1f).padding(horizontal=20.dp,vertical=16.dp),
-   verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
-   Box(Modifier.weight(1f,fill=false).aspectRatio(1f).clip(rounded(24)).background(Panel),contentAlignment=Alignment.Center){
+  Column(Modifier.widthIn(max=520.dp).fillMaxWidth().weight(1f).padding(horizontal=16.dp,vertical=14.dp),
+   horizontalAlignment=Alignment.CenterHorizontally){
+   Box(Modifier.weight(1f).fillMaxWidth().clip(rounded(28)).background(Panel),contentAlignment=Alignment.Center){
     when{
      picking->CircularProgressIndicator(color=Sky)
-     !allowed||failed->Column(horizontalAlignment=Alignment.CenterHorizontally){
+     !allowed||failed->Column(Modifier.padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally){
       Glyph(R.drawable.ic_camera,Muted,30)
       Spacer(Modifier.height(12.dp))
       Text(if(!allowed)bi("Нет доступа к камере","Camera access is off") else bi("Камера недоступна","Camera unavailable"),
@@ -101,37 +125,87 @@ import kotlin.math.abs
        Text(if(!allowed)bi("Открыть настройки","Open settings") else bi("Повторить","Retry"),color=Sky)
       }
      }
-     active->{
-      AndroidView(factory={context->QrCamera(context,{if(active&&!picking)deliver(it)},{failed=true})},
+     else->{
+      if(scanning)AndroidView(factory={context->QrCamera(context,
+       {if(currentPage&&active&&!picking)deliver(it)},{failed=true},{focused++})},
        modifier=Modifier.fillMaxSize(),onRelease={it.stop()})
-      Canvas(Modifier.fillMaxSize().padding(24.dp)){
-       for(x in listOf(1f,-1f))for(y in listOf(1f,-1f)){
-        val start=Offset(if(x>0)0f else size.width,if(y>0)0f else size.height)
-        val length=minOf(24.dp.toPx(),size.minDimension*.15f)
-        for(v in listOf(Offset(x,0f),Offset(0f,y)))drawLine(Color.White,start,start+v*length,3.dp.toPx(),StrokeCap.Round)
-       }
-      }
+      FinderOverlay(focused)
      }
     }
    }
-   Text(if(!allowed||failed)bi("Можно выбрать снимок экрана с QR-кодом.","You can choose a screenshot with a QR code.")
-    else bi("Наведите камеру на QR-код. Коснитесь экрана для фокусировки.","Point at the QR code. Tap the preview to focus."),
-    Modifier.padding(vertical=16.dp),textAlign=TextAlign.Center,color=Muted,fontSize=14.sp,lineHeight=20.sp)
-   Primary(bi("Выбрать изображение","Choose image"),enabled=!picking,background=Panel,fg=Ink,icon=R.drawable.ic_image){
-    picking=true
-    try{image.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}
-    catch(_:Exception){
-     picking=false
-     vm.toast(bi("Не удалось открыть галерею","Could not open the gallery"))
+   val hint=when{
+    warning.isNotEmpty()->warning
+    picking->bi("Читаю QR-код…","Reading QR code…")
+    !allowed||failed->bi("Выберите снимок экрана или вставьте ссылку.","Choose a screenshot or paste a link.")
+    slow->bi("Поместите весь код в рамку. Коснитесь экрана для фокусировки.","Fit the entire code inside the frame. Tap to focus.")
+    else->bi("Наведите камеру на QR-код в терминале OMP или Bivak Bridge.","Point your camera at the QR code in OMP or Bivak Bridge.")
+   }
+   Box(Modifier.fillMaxWidth().heightIn(min=68.dp).padding(horizontal=10.dp,vertical=10.dp),contentAlignment=Alignment.Center){
+    Text(hint,textAlign=TextAlign.Center,color=if(warning.isEmpty())Muted else Alarm,fontSize=14.sp,lineHeight=19.sp)
+   }
+   SettingGroup{
+    Item(R.drawable.ic_image,bi("Выбрать изображение","Choose image")){
+     if(!picking&&currentPage){
+      picking=true
+      try{image.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))}
+      catch(_:Exception){
+       picking=false
+       vm.toast(bi("Не удалось открыть галерею","Could not open the gallery"))
+      }
+     }
+    }
+    Rule()
+    Item(R.drawable.ic_copy,bi("Вставить ссылку или код","Paste link or code")){
+     if(!picking&&currentPage){
+      val clip=ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+      val text=clip?.takeIf{it.itemCount>0}?.getItemAt(0)?.text
+      if(text.isNullOrBlank()||text.length>4096)warning=bi("Скопируйте ссылку или код подключения","Copy a link or pairing code first")
+      else deliver(text.toString())
+     }
     }
    }
   }
  }
 }
 
+@Composable private fun FinderOverlay(focused:Int){
+ val flash=remember{Animatable(0f)}
+ val motion=LocalMotion.current
+ LaunchedEffect(focused){
+  if(focused>0){
+   flash.snapTo(1f)
+   if(motion)flash.animateTo(0f,tween(580)) else{delay(280);flash.snapTo(0f)}
+  }
+ }
+ val tint=Sky
+ Canvas(Modifier.fillMaxSize()){
+  val side=size.minDimension*.86f
+  val x=(size.width-side)/2
+  val y=(size.height-side)/2
+  val radius=minOf(19.dp.toPx(),side*.075f)
+  val mask=Path().apply{
+   fillType=PathFillType.EvenOdd
+   addRect(Rect(Offset.Zero,size))
+   addRoundRect(RoundRect(Rect(Offset(x,y),Size(side,side)),CornerRadius(radius)))
+  }
+  drawPath(mask,Color.Black.copy(alpha=.46f))
+  val corner=Path().apply{
+   moveTo(x,y+radius*1.95f)
+   lineTo(x,y+radius)
+   quadraticTo(x,y,x+radius,y)
+   lineTo(x+radius*1.95f,y)
+  }
+  val stroke=Stroke(width=3.dp.toPx(),cap=StrokeCap.Round)
+  repeat(4){i->rotate(i*90f){
+   drawPath(corner,Color.White,style=stroke)
+   if(flash.value>0f)drawPath(corner,tint,alpha=flash.value,style=stroke)
+  }}
+ }
+}
+
 // Only the private Y plane goes to the decoder worker. Camera callbacks stay on
 // the main looper so a late onOpened can still close the device after leaving.
-private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->Unit):
+private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->Unit,val onFocus:()->Unit):
  TextureView(context),TextureView.SurfaceTextureListener {
  private var release:(()->Unit)?=null
  private var sensor=0
@@ -157,7 +231,11 @@ private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->U
   val cy=height/2f
   setTransform(Matrix().apply{
    val vertical=sensor%180!=0
-   setScale(if(vertical)1f else aspect,if(vertical)aspect else 1f,cx,cy)
+   val srcW=if(vertical)1f else aspect
+   val srcH=if(vertical)aspect else 1f
+   val swapped=rotationSeen%2!=0
+   val scale=if(swapped)maxOf(height/srcW,width/srcH) else maxOf(width/srcW,height/srcH)
+   setScale(scale*srcW/width,scale*srcH/height,cx,cy)
    postRotate(-90f*rotationSeen,cx,cy)
   })
  }
@@ -186,10 +264,10 @@ private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->U
     scan.post{reader?.close();worker.quitSafely()}
    }
   }
-  fun finish(text:String?){
+  fun fail(){
    if(stopped.get())return
    stop()
-   if(text==null)failed() else found(text)
+   failed()
   }
   val manager=context.getSystemService(CameraManager::class.java)
   try{
@@ -211,30 +289,29 @@ private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->U
    reader=frames
    val decoder=QrCodeDecoder()
    var last=0L
-   var lastTerminal=-420L
-   val timeout=Runnable{finish(null)}
+   var pass=0
+   val timeout=Runnable{fail()}
    main.postDelayed(timeout,8000)
    frames.setOnImageAvailableListener({source->
     if(stopped.get())return@setOnImageAvailableListener
     try{
      source.acquireLatestImage()?.use{frame->
       val now=android.os.SystemClock.elapsedRealtime()
-      if(now-last<140)return@use
+      if(now-last<110)return@use
       last=now
       main.removeCallbacks(timeout)
       main.postDelayed(timeout,6000)
       val plane=frame.planes[0]
-      // Keep autofocus and the ordinary QR path responsive on slower devices.
-      val tryTerminal=now-lastTerminal>=420
-      if(tryTerminal)lastTerminal=now
-      val text=decoder.camera(plane.buffer,frame.width,frame.height,plane.rowStride,plane.pixelStride,tryTerminal)
-      if(text!=null)main.post{finish(text)}
+      // Never block the UI while trying terminal-specific contrast variants.
+      val text=decoder.camera(plane.buffer,frame.width,frame.height,plane.rowStride,plane.pixelStride,pass=pass)
+      pass=(pass+1)%8
+      if(text!=null)main.post{if(!stopped.get())found(text)}
      }
-    }catch(_:Exception){main.post{finish(null)}}
+    }catch(_:Exception){main.post{fail()}}
    },scan)
    manager.openCamera(id,object:CameraDevice.StateCallback(){
-    override fun onDisconnected(c:CameraDevice){c.close();finish(null)}
-    override fun onError(c:CameraDevice,error:Int){c.close();finish(null)}
+    override fun onDisconnected(c:CameraDevice){c.close();fail()}
+    override fun onError(c:CameraDevice,error:Int){c.close();fail()}
     override fun onOpened(c:CameraDevice){
      if(stopped.get()){c.close();return}
      camera=c
@@ -248,7 +325,7 @@ private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->U
        if(mode!=null)set(CaptureRequest.CONTROL_AF_MODE,mode)
       }
       c.createCaptureSession(outputs,object:CameraCaptureSession.StateCallback(){
-       override fun onConfigureFailed(s:CameraCaptureSession){s.close();finish(null)}
+       override fun onConfigureFailed(s:CameraCaptureSession){s.close();fail()}
        override fun onConfigured(s:CameraCaptureSession){
         if(stopped.get()){s.close();return}
         session=s
@@ -269,14 +346,14 @@ private class QrCamera(context:Context,val found:(String)->Unit,val failed:()->U
           trigger(CaptureRequest.CONTROL_AF_TRIGGER_START)
           if(mode!=CaptureRequest.CONTROL_AF_MODE_AUTO)main.postDelayed(reset,1800)
          }
-         setOnClickListener{focus()}
+         setOnClickListener{onFocus();focus()}
          if(mode==CaptureRequest.CONTROL_AF_MODE_AUTO)focus()
-        }catch(_:Exception){finish(null)}
+        }catch(_:Exception){fail()}
        }
       },callbacks)
-     }catch(_:Exception){finish(null)}
+     }catch(_:Exception){fail()}
     }
    },callbacks)
-  }catch(_:Exception){finish(null)}
+  }catch(_:Exception){fail()}
  }
 }

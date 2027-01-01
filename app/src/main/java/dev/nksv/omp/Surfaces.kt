@@ -20,6 +20,11 @@ import androidx.compose.ui.unit.dp
 
 internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
 
+// Paint the status bar and cutout before safeDrawingPadding consumes them.
+@Composable internal fun HeaderInset(){
+ Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(HeaderTone))
+}
+
 // Record only the wallpaper. Every pane samples the same blurred image, never text or another pane.
 @Composable internal fun PageBackground(content:@Composable ()->Unit){
  val look=LocalLook.current
@@ -52,9 +57,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
     look.strength.factor*(if(look.highContrast).55f else 1f),look.motion==Motion.FULL,
     Modifier.matchParentSize().then(wallpaper),touch)
   }
-  // Use the very same inset as the page, including a tall cutout or caption bar.
-  // This strip stays in place even during a horizontal page transition.
-  Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(HeaderTone))
+  HeaderInset()
   CompositionLocalProvider(LocalFrost provides frost,content=content)
  }
 }

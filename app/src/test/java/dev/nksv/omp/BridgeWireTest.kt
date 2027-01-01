@@ -28,6 +28,17 @@ class BridgeWireTest {
   code(json("v" to 1,"url" to url,"key" to key,"name" to name).toString())
  private val device get()=checkNotNull(BridgePair.parse(pairing()))
 
+ @Test fun retiredPreviewIsReadableButNeverContactsTheOldAddress()=runBlocking{
+  for(url in listOf("https://bivak-relay.evart2006.workers.dev","https://BIVAK-RELAY.evart2006.workers.dev:443")){
+   val old=checkNotNull(BridgePair.parse(pairing(url)))
+   check(old.retired)
+   val factory=WebSocket.Factory{_,_->throw AssertionError("Should not connect")}
+   val err=runCatching{BridgeClient.exchange(old,json("op" to "list"),factory){it}}.exceptionOrNull()
+   check(err is BridgeFailure&&err.code=="retired")
+  }
+  check(!checkNotNull(BridgePair.parse(pairing("https://relay.bivak.workers.dev"))).retired)
+ }
+
  @Test fun exactCodeOnlyAndNoCredentialsInUrlOrDeviceId(){
   val pair=device
   check(pair.host=="relay.example"&&pair.name=="Илья")
