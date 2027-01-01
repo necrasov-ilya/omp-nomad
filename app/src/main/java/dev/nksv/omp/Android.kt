@@ -29,14 +29,19 @@ class MainActivity:ComponentActivity(){
  private val vm get()=(application as PocketApp).vm
  private val notifications=registerForActivityResult(ActivityResultContracts.RequestPermission()){granted->
   if(!granted)vm.toast("Задача продолжится без уведомлений. Включить их можно в настройках.")
-  else vm.notificationRevision++
+  else {vm.notificationRevision++;vm.runtime.visibility()}
  }
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
   enableEdgeToEdge()
   // We supply a continuous dock background with the icon contrast set in PocketTheme.
   window.isNavigationBarContrastEnforced=false
+  Language.load(this)
   vm.boot()
+  if(savedInstanceState?.getBoolean("inSettings")==true||vm.prefs.getBoolean("returnSettings",false)){
+   vm.tab=Tabs.Settings
+   vm.panel=PocketPanel.None
+  }
   receive(intent)
   setContent{
    LaunchedEffect(vm.busy){
@@ -46,10 +51,19 @@ class MainActivity:ComponentActivity(){
      notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
    }
-   PocketTheme(vm.appearance) { Root(vm) }
+   BivakApp(vm)
   }
  }
- override fun onStart(){super.onStart();vm.visible=true}
+ override fun onSaveInstanceState(outState:Bundle){
+  outState.putBoolean("inSettings",vm.tab==Tabs.Settings)
+  super.onSaveInstanceState(outState)
+ }
+ override fun onResume(){
+  super.onResume()
+  vm.notificationRevision++
+  vm.prefs.edit().remove("returnSettings").apply()
+ }
+ override fun onStart(){super.onStart();vm.visible=true;vm.runtime.visibility()}
  override fun onStop(){vm.background();super.onStop()}
  override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);receive(intent)}
  private fun receive(data:Intent){
@@ -72,7 +86,7 @@ private fun Context.taskNotification(channel:String,chatId:String):NotificationC
  val intent=Intent(this,MainActivity::class.java).setAction(OPEN_TASK).setData(Uri.fromParts("chat",chatId,null))
   .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
  return NotificationCompat.Builder(this,channel)
-  .setSmallIcon(R.drawable.ic_square_terminal)
+  .setSmallIcon(R.drawable.pocket_logo)
   .setContentIntent(PendingIntent.getActivity(this,0,intent,PendingIntent.FLAG_IMMUTABLE))
   .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
 }
@@ -88,21 +102,48 @@ class RunService:Service(){
  private var observer:Job?=null
  private var lease:Job?=null
  private val displayed=mutableSetOf<String>()
- override fun onBind(intent:Intent?):IBinder?=null
+ private val vm get()=(application as PocketApp).vm
+ private val host by lazy{RuntimeHost(vm,scope,::settled){refresh()}}
+ private var cleanUp:Job?=null
+ override fun onBind(intent:Intent?):IBinder=host.binder
+ private fun refresh(){
+  // No Compose window in :runtime to drive the global snapshot manager.
+  androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+  if(vm.busy)cleanUp?.cancel()
+ }
+ private fun settled(){
+  cleanUp?.cancel()
+  cleanUp=scope.launch{
+   delay(350)
+   if(!vm.busy){
+    observer?.cancel();observer=null
+    update(report(vm))
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+   }
+  }
+ }
+ override fun onTrimMemory(level:Int){
+  super.onTrimMemory(level)
+  if(level>=TRIM_MEMORY_RUNNING_LOW)host.trim()
+ }
+ override fun onLowMemory(){super.onLowMemory();host.trim()}
  override fun onCreate(){
   super.onCreate()
   manager.createNotificationChannels(listOf(
-   NotificationChannel(TASKS,"Выполнение задач",NotificationManager.IMPORTANCE_LOW),
-   NotificationChannel(EVENTS,"Запросы и результаты",NotificationManager.IMPORTANCE_DEFAULT)))
+   NotificationChannel(TASKS,bi("Выполнение задач","Running tasks"),NotificationManager.IMPORTANCE_LOW),
+   NotificationChannel(EVENTS,bi("Запросы и результаты","Requests and results"),NotificationManager.IMPORTANCE_DEFAULT)))
  }
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-  val vm=(application as PocketApp).vm
   if(intent?.action==STOP_TASK){
    val token=intent.data?.schemeSpecificPart
    vm.runs.values.firstOrNull{it.token==token}?.stop()
+   refresh()
    if(!vm.busy)stopSelf(startId)
    return START_NOT_STICKY
   }
+  cleanUp?.cancel()
+  if(!vm.busy)cleanUp=scope.launch{delay(15_000);if(!vm.busy)settled()}
   if(observer!=null)return START_NOT_STICKY
   // Fulfil the foreground-service contract before waiting on any coroutines or
   // Compose frames. Even a failed or instantly completed request may arrive here.
@@ -110,7 +151,7 @@ class RunService:Service(){
   val first=initial.tasks.firstOrNull()
   val notification=if(first!=null)ongoing(first) else
    taskNotification(TASKS,intent?.getStringExtra("chat")?:vm.active.id)
-    .setContentTitle("Задача завершена").setOnlyAlertOnce(true).build()
+    .setContentTitle(bi("Запускаю OMP","Starting OMP")).setOnlyAlertOnce(true).build()
   try{
    startForeground(ONGOING,notification)
   }catch(_:IllegalStateException){
@@ -120,7 +161,6 @@ class RunService:Service(){
    unavailable(vm,startId)
    return START_NOT_STICKY
   }
-  if(first==null){stopSelf(startId);return START_NOT_STICKY}
   update(initial,promoted=true)
   observer=scope.launch{
    snapshotFlow{report(vm)}.dropWhile{it==initial}.collect{update(it)}
@@ -128,7 +168,7 @@ class RunService:Service(){
   return START_NOT_STICKY
  }
  private fun unavailable(vm:Pocket,startId:Int){
-  if(vm.busy)vm.toast("Android ограничил фоновую работу. Оставьте приложение открытым.")
+  if(vm.busy)vm.toast(bi("Android ограничил фоновую работу. Оставьте приложение открытым.","Android restricted background work. Keep the app open."))
   stopSelf(startId)
  }
  private fun report(vm:Pocket)=Report(
@@ -139,18 +179,18 @@ class RunService:Service(){
   val stop=PendingIntent.getService(this,0,Intent(this,RunService::class.java).setAction(STOP_TASK)
    .setData(Uri.fromParts("turn",run.token,null)),PendingIntent.FLAG_IMMUTABLE)
   return taskNotification(TASKS,run.id)
-   .setContentTitle(if(progress.waiting)"OMP ждёт ответа" else "OMP выполняет задачу")
-   .setSubText("Задача ${run.slot}")
-   .setContentText(if(progress.waiting)"Нажмите, чтобы открыть запрос" else progress.label)
+   .setContentTitle(if(progress.waiting)bi("OMP ждёт ответа","OMP is waiting for input") else bi("OMP выполняет задачу","OMP is working"))
+   .setSubText(bi("Задача ${run.slot}","Task ${run.slot}"))
+   .setContentText(if(progress.waiting)bi("Нажмите, чтобы открыть запрос","Tap to view request") else progress.label)
    .setOngoing(true).setOnlyAlertOnce(true).setWhen(run.startedAt).setUsesChronometer(true)
    .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-   .addAction(R.drawable.ic_square,"Остановить",stop).build()
+   .addAction(R.drawable.ic_square,bi("Остановить","Stop"),stop).build()
  }
  private fun update(report:Report,promoted:Boolean=false){
   val tasks=report.tasks
   // A single, time-limited CPU lease survives status changes and activity
   // recreation. It is not needed while every task waits for user input.
-  if(tasks.any{!it.waiting}){
+  if(tasks.any{!it.waiting&&!it.run.queued}){
    if(lease==null)lease=scope.launch{
     try{
      while(isActive){wake.acquire(10*60_000L);delay(9*60_000L)}
@@ -173,8 +213,8 @@ class RunService:Service(){
     manager.cancel(run.id,ADDITIONAL)
    }else if(manager.areNotificationsEnabled())manager.notify(run.id,ADDITIONAL,ongoing(progress))
    if(progress.waiting&&!report.visible&&manager.areNotificationsEnabled()){
-    manager.notify(run.id,ATTENTION,taskNotification(EVENTS,run.id).setContentTitle("Нужен ваш ответ")
-     .setContentText("Задача ${run.slot} · Откройте чат, чтобы продолжить").setOnlyAlertOnce(true).setAutoCancel(true).build())
+    manager.notify(run.id,ATTENTION,taskNotification(EVENTS,run.id).setContentTitle(bi("Нужен ваш ответ","Your response is needed"))
+     .setContentText(bi("Задача ${run.slot} · Откройте чат, чтобы продолжить","Task ${run.slot} · Open the chat to continue")).setOnlyAlertOnce(true).setAutoCancel(true).build())
    }else manager.cancel(run.id,ATTENTION)
   }
  }
@@ -183,6 +223,7 @@ class RunService:Service(){
   manager.cancel(chat,ADDITIONAL)
  }
  override fun onDestroy(){
+  host.close()
   scope.cancel()
   displayed.forEach(::clearTask)
   stopForeground(STOP_FOREGROUND_REMOVE)
@@ -193,8 +234,8 @@ class RunService:Service(){
    val manager=ctx.getSystemService(NotificationManager::class.java)
    if(visible||stopped||!manager.areNotificationsEnabled())return
    manager.notify(chat,RESULT,ctx.taskNotification(EVENTS,chat)
-    .setContentTitle(if(error)"Задача завершилась с ошибкой" else "Ответ OMP готов")
-    .setContentText("Перейти в чат").setAutoCancel(true).build())
+    .setContentTitle(if(error)bi("Задача завершилась с ошибкой","Task failed") else bi("Ответ OMP готов","OMP reply is ready"))
+    .setContentText(bi("Перейти в чат","Open chat")).setAutoCancel(true).build())
   }
  }
 }

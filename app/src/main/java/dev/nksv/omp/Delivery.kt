@@ -6,8 +6,8 @@ internal enum class Delivery(val wire:String,val label:String){
  Steer("steer","Без очереди"), Queue("followUp","В очередь")
 }
 
-internal class Input(val text:String,val files:List<Attachment>,val mode:Delivery){
- val line=Line("user",requestBody(text.trim(),files),attachments=files)
+internal class Input(val text:String,val files:List<Attachment>,val mode:Delivery,id:String=uuid()){
+ val line=Line("user",requestBody(text.trim(),files),attachments=files,id=id)
  val id get()=line.id
  fun prepare(prompt:JSONObject):JSONObject=prompt.put("id",id).put("streamingBehavior",mode.wire)
 }
