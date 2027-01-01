@@ -13,9 +13,10 @@ import kotlin.math.*
 import kotlin.random.Random
 
 internal enum class Backdrop(val labelRu:String){
- NONE("Без фона"),AURORA("Сияние"),TOPO("Рельеф"),SILK("Шёлк"),STARS("Созвездия"),MESH("Переливы"),
+ NONE("Без фона"),AURORA("Сияние"),TOPO("Рельеф"),ASCII("ASCII"),TERRAIN("ASCII Terrain"),VORTEX("ASCII Vortex"),
+ SILK("Шёлк"),STARS("Созвездия"),MESH("Переливы"),
  AURORA_IMAGE("Север"),DOT_RIPPLE("Рябь"),FLOW_THREADS("Нити"),GLOW_SPILL("Зарево"),
- LIGHT_RAYS("Лучи"),LIQUID_BLOBS("Капли"),MATRIX_RAIN("Матрица"),ASCII("ASCII"),TERRAIN("ASCII Terrain"),
+ LIGHT_RAYS("Лучи"),LIQUID_BLOBS("Капли"),MATRIX_RAIN("Матрица"),
  STREAMS("Потоки"),PLASMA("Плазма"),ORBIT("Орбиты"),CAUSTICS("Блики"),BOKEH("Боке"),ECLIPSE("Затмение"),TIDES("Прибой"),
  CURRENT("Течение"),DUSK("Сумерки")
 }
@@ -81,7 +82,7 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
    Backdrop.LIGHT_RAYS->rays()
    Backdrop.LIQUID_BLOBS->droplets()
    Backdrop.MATRIX_RAIN->rain()
-   Backdrop.ASCII,Backdrop.TERRAIN->ascii(look==Backdrop.TERRAIN)
+   Backdrop.ASCII,Backdrop.TERRAIN,Backdrop.VORTEX->ascii(look)
    Backdrop.STREAMS->streams()
    Backdrop.PLASMA->plasma()
    Backdrop.ORBIT->orbit()
@@ -287,32 +288,54 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
   }
  }
 
- private fun ascii(terrain:Boolean){
-  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
-   typeface=android.graphics.Typeface.MONOSPACE;color=a.toArgb()
-   textSize=w/31f
+ private fun ascii(look:Backdrop){
+  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.SUBPIXEL_TEXT_FLAG).apply{
+   typeface=android.graphics.Typeface.MONOSPACE
+   textSize=max(d/30.5f,max(w,h)/86f)
+   color=ink(a,.36f).toArgb()
   }
-  val glyphs="·:-=+*#%@"
-  val row=CharArray(48)
-  val rows=(h/paint.textSize).toInt().coerceIn(1,92)
-  val depth=FloatArray(rows+1){(it+.5f)/(rows+1)}
+  // The actual monospace advance varies with the Android vendor and text size.
+  // Centre the grid and overscan both edges by at least two cells on every device.
+  val pitch=paint.measureText("M").coerceAtLeast(.5f)
+  val cols=ceil(w/pitch).toInt()+4
+  val x0=(w-cols*pitch)/2
+  val step=paint.textSize*.92f
+  val rows=ceil(h/step).toInt()+4
+  val y0=(h-rows*step-paint.ascent()-paint.descent()+step)*.5f
+  val row=CharArray(cols)
+  val glyphs=".:-=+*x#%@"
+  val vortex=look==Backdrop.VORTEX
+  val terrain=look==Backdrop.TERRAIN
+  // Logarithmic spiral in screen coordinates. Compute polar geometry once,
+  // then change glyph density in place and batch each scanline into one draw.
+  val spiral=if(vortex)FloatArray(cols*rows){cell->
+   val x=(x0+(cell%cols+.5f)*pitch-w*.52f)/d
+   val y=(y0+(cell/cols)*step-h*.46f)/d
+   val r=hypot(x,y)
+   4f*atan2(y,x)+8f*ln(.04f+r)+.6f*sin(12f*r)
+  }else null
+  val radial=if(vortex)FloatArray(cols*rows){cell->
+   35f*hypot(x0+(cell%cols+.5f)*pitch-w*.52f,y0+(cell/cols)*step-h*.46f)/d
+  }else null
   layer{
    val t=TURN*phase
    val canvas=drawContext.canvas.nativeCanvas
-   for(j in depth.indices){
-    val z=depth[j]
-    val y=if(terrain)h*(.23f+.82f*z*z) else h*z
+   for(j in 0 until rows){
+    val z=(j+.5f)/rows
+    val y=if(terrain)h*(.17f+.9f*z*z) else y0+j*step
     val frequency=if(terrain)1f/(.22f+z) else 1f
+    val wave=sin(z*12+t*2)
     for(i in row.indices){
      val x=i*.18f
-     val level=sin(x*frequency+t*2+z*6)+cos(x*.63f-z*13+t*3)+sin(x*.45f+z*8-t)
-     row[i]=glyphs[((level+3f)*1.48f).toInt().coerceIn(glyphs.indices)]
+     val level=if(spiral!=null&&radial!=null){
+      val k=j*cols+i
+      val arm=spiral[k]-t*3f
+      1.65f*cos(arm)+.8f*cos(arm*2+sin(radial[k]-t*2))+.55f*sin(radial[k]-t*4)
+     }else sin(x*frequency+t*2+z*6)+cos(x*.63f-z*13+t*3)+sin(x*.45f+z*8-t)
+     row[i]=glyphs[((level+3f)*glyphs.length/6f).toInt().coerceIn(glyphs.indices)]
+     if(terrain)canvas.drawText(row,i,1,x0+i*pitch,y+d*.038f*wave*sin(i*.2f+z*6+t),paint)
     }
-    paint.alpha=(255*strength*(if(terrain).13f*z else .095f)).toInt().coerceIn(0,255)
-    val wave=sin(z*12+t*2)
-    if(terrain){
-     for(i in row.indices)canvas.drawText(row,i,1,i*w/47,y+w*.038f*wave*sin(i*.2f+z*6+t),paint)
-    }else canvas.drawText(row,0,row.size,0f,y,paint)
+    if(!terrain)canvas.drawText(row,0,row.size,x0,y,paint)
    }
   }
  }
