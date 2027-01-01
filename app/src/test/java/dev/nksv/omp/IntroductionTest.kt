@@ -237,6 +237,28 @@ class IntroductionTest {
   check(Introduction(vm.prefs).transcript.isEmpty())
  }
 
+ @Test fun responseHapticsOpensWithoutChangingSelection(){
+  vm.intro.move(Stage.Finished)
+  vm.tab=Tabs.Settings
+  vm.feedback=1
+  start()
+  val open=ui.onNodeWithText("Вибрация ответа")
+  open.performScrollTo().performClick()
+  ui.runOnIdle{check(vm.feedback==1&&vm.sheet==PocketSheet.ResponseHaptics)}
+  val medium=ui.onNode(hasAnyAncestor(isDialog()) and hasText("Средняя"))
+  medium.performClick().assertIsSelected()
+  ui.runOnIdle{check(vm.prefs.getInt("answerTouch",-1)==2)}
+  save("ResponseHaptics",true)
+  ui.onNode(hasAnyAncestor(isDialog()) and hasText("Нет")).performClick()
+  ui.runOnIdle{check(vm.feedback==0)}
+ }
+
+ @Test fun quietAsciiStaysBehindTheText(){
+  val stops=Strength.entries.map{asciiOpacity(it.factor)}
+  check(stops[0]<.08f&&stops[1]<.16f&&stops[2]<.3f)
+  check(stops.zipWithNext().all{(a,b)->a<b})
+ }
+
  @Test fun englishLaunchAndReturnToSettings(){
   vm.intro.move(Stage.Finished)
   vm.tab=Tabs.Settings
