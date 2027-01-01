@@ -1,6 +1,13 @@
 package dev.nksv.omp
 
 import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -65,5 +72,18 @@ class CollabScannerUiTest {
   photo.assertIsDisplayed().assertIsEnabled().performClick()
   photo.assertIsEnabled()
   ui.runOnIdle{check(permissions==1&&photos==1)}
+ }
+ @Test fun galleryLoadsARealPngAndPassesTheFullTextToTheCaller(){
+  val text="https://example.test/pair#device_45.aBC-123"
+  val bitmap=Bitmap.createBitmap(1200,2400,Bitmap.Config.ARGB_8888)
+  bitmap.eraseColor(Color.BLACK)
+  val qr=QRCodeWriter().encode(text,BarcodeFormat.QR_CODE,680,680)
+  for(y in 0 until qr.height)for(x in 0 until qr.width)
+   if(qr[x,y])bitmap.setPixel(164+x,220+y,Color.WHITE)
+  val encoded=ByteArrayOutputStream()
+  check(bitmap.compress(Bitmap.CompressFormat.PNG,100,encoded))
+  bitmap.recycle()
+  val source=ImageDecoder.createSource(ByteBuffer.wrap(encoded.toByteArray()))
+  check(QrCodeDecoder().image(source)==text)
  }
 }
