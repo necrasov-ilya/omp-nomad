@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 
-data class Setup(val label:String="",val percent:Int=0,val error:String="",val ready:Boolean=false){
+data class Setup(val label:String="",val percent:Int=0,val error:String="",val ready:Boolean=false,val part:InstallPart=InstallPart.Environment){
  val active get()=label.isNotBlank()&&!ready&&error.isBlank()
 }
 
@@ -77,17 +77,17 @@ class PocketRuntime(val ctx:Context){
   check(stage.mkdirs()){bi("Не удалось подготовить каталог Linux","Could not prepare the Linux folder")}
   try {
    downloadBase(stage,show){
-    apk(stage,basePackages,true)
+    apk(stage,basePackages,true){label,progress->show(Setup(label,5+progress,part=InstallPart.Packages))}
     File(stage,".base-packages").writeText(packageSizes(stage).keys.joinToString("\n"))
    }
    packageError=""
    val extras=toolProfile(ctx.getSharedPreferences("prefs",Context.MODE_PRIVATE).getString("tool.profile",null).orEmpty())
    if(extras.isNotEmpty()){
-    show(Setup(bi("Дополнительные пакеты","Optional packages"),94))
-    try{apk(stage,extras.flatMap{it.names},true)}
-    catch(e:Exception){packageError=e.message?:bi("Ошибка установки","Installation failed")}
+    show(Setup(bi("Дополнительные пакеты","Optional packages"),94,part=InstallPart.Packages))
+    try{apk(stage,extras.flatMap{it.names},true){label,progress->show(Setup(label,94+progress/2,part=InstallPart.Packages))}}
+    catch(e:Exception){packageError=installError(e,InstallPart.Packages)}
    }
-   show(Setup(bi("Проверка OMP и Git","Checking OMP and Git"),97))
+   show(Setup(bi("Проверка OMP и Git","Checking OMP and Git"),97,part=InstallPart.Check))
    writeDNS(stage)
    val proc=launch(stage,user,listOf("/bin/sh","-ec","printf 'ok' > /tmp/health && test -r /tmp/health && git --version && omp --version"),emptyMap(),true)
    val log=StringBuffer()
@@ -109,11 +109,15 @@ class PocketRuntime(val ctx:Context){
    show(Setup(bi("Готово","Ready"),100,ready=true))
   } catch(e:Exception){erase(stage);throw e}
  }
- private fun apk(where:File,names:List<String>,add:Boolean){
-  writeDNS(where)
-  val args=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR",
-   "/sbin/apk","--no-cache",if(add)"add" else "del")+names
-  pkgScratch{scratch->runApk(launch(where,scratch,args,emptyMap(),true,home=scratch))}
+ private fun apk(where:File,names:List<String>,add:Boolean,show:(String,Int)->Unit={_,_->}){
+  pkgScratch{scratch->
+   val home=File(scratch,"home").also{check(it.mkdir())}
+   val args=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR",
+    "/sbin/apk","--no-network","--no-cache","--repositories-file","/work/repositories")
+   installPackages(where,scratch,arch,names,add,show){command->
+    runApk(launch(where,scratch,args+command,emptyMap(),true,home=home))
+   }
+  }
  }
  @Synchronized internal fun modifyTools(changes:Set<ToolSet>,add:Boolean){
   check(installed()&&changes.isNotEmpty())

@@ -250,15 +250,26 @@ class Pocket(val ctx:Context){
    }
    if(c.any{it.lines.lastOrNull()?.interruptedTurn==true}||File(ctx.noBackupFilesDir,"turns").list()?.isNotEmpty()==true)runtime.bind()
   }
-  if(engine.canResume())prepare()
+  if(engine.canResume()&&!prefs.getBoolean("runtime.postponed",false))prepare()
  }
  fun prepare(force:Boolean=false){
   if(setupJob?.isActive==true||busy||engine.updates.busy||engine.packagesBusy||oauth.busy)return
   if(force)runtime.drop()
+  prefs.edit().remove("runtime.postponed").apply()
   setup=Setup(bi("Подготовка среды","Preparing environment"))
   setupJob=scope.launch{
-   try{withContext(Dispatchers.IO){ engine.prepare(force){s->scope.launch{setup=s}} }}
-   catch(e:Exception){setup=Setup(bi("Среда не запустилась","Environment failed to start"),0,e.message?:bi("Ошибка установки","Installation error"))}
+   var part=InstallPart.Environment
+   try{
+    withContext(Dispatchers.IO){
+     engine.prepare(force){state->
+      part=state.part
+      scope.launch{setup=state}
+     }
+    }
+   }catch(e:CancellationException){throw e}
+   catch(e:Exception){
+    setup=Setup(bi("Установка приостановлена","Installation paused"),error=installError(e,part),part=part)
+   }
   }
  }
  fun reloadCustom(){

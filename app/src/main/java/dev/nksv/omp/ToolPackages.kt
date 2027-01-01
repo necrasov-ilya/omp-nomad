@@ -42,20 +42,19 @@ internal fun Pocket.changeTools(selection:Set<ToolSet>,add:Boolean){
   try{
    withContext(Dispatchers.IO){engine.modifyTools(changes,add)}
   }catch(e:CancellationException){throw e}
-  catch(e:Exception){engine.packageError=e.message?:bi("Ошибка установки","Installation failed")}
+  catch(e:Exception){engine.packageError=installError(e,InstallPart.Packages)}
   finally{engine.packagesBusy=false}
  }
 }
 
 // Only fixed package names ever cross the process boundary. libapk verifies
 // indices and packages against the Alpine keys in the pinned minirootfs.
-internal fun runApk(process:Process){
+internal fun runApk(process:Process):String{
  val log=StringBuffer()
  val reader=thread(isDaemon=true){
   runCatching{
    process.inputStream.bufferedReader().useLines{lines->lines.forEach{
-    log.append(it.takeLast(400)).append('\n')
-    if(log.length>2400)log.delete(0,1200)
+    if(log.length<2_000_000)log.append(it).append('\n')
    }}
   }
  }
@@ -63,7 +62,13 @@ internal fun runApk(process:Process){
   process.outputStream.close()
   check(process.waitFor(15,TimeUnit.MINUTES)){bi("Установка заняла слишком много времени","Package installation timed out")}
   reader.join(2000)
-  check(process.exitValue()==0){log.toString().takeLast(650).ifBlank{"apk · ${process.exitValue()}"}}
+  val output=log.toString()
+  // A read-only apk query can succeed with one repository missing. Never
+  // accept a partial plan after a failed signature check.
+  if(process.exitValue()!=0||output.lineSequence().any{
+   it.startsWith("WARNING:")&&(it.contains("signature",true)||it.contains("/work/"))
+  })throw apkFailure(output)
+  return output
  }finally{
   if(process.isAlive)process.destroyForcibly()
   process.inputStream.close()
@@ -78,6 +83,8 @@ internal fun installedToolsIn(root:File):Set<ToolSet>{
 }
 
 internal fun PocketRuntime.pkgScratch(block:(File)->Unit){
- val sandbox=Files.createTempDirectory(ctx.noBackupFilesDir.toPath(),"packages-").toFile()
+ // Keep interrupted package downloads visible to Storage's temporary-file cleanup.
+ check(downloads.mkdirs()||Files.isDirectory(downloads.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS))
+ val sandbox=Files.createTempDirectory(downloads.toPath(),"packages-").toFile()
  try{block(sandbox)}finally{erase(sandbox)}
 }
