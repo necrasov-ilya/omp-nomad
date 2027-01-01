@@ -2,6 +2,7 @@ package dev.nksv.omp
 
 import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -10,15 +11,101 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.json.JSONObject
 import java.net.URI
 
+private enum class CollabInput { Scan, Manual, Review }
+
+// A terminal sending three pixels to the phone. Draw in the current palette,
+// at integer pixel boundaries, so the mark stays sharp at small densities.
+@Composable private fun PairingMark(){
+ val accent=Sky
+ val frame=Ink
+ Canvas(Modifier.size(150.dp,78.dp)){
+  val unit=kotlin.math.floor(size.width/50f)
+  val x=(size.width-unit*50f)/2f
+  val y=(size.height-unit*26f)/2f
+  fun block(left:Int,top:Int,w:Int,h:Int,color:Color=accent){
+   drawRect(color,Offset(x+left*unit,y+top*unit),Size(w*unit,h*unit))
+  }
+  fun device(left:Int,top:Int,w:Int,h:Int,color:Color){
+   block(left+1,top,w-2,1,color)
+   block(left+1,top+h-1,w-2,1,color)
+   block(left,top+1,1,h-2,color)
+   block(left+w-1,top+1,1,h-2,color)
+   block(left+1,top+1,w-2,h-2,accent.copy(.09f))
+  }
+  drawRect(Brush.radialGradient(listOf(accent.copy(.14f),Color.Transparent),radius=size.height*.5f))
+  device(3,4,22,15,frame)
+  block(13,19,2,2,frame)
+  block(9,21,10,1,frame)
+  for(i in 0..4)block(8+minOf(i,4-i),9+i,2,1)
+  block(14,13,5,1)
+  listOf(.4f,.7f,1f).forEachIndexed{i,a->block(27+i*3,11,2,2,accent.copy(a))}
+  device(37,4,10,18,accent)
+  block(41,5,2,1)
+  block(40,19,4,1)
+  block(39,12,1,1)
+  block(40,13,1,1)
+  for(i in 0..3)block(41+i,14-i,1,1)
+ }
+}
+
+@Composable private fun TerminalCommand(command:String,label:String){
+ val ctx=LocalContext.current
+ val narrow=LocalConfiguration.current.screenWidthDp<350||LocalDensity.current.fontScale>1.18f
+ var copied by remember{mutableStateOf(false)}
+ LaunchedEffect(copied){if(copied){kotlinx.coroutines.delay(1500);copied=false}}
+ val action=bi("Скопировать команду","Copy command")
+ Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=action,onClick=touch{
+  copy(ctx,command)
+  copied=true
+ }).heightIn(min=50.dp).padding(horizontal=16.dp,vertical=8.dp),
+  verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+  Column(Modifier.weight(1f)){
+   Text(command,fontFamily=Mono,fontSize=14.sp,color=Ink,fontWeight=Medium,softWrap=false,maxLines=1)
+   if(narrow)Text(label,color=Muted,fontSize=13.sp,lineHeight=18.sp)
+  }
+  if(!narrow)Text(label,color=Muted,fontSize=13.sp,lineHeight=18.sp)
+  Glyph(if(copied)R.drawable.ic_check else R.drawable.ic_copy,if(copied)Sky else Muted,17,
+   if(copied)bi("Скопировано","Copied") else null)
+ }
+}
+
+@Composable private fun SessionActions(session:CollabSession,inspect:()->Unit,forget:()->Unit){
+ var expanded by remember{mutableStateOf(false)}
+ Box{
+  Round(R.drawable.ic_ellipsis,bi("Действия с сеансом","Session actions"),Color.Transparent,Muted){expanded=true}
+  DropdownMenu(expanded=expanded,onDismissRequest={expanded=false},containerColor=Panel){
+   if(session.phase==RemotePhase.Live){
+    if(session.agents.isNotEmpty())DropdownMenuItem(
+     text={Text(bi("Субагенты","Subagents"))},leadingIcon={Glyph(R.drawable.ic_sparkles,Sky,18)},
+     onClick={expanded=false;inspect()})
+    DropdownMenuItem(text={Text(bi("Отключиться","Disconnect"))},
+     leadingIcon={Glyph(R.drawable.ic_cloud_off,Muted,18)},onClick={expanded=false;session.disconnect()})
+   }
+   DropdownMenuItem(text={Text(bi("Забыть","Forget"),color=Alarm)},
+    leadingIcon={Glyph(R.drawable.ic_trash_2,Alarm,18)},onClick={expanded=false;forget()})
+  }
+ }
+}
+
 @Composable internal fun CollabPanel(vm:Pocket,done:(()->Unit)?=null){
  val hub=vm.collab
  var link by remember{mutableStateOf("")}
+ var input by remember{mutableStateOf(CollabInput.Scan)}
+ fun resetInput(){link="";input=CollabInput.Scan}
  var persist by remember{mutableStateOf(true)}
  var scan by remember{mutableStateOf(false)}
  var joining by remember{mutableStateOf<CollabSession?>(null)}
@@ -26,7 +113,10 @@ import java.net.URI
  var inspecting by remember{mutableStateOf<CollabSession?>(null)}
  val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
   scan=granted
-  if(!granted)vm.toast(bi("Нет доступа к камере. Вставьте ссылку.","No camera access. Paste a link."))
+  if(!granted){
+   input=CollabInput.Manual
+   vm.toast(bi("Нет доступа к камере. Вставьте ссылку.","No camera access. Paste a link."))
+  }
  }
  val valid=remember(link){CollabLink.parse(link)}
  val pending=joining
@@ -43,7 +133,9 @@ import java.net.URI
  DisposableEffect(Unit){
   onDispose{if(!vm.importing)cancelJoin()}
  }
- BackHandler(scan||pending!=null){if(scan)scan=false else cancelJoin()}
+ BackHandler(scan||pending!=null||input!=CollabInput.Scan){
+  when{scan->scan=false;pending!=null->cancelJoin();else->resetInput()}
+ }
  LaunchedEffect(pending,pending?.phase,vm.importing){
   if(pending!=null&&pending.phase==RemotePhase.Live&&!vm.importing){
    if(persist)hub.remember(pending,link)
@@ -56,62 +148,102 @@ import java.net.URI
   CollabScanner(vm,{scan=false}){value->
    scan=false
    if(CollabLink.parse(value)==null)vm.toast(bi("Это не ссылка OMP Collab","Not an OMP Collab link"))
-   else link=value
+   else {link=value;input=CollabInput.Review}
   }
   return
  }
- Column(Modifier.fillMaxSize()){
-  if(done==null)Head("Collab",onBack={vm.panel=PocketPanel.None})
-  Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
-   verticalArrangement=Arrangement.spacedBy(12.dp)){
-   Text(bi("В терминале OMP на компьютере выполните /collab для управления или /collab view для просмотра.",
-    "Run /collab in the OMP terminal on your computer for control or /collab view for read-only access."),
-    color=Ink,fontSize=15.sp,lineHeight=22.sp)
-   if(pending==null){
-    Field(link,bi("Ссылка или код комнаты","Room link or code"),password=true){link=it.trim().take(4096)}
-    if(link.isNotBlank()){
-     val relay=valid?.let{URI(it.endpoint).rawAuthority}
-     Text(when{
-      valid==null->bi("Проверьте ссылку HTTPS или WSS","Check the HTTPS or WSS link")
-      valid.writable->"$relay  ·  "+bi("Управление","Control")
-      else->"$relay  ·  "+bi("Только чтение","Read only")
-     },fontSize=13.sp,color=if(valid==null)Alarm else Muted)
-    }
-    Group{
-     Item(R.drawable.ic_scan_text,bi("Сканировать QR-код","Scan QR code")){permission.launch(Manifest.permission.CAMERA)}
-     Rule()
-     Item(R.drawable.ic_shield_check,bi("Запомнить ссылку","Remember link"),toggle=persist,arrow=false){persist=!persist}
-    }
-    Primary(bi("Подключиться","Connect"),enabled=valid!=null&&!vm.importing){joining=hub.create(link)}
-   }else{
-    Text(pending.label,color=Sky,fontSize=15.sp)
-    if(pending.notice.isNotBlank())Text(pending.notice,color=Alarm,fontSize=14.sp)
-    TextButton(onClick=::cancelJoin){Text(bi("Назад","Back"),color=Muted)}
+ val back=LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+ Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){
+  Head("Collab",onBack={
+   when{
+    pending!=null->cancelJoin()
+    input!=CollabInput.Scan->resetInput()
+    done==null->vm.panel=PocketPanel.None
+    else->back?.onBackPressed()
    }
-   if(previous.isNotEmpty()){
-    Section(bi("Сеансы","Sessions"))
-    Group{
-     previous.forEachIndexed{i,s->
-      if(i!=0)Rule()
-      RemoteRow(s,{enter(s)}){
-       if(s.phase==RemotePhase.Live&&s.agents.isNotEmpty()){
-        Round(R.drawable.ic_sparkles,bi("Субагенты","Subagents"),Color.Transparent,Sky,48,18){inspecting=s}
-       }
-       if(s.phase==RemotePhase.Live){
-        Round(R.drawable.ic_cloud_off,bi("Отключиться","Disconnect"),Color.Transparent,Muted,48,18){s.disconnect()}
-       }
-       Round(R.drawable.ic_trash_2,bi("Забыть","Forget"),Color.Transparent,Muted,48,18){remove=s}
-      }
+  })
+  Column(Modifier.widthIn(max=520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).imePadding()
+    .padding(horizontal=16.dp),horizontalAlignment=Alignment.CenterHorizontally){
+   PairingMark()
+   val review=input==CollabInput.Review
+   Text(if(review&&pending==null)bi("Подтвердите подключение","Confirm connection")
+    else bi("Подключить компьютер","Connect a computer"),Modifier.padding(top=6.dp).semantics{heading()},
+    color=Ink,textAlign=TextAlign.Center,fontSize=22.sp,lineHeight=28.sp,fontWeight=Bold)
+   if(pending==null){
+    if(!review){
+     val hint=if(input==CollabInput.Manual)bi("Выполните команду в OMP на компьютере и вставьте ссылку или код комнаты.",
+      "Run a command in OMP on your computer, then paste the room link or code.")
+     else bi("Выполните одну из команд в OMP на компьютере и отсканируйте QR-код.",
+      "Run one of these commands in OMP on your computer, then scan the QR code.")
+     Text(hint,Modifier.padding(start=8.dp,end=8.dp,top=6.dp,bottom=18.dp),color=Muted,textAlign=TextAlign.Center,
+      fontSize=14.sp,lineHeight=20.sp)
+     Group{
+      TerminalCommand("/collab",bi("Управление","Control"))
+      HorizontalDivider(Modifier.padding(horizontal=16.dp),color=LineColor)
+      TerminalCommand("/collab view",bi("Только чтение","Read only"))
      }
     }
+    Spacer(Modifier.height(18.dp))
+    val scanLabel=bi("Сканировать QR-код","Scan QR code")
+    val manualLabel=bi("Ввести ссылку или код","Enter link or code")
+    val startScan={permission.launch(Manifest.permission.CAMERA)}
+    if(input==CollabInput.Scan){
+     Primary(scanLabel,icon=R.drawable.ic_scan_text,onTap=startScan)
+    }else{
+     if(input==CollabInput.Manual){
+      Field(link,bi("Ссылка или код комнаты","Room link or code"),password=true){link=it.trim().take(4096)}
+     }
+     if(link.isNotBlank()){
+      val relay=valid?.let{URI(it.endpoint).rawAuthority}
+      Text(when{
+       valid==null->bi("Проверьте ссылку или код комнаты","Check the room link or code")
+       valid.writable->"$relay  ·  "+bi("Управление","Control")
+       else->"$relay  ·  "+bi("Только чтение","Read only")
+      },Modifier.padding(vertical=10.dp).semantics{liveRegion=LiveRegionMode.Polite},textAlign=TextAlign.Center,
+       fontSize=14.sp,lineHeight=19.sp,color=if(valid==null)Alarm else Ink)
+     }
+     if(valid!=null)Primary(bi("Подключиться","Connect"),enabled=!vm.importing){
+      if(joining==null)joining=hub.create(link)
+     }
+    }
+    val manual=input==CollabInput.Manual
+    TextButton(onClick=touch{
+     if(manual)startScan() else {link="";input=CollabInput.Manual}
+    },modifier=Modifier.heightIn(min=48.dp)){
+     Glyph(if(manual)R.drawable.ic_scan_text else R.drawable.ic_keyboard,Sky,17)
+     Spacer(Modifier.width(7.dp))
+     Text(if(manual)scanLabel else manualLabel,color=Sky,fontWeight=Medium,fontSize=14.sp)
+    }
+   }else{
+    Text(pending.label,Modifier.padding(vertical=14.dp).semantics{liveRegion=LiveRegionMode.Polite},color=Sky,fontSize=15.sp)
+    if(pending.notice.isNotBlank())Text(pending.notice,color=Alarm,fontSize=14.sp,textAlign=TextAlign.Center)
+    TextButton(onClick=::cancelJoin){Text(bi("Назад","Back"),color=Muted)}
    }
-   if(done==null)Group{
-    Item(R.drawable.ic_monitor_smartphone,bi("Показывать в чатах","Show in chats"),arrow=false,toggle=hub.showInChat){hub.toggle()}
+   Column(Modifier.fillMaxWidth().padding(top=8.dp)){
+    if(previous.isNotEmpty()){
+     Section(bi("Сеансы","Sessions"))
+     SettingGroup{
+      previous.forEachIndexed{i,s->
+       if(i!=0)Rule()
+       key(s.chat.id){
+        RemoteRow(s,{enter(s)}){SessionActions(s,{inspecting=s},{remove=s})}
+       }
+      }
+     }
+     Spacer(Modifier.height(16.dp))
+    }
+    if(pending==null||done==null)SettingGroup{
+     if(pending==null)Item(R.drawable.ic_shield_check,bi("Запомнить ссылку","Remember link"),
+      toggle=persist,arrow=false){persist=!persist}
+     if(done==null){
+      if(pending==null)Rule()
+      Item(R.drawable.ic_monitor_smartphone,bi("Показывать в чатах","Show in chats"),arrow=false,toggle=hub.showInChat){hub.toggle()}
+     }
+    }
+    Text(bi("Ссылка открывает доступ к переписке. Сохранённые ссылки шифруются ключом Android. Команды и изменения файлов выполняются на компьютере.",
+     "Anyone with the link can read the chat. Saved links are encrypted with Android Keystore. Commands and file edits run on your computer."),
+     Modifier.padding(start=8.dp,end=8.dp,top=12.dp,bottom=24.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
    }
-   Text(bi("Ссылка даёт доступ к переписке. Сохранённые ссылки шифруются ключом Android. Команды и изменения файлов выполняются на компьютере.",
-    "Anyone with the link can read the chat. Saved links are encrypted with Android Keystore. Commands and file edits run on your computer."),
-    fontSize=13.sp,lineHeight=19.sp,color=Muted)
-   Spacer(Modifier.height(20.dp))
   }
  }
  inspecting?.let{s->AgentHub(vm,s){inspecting=null}}
@@ -122,7 +254,7 @@ import java.net.URI
 }
 
 @Composable private fun RemoteRow(s:CollabSession,open:()->Unit,end:@Composable ()->Unit={}){
- Row(Modifier.fillMaxWidth().clickable(onClick=touch(open)).padding(start=15.dp,end=4.dp).heightIn(min=62.dp),
+ Row(Modifier.fillMaxWidth().settingTile().clickable(role=Role.Button,onClick=touch(open)).padding(start=15.dp,end=4.dp).heightIn(min=62.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   Glyph(R.drawable.ic_monitor_smartphone,if(s.phase==RemotePhase.Live)Sky else Muted,19)
   Column(Modifier.weight(1f).padding(vertical=9.dp)){
