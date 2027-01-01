@@ -123,7 +123,7 @@ internal class AddAnchor {
    val width=minOf(maxWidth,(244+64*(density.fontScale-1f).coerceIn(0f,1f)).dp+halo*2)
    val x=(start-halo).coerceIn(0.dp,maxWidth-width)
    // Prefer the space above the plus. On a short landscape window, slide
-   // beside it and let the five actions scroll within the visible frame.
+   // beside it and let the actions scroll within the visible frame.
    val above=maxHeight-with(density){button.top.toDp()}+2.dp-halo
    val beside=maxHeight-above<140.dp&&start+48.dp+width<=maxWidth
    val bottom=if(beside)0.dp else above.coerceIn(0.dp,(maxHeight-96.dp).coerceAtLeast(0.dp))
@@ -157,15 +157,17 @@ internal class AddAnchor {
   val pick=LocalAttachmentPicker.current
   BubbleAction(R.drawable.ic_camera,stringResource(R.string.add_camera)){close();pick(Camera)}
   BubbleAction(R.drawable.ic_image,stringResource(R.string.add_photo)){close();pick("image/*")}
-  if(vm.collab.showInChat&&!vm.composingInProject)
+  if(!vm.active.remote){
+   BubbleAction(R.drawable.ic_paperclip,stringResource(R.string.add_files)){close();pick("*/*")}
+   Rule()
+   BubbleAction(R.drawable.ic_zap,bi("Быстрые действия","Quick actions")){vm.sheet=PocketSheet.Shortcuts}
+   val full=vm.editing&&vm.approval==Approval.Full
+   BubbleAction(if(full)R.drawable.ic_alert_triangle else R.drawable.ic_shield_check,
+    bi("Доступ к командам","Command permissions"),if(full)Alarm else Ink){vm.sheet=PocketSheet.Access}
+  }
+  if(vm.collab.showInChat&&!vm.composingInProject){
    BubbleAction(R.drawable.ic_monitor_smartphone,bi("Подключиться к диалогу","Connect to chat")){
     close();vm.panel=PocketPanel.Collab
    }
-  if(vm.active.remote)return
-  BubbleAction(R.drawable.ic_paperclip,stringResource(R.string.add_files)){close();pick("*/*")}
-  Rule()
-  BubbleAction(R.drawable.ic_zap,bi("Быстрые действия","Quick actions")){vm.sheet=PocketSheet.Shortcuts}
-  val full=vm.editing&&vm.approval==Approval.Full
-  BubbleAction(if(full)R.drawable.ic_alert_triangle else R.drawable.ic_shield_check,
-   bi("Доступ к командам","Command permissions"),if(full)Alarm else Ink){vm.sheet=PocketSheet.Access}
+  }
 }

@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.WindowCompat
 import org.junit.Rule
@@ -61,7 +62,22 @@ class AddBubbleTest {
   val windows=ui.runOnIdle{WindowInspector.getGlobalWindowViews().toList()}
   plus.performTouchInput{click()}
   val first=ui.onNodeWithText("Камера").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-  val last=ui.onNodeWithText("Доступ к командам")
+  val permissions=ui.onNodeWithText("Доступ к командам")
+  val connect=ui.onNodeWithText("Подключиться к диалогу")
+  val last=if(project){
+   connect.assertDoesNotExist()
+   permissions
+  }else{
+   val quick=ui.onNodeWithText("Быстрые действия").getUnclippedBoundsInRoot()
+   val access=permissions.getUnclippedBoundsInRoot()
+   val join=connect.getUnclippedBoundsInRoot()
+   check(quick.bottom<=access.top&&access.bottom<=join.top)
+   // All three actions share one group, so only Files has a divider below it.
+   val files=ui.onNodeWithText("Файлы").getUnclippedBoundsInRoot()
+   check(quick.top-files.bottom>access.top-quick.bottom)
+   check(join.top-access.bottom<access.top-quick.bottom+0.5.dp)
+   connect
+  }
   ui.runOnIdle{
    check(WindowInspector.getGlobalWindowViews()==windows)
    check(vm.sheet==PocketSheet.Add&&vm.draft=="Черновик")
