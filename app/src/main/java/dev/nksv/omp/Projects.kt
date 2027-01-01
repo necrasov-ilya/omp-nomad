@@ -3,6 +3,8 @@ package dev.nksv.omp
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -261,8 +263,11 @@ private fun Pocket.editProject(p:Project?){
    vm.projects.filter{(!hasPins||!pinned||it.pinned)&&it.name.contains(query.trim(),ignoreCase=true)}
     .sortedWith(compareByDescending<Project>{it.pinned}.thenByDescending{dates[it.id]?:it.created})
   }
-  val format=remember{SimpleDateFormat("d MMMM",Locale.forLanguageTag("ru"))}
-  androidx.compose.animation.AnimatedVisibility(hasPins){
+  val format=remember(Language.english){SimpleDateFormat(if(Language.english)"MMM d" else "d MMMM",if(Language.english)Locale.ENGLISH else Locale.forLanguageTag("ru"))}
+  val move=LocalLook.current.motion==Motion.FULL
+  androidx.compose.animation.AnimatedVisibility(hasPins,
+   enter=if(move)expandVertically(tween(190))+fadeIn(tween(160)) else EnterTransition.None,
+   exit=if(move)shrinkVertically(tween(160))+fadeOut(tween(120)) else ExitTransition.None){
    TabsRow(listOf(bi("Все","All"),bi("Закреплённые","Pinned")),if(pinned)1 else 0){pinned=it==1;list.requestScrollToItem(0)}
   }
   LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,contentPadding=PaddingValues(10.dp,10.dp)){
@@ -270,8 +275,9 @@ private fun Pocket.editProject(p:Project?){
    items(rows,key={it.id}){p->
     var menu by remember{mutableStateOf(false)}
     val date=dates[p.id]?:p.created
-    Box{
-     ProjectRow(p.name,if(date>0)format.format(Date(date)) else "",onClick={focus.clearFocus();vm.openProject(p.id)},
+    val detail=remember(date,format){if(date>0)format.format(Date(date)) else ""}
+    Box(if(move)Modifier.animateItem() else Modifier){
+     ProjectRow(p.name,detail,onClick={focus.clearFocus();vm.openProject(p.id)},
       onHold={menu=true},leading={ProjectBadge(p)},trailing={
        if(p.pinned)Glyph(R.drawable.ic_pin,Muted,16,bi("Закреплено","Pinned"),Modifier.padding(end=7.dp))
       })

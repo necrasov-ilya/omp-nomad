@@ -3,6 +3,8 @@ package dev.nksv.omp
 import android.net.Uri
 import android.os.Looper
 import org.junit.Test
+import org.junit.After
+import androidx.compose.runtime.snapshots.Snapshot
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -16,6 +18,10 @@ import java.util.concurrent.TimeUnit
 @Config(sdk=[35],application=PocketApp::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class DraftTest{
+ // These tests change observable drafts without a running Compose frame
+ // clock. Flush their pending notifications before another test mounts UI.
+ @After fun finishDraftChanges(){Snapshot.sendApplyNotifications()}
+
  private fun pocket()=Pocket(RuntimeEnvironment.getApplication())
  private fun chat()=ThreadData(lines=listOf(Line("user","Тест")))
  private fun settle(done:()->Boolean){

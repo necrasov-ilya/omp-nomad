@@ -75,6 +75,10 @@ import kotlin.math.*
  CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick,LocalKeyboardModels provides keyboardModels){
  val addSources=rememberSourcePicker(vm)
  val drawer=rememberDrawerState(DrawerValue.Closed)
+ var drawerWidth by remember{mutableIntStateOf(0)}
+ val drawerVisible by remember(drawer){derivedStateOf{
+  drawer.isOpen||drawer.targetValue==DrawerValue.Open||drawerWidth>0&&drawer.currentOffset> -drawerWidth.toFloat()
+ }}
  LaunchedEffect(vm.tab,vm.projectPage){
   if(vm.tab==Tabs.Projects&&vm.projectPage!=null&&drawer.isOpen)drawer.close()
  }
@@ -96,13 +100,13 @@ import kotlin.math.*
   }
  }
  Surface(Modifier.fillMaxSize(),color=Ground){
- ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!expanded&&vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawer.isOpen||drawer.targetValue==DrawerValue.Open,close)}){
+ ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=!expanded&&vm.sheet==PocketSheet.None,scrimColor=Color.Black.copy(.48f),drawerContent={HistoryDrawer(vm,drawerVisible,{drawerWidth=it},close)}){
   PageBackground{
    // Paint each page all the way through the gesture bar. Only interactive
    // content and dock icons are inset from the bottom in PocketScaffold.
    val bounds=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top)
    val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
-   CompositionLocalProvider(LocalHistoryOpen provides (drawer.isOpen||drawer.targetValue==DrawerValue.Open)){
+   CompositionLocalProvider(LocalHistoryOpen provides drawerVisible){
    EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{

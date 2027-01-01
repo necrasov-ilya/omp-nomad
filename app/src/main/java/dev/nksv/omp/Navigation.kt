@@ -102,7 +102,7 @@ private data class Page(val panel:PocketPanel,val tab:Tabs,val project:String?){
  }
 }
 
-private fun sectionChange(forward:Boolean):ContentTransform{
+internal fun sectionChange(forward:Boolean):ContentTransform{
  val sign=if(forward)1 else -1
  val slide=tween<IntOffset>(220,easing=LinearOutSlowInEasing)
  return (fadeIn(tween(175,easing=LinearOutSlowInEasing))+slideInHorizontally(slide){sign*it/21}) togetherWith
@@ -148,7 +148,10 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
  val bars=WindowInsets.navigationBars
  val dockFraction by remember(ime,bars,density,dockSpace){derivedStateOf{
   val covered=(ime.getBottom(density)-bars.getBottom(density)).coerceAtLeast(0)
-  if(dockSpace==0.dp)0f else (1f-covered/with(density){dockSpace.toPx()}).coerceIn(0f,1f)
+  if(dockSpace==0.dp)0f else {
+   val visible=(1f-covered/with(density){dockSpace.toPx()}).coerceIn(0f,1f)
+   visible*visible*(3f-2f*visible)
+  }
  }}
  // During an IME animation only the dock layers need the fractional value.
  val shown by remember(ime,bars,density,dockSpace){derivedStateOf{dockFraction>0f}}
@@ -156,7 +159,7 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
  var recent by remember(shown,vm.tab,vm.sheet){mutableStateOf(false)}
  val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
  val slot=destinations.indexOfFirst{it.tab==vm.tab}
- val tracking=motion&&scrub.preview>=0&&!recent
+ val tracking=motion&&!recent&&remember(scrub){derivedStateOf{scrub.preview>=0}}.value
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  val dim=animateFloatAsState(if(recent).38f else 1f,
   if(motion)tween(195,easing=LinearOutSlowInEasing) else snap(),label="focus")
@@ -179,7 +182,7 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
   val dockInsets=bottomBar.add(WindowInsets(bottom=dockHeight+dockMargin*2)).union(safeBottom)
   val area=Modifier.fillMaxSize().then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
    alpha=dim.value
-   val scale=1f-.012f*drag.value
+   val scale=1f-.024f*drag.value
    scaleX=scale
    scaleY=scale
   }

@@ -242,22 +242,28 @@ class Pocket(val ctx:Context){
  val customIds get()=prefs.getString("ids","").orEmpty().lines().filter{it.isNotBlank()}
  val customLimits get()=ServerLimits.parse(prefs.getString(ServerContextKey,null),prefs.getString(ServerReplyKey,null))?:ServerLimits()
  fun toast(s:String){Toast.makeText(ctx,s.take(260),Toast.LENGTH_LONG).show()}
+ private data class Startup(val models:List<Model>,val accounts:Set<String>,val history:List<ThreadData>,val restoreRun:Boolean)
  fun boot(){
   if(readyUi)return
   readyUi=true
   val initialId=active.id
   load=scope.launch{
-   val (m,c)=withContext(disk){
+   val (catalog,connected,local,restoreRun)=withContext(disk){
     clearOldExports(ctx)
     val stored=loginRoutes.flatMap{route->
      savedModels(prefs.getString("models.${route.id}",null),route.id)
     }
-    (bundledModels.withNanoFilter(prefs.getStringSet(NanoProKey,null))+stored) to archive.read()
+    val catalog=bundledModels.withNanoFilter(prefs.getStringSet(NanoProKey,null))+stored
+    val history=archive.read().distinctBy{it.id}
+    val resume=history.any{it.lines.lastOrNull()?.interruptedTurn==true}||File(ctx.noBackupFilesDir,"turns").list()?.isNotEmpty()==true
+    Startup(catalog,catalog.mapNotNull{loginBySource[it.source]?.id}.toSet(),history,resume)
    }
-   models=m
-   accounts=accounts+m.mapNotNull{loginBySource[it.source]?.id}
-   reloadCustom()
-   chats=(chats+c+collab.savedChats()).distinctBy{it.id}.sortedByDescending{it.time}
+   models=catalog
+   accounts=accounts+connected
+   if(customIds.isNotEmpty())reloadCustom()
+   // Archive.read already sorted local history on the disk dispatcher.
+   val remote=collab.savedChats()
+   chats=if(chats.isEmpty()&&remote.isEmpty())local else (chats+local+remote).distinctBy{it.id}.sortedByDescending{it.time}
    if(server.isNotBlank())accounts=accounts+customVendor.id
    if(active.id==initialId&&active.lines.isEmpty()&&draft.isEmpty()&&attachments.isEmpty()&&!importing){
     val last=prefs.getString("last",null)
@@ -268,7 +274,7 @@ class Pocket(val ctx:Context){
     if(saved!=null)restoreSelection(saved)
     if(active.remote)collab.ensure(active.id)
    }
-   if(c.any{it.lines.lastOrNull()?.interruptedTurn==true}||File(ctx.noBackupFilesDir,"turns").list()?.isNotEmpty()==true)runtime.bind()
+   if(restoreRun)runtime.bind()
   }
   if(engine.canResume()&&!prefs.getBoolean("runtime.postponed",false))prepare()
  }

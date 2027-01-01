@@ -152,7 +152,9 @@ class ProjectComposerTest{
   val dock=ui.onNodeWithContentDescription("Чат")
   dock.performTouchInput{down(center);moveTo(center.copy(x=center.x+width*2f))}
   ui.mainClock.advanceTimeBy(600)
-  check(colors(corner=true).second==ground)
+  // Both layers recede together. The toolbar must remain visible even
+  // with the pointer two tabs away instead of fading to a blank screen.
+  check(colors(corner=true)==(panel to ground))
   dock.performTouchInput{up()}
   ui.onNodeWithContentDescription("Провайдеры").assertIsSelected()
  }

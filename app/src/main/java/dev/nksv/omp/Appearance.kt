@@ -1,5 +1,7 @@
 package dev.nksv.omp
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
@@ -161,13 +163,17 @@ private val tileShape=RoundedCornerShape(14.dp)
  val values=remember(items,all,current){
   if(all||items.size<=6)items else if(current in items.take(6))items.take(6) else items.take(5)+current
  }
+ val move=LocalLook.current.motion==Motion.FULL
+ val turn=animateFloatAsState(if(all)180f else 0f,if(move)tween(200) else snap(),label="gallery")
  Label(title){
   if(items.size>6)TextButton(onClick=touch{all=!all},contentPadding=PaddingValues(horizontal=4.dp)){
    Text(if(all)bi("Свернуть","Collapse") else bi("Все ${items.size}","All ${items.size}"),fontSize=14.sp,color=Sky)
-   Glyph(R.drawable.ic_chevron_down,Sky,16,mod=Modifier.rotate(if(all)180f else 0f))
+   Glyph(R.drawable.ic_chevron_down,Sky,16,mod=Modifier.graphicsLayer{rotationZ=turn.value})
   }
  }
- Swatches(values,current,name,select,height,102.dp,10.dp,picture)
+ Box(if(move)Modifier.animateContentSize(tween(220,easing=LinearOutSlowInEasing)) else Modifier){
+  Swatches(values,current,name,select,height,102.dp,10.dp,picture)
+ }
 }
 
 @Composable private fun <T> Swatches(items:List<T>,current:T?,name:(T)->String,select:(T)->Unit,

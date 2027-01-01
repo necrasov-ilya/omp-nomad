@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -52,12 +53,11 @@ private data class Segment(val group:StorageGroup,val start:Float,val sweep:Floa
  val motion=LocalMotion.current
  val expansion=StorageGroup.entries.map{group->
   val target=if(group==selected)1f else 0f
-  val t by animateFloatAsState(target,label="Storage segment")
-  if(motion)t else target
+  if(motion)animateFloatAsState(target,label="Storage segment") else rememberUpdatedState(target)
  }
  val empty=Surface2
  Box(Modifier.fillMaxWidth().padding(vertical=10.dp),contentAlignment=Alignment.Center){
-  Canvas(Modifier.size(190.dp).testTag("storage-chart").pointerInput(arcs,selected){
+  Canvas(Modifier.size(190.dp).graphicsLayer().testTag("storage-chart").pointerInput(arcs,selected){
    detectTapGestures{p->
     val x=p.x-size.width/2
     val y=p.y-size.height/2
@@ -71,7 +71,7 @@ private data class Segment(val group:StorageGroup,val start:Float,val sweep:Floa
    val radius=size.minDimension*.407f
    drawCircle(empty,radius,style=Stroke(width))
    for(arc in arcs){
-    val ring=radius+expansion[arc.group.ordinal]*6.dp.toPx()
+    val ring=radius+expansion[arc.group.ordinal].value*6.dp.toPx()
     val gap=if(arcs.size>1)minOf(.9f,arc.sweep*.12f) else 0f
     drawArc(arc.group.color,arc.start-90f+gap/2,arc.sweep-gap,false,
      topLeft=center-Offset(ring,ring),size=Size(2*ring,2*ring),

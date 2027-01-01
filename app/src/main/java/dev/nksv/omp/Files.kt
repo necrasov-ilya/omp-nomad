@@ -66,7 +66,8 @@ private data class ProjectFileRow(val key:String,val relative:File,val detail:St
 
 @Composable fun FilesPage(vm:Pocket,importer:()->Unit){
  var q by remember{mutableStateOf("")}
- val workspace=vm.active.workspaceId
+ val workspace by remember(vm){derivedStateOf{vm.active.workspaceId}}
+ val title by remember(vm){derivedStateOf{vm.project?.name?:vm.active.pretty}}
  var rows by remember(workspace){mutableStateOf<List<ProjectFileRow>?>(null)}
  LaunchedEffect(workspace,vm.filesKey){
   rows=withContext(Dispatchers.IO){
@@ -82,7 +83,7 @@ private data class ProjectFileRow(val key:String,val relative:File,val detail:St
   Column(Modifier.padding(horizontal=18.dp)){
     if(!rows.isNullOrEmpty()||q.isNotBlank())Field(q,bi("Поиск в проекте","Search project"),R.drawable.ic_search){q=it}
     Row(Modifier.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-     Text(vm.project?.name?:vm.active.pretty,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
+     Text(title,Modifier.weight(1f),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted)
      Round(R.drawable.ic_refresh_cw,bi("Обновить список","Refresh list"),Color.Transparent,Muted,40,18){vm.filesKey++}
     }
     val term=q.trim()
