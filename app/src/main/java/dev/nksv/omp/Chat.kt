@@ -87,7 +87,7 @@ import kotlin.math.*
  if(vm.filtering)BackHandler{vm.filtering=false;vm.filter=""}
  @Composable fun actions(){
   HeaderRow(if(floating)Modifier else Modifier.background(HeaderTone)){
-   val parent=vm.active.projectId
+   val parent=vm.activeProjectId
    if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,bi("Назад в проект","Back to project")){vm.openProject(parent,focusInput=false)}
    else Round(R.drawable.ic_panel_left,bi("Меню","Menu"),onTap=drawer)
    HeaderContext(vm,Modifier.weight(1f).enterTurn(turn))
@@ -122,7 +122,7 @@ import kotlin.math.*
     TextButton({vm.filtering=false;vm.filter=""}){Text(bi("Готово","Done"),color=Sky)}
    }
   }){compact->
-   if(header&&!vm.setup.ready&&!vm.active.remote){
+   if(header&&!vm.setup.ready&&!vm.activeRemote){
     val s=vm.setup
     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
      if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
@@ -142,7 +142,7 @@ import kotlin.math.*
      LaunchedEffect(remote.writable){if(!remote.writable)vm.draftExpanded=false}
      CollabBar(vm,remote)
     }
-    if(!vm.active.remote||remote?.writable==true)Composer(vm,dictate,compact=compact)
+    if(!vm.activeRemote||remote?.writable==true)Composer(vm,dictate,compact=compact)
    }
   }
  }
@@ -169,40 +169,68 @@ import kotlin.math.*
   }
  }
 }
+// Only animate sections that arrive while this message is on screen.
+// Scrolling back to an old message must render it immediately at full size.
+@Composable private fun ReplyEntrance(appeared:Boolean,content:@Composable ()->Unit){
+ val motion=LocalLook.current.motion
+ if(!appeared||motion==Motion.OFF){content();return}
+ val visible=remember{MutableTransitionState(false).apply{targetState=true}}
+ val grow=if(motion==Motion.FULL)expandVertically(tween(190,easing=LinearOutSlowInEasing),
+  expandFrom=Alignment.Top,initialHeight={minOf(it,it/2)}) else EnterTransition.None
+ AnimatedVisibility(visible,enter=fadeIn(tween(160))+grow,exit=ExitTransition.None){content()}
+}
+
+@Composable private fun AwaitingReply(){
+ val active=LocalLook.current.motion==Motion.FULL&&LocalFiguresVisible.current
+ val phase=if(active)rememberInfiniteTransition(label="waiting").animateFloat(0f,1f,
+  infiniteRepeatable(tween(1000,easing=LinearEasing)),label="dots") else null
+ Row(Modifier.height(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+  repeat(3){i->
+   Box(Modifier.graphicsLayer{
+    val t=phase?.value
+    val pulse=if(t==null)1f-i*.32f else .5f+.5f*cos((t-i*.15f)*2f*PI.toFloat())
+    alpha=.32f+.68f*pulse
+    if(t!=null)translationY=-2.dp.toPx()*pulse
+   }){Dot(Sky,6)}
+  }
+ }
+}
+
 @Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean,onReadSteps:()->Unit){
  val ctx=LocalContext.current
  ReplyHaptics(vm,row,running)
  Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
   val chain=row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking}
-  if(chain)ThoughtChain(vm,row,running,onReadSteps)
-  if(row.body.isNotBlank())Markdown(row.body,running,row.interruptedTurn){vm.openFile(it)}
+  val started=remember(row.id){running}
+  val awaitingSteps=remember(row.id){running&&!chain}
+  val awaitingText=remember(row.id){running&&row.body.isBlank()}
+  if(chain)ReplyEntrance(awaitingSteps){ThoughtChain(vm,row,running,onReadSteps)}
+  if(row.body.isNotBlank())Markdown(row.body,running,row.interruptedTurn,awaitingText){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
     TextButton(onClick=touch{run.deferred=false}){Text(bi("Ответить OMP","Reply to OMP"),color=Sky)}
    }else if(!chain&&row.body.isBlank()){
-    Row(Modifier.height(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-     Dot(Sky,6)
-     Dot(Sky.copy(alpha=.65f),6)
-     Dot(Sky.copy(alpha=.35f),6)
-    }
+    AwaitingReply()
    }
   }else{
    if(row.note.isNotBlank())Group{
     val stopped=row.note=="Остановлено"||row.note=="Stopped"
     SelectionContainer{Text(if(stopped)bi("Остановлено","Stopped") else row.note,Modifier.padding(14.dp),color=if(stopped)Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}
    }
-   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-    if(row.body.isNotBlank()){
-     Round(R.drawable.ic_copy,bi("Скопировать","Copy"),Color.Transparent,Muted,48,18){copy(ctx,row.body)}
-     Round(R.drawable.ic_share_2,bi("Поделиться","Share"),Color.Transparent,Muted,48,18){vm.shareChat(ctx,listOf(row),single=true)}
+   ReplyEntrance(started){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+     if(row.body.isNotBlank()){
+      Round(R.drawable.ic_copy,bi("Скопировать","Copy"),Color.Transparent,Muted,48,18){copy(ctx,row.body)}
+      Round(R.drawable.ic_share_2,bi("Поделиться","Share"),Color.Transparent,Muted,48,18){vm.shareChat(ctx,listOf(row),single=true)}
+     }
+     if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,bi("Журнал действий","Activity log"),Color.Transparent,Muted,48,19){vm.openJournal(row)}
+     if(!vm.activeBusy&&!vm.activeRemote){
+      Round(R.drawable.ic_rotate_ccw,bi("Создать ответ заново","Regenerate response"),Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row,true)}
+      Round(R.drawable.ic_git_branch,bi("Создать ветку отсюда","Branch from here"),Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row)}
+     }
+     if(vm.showStats)Text(if(row.tokens>0)row.tokens.toString()+bi(" ток."," tokens") else row.model,Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
-    if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,bi("Журнал действий","Activity log"),Color.Transparent,Muted,48,19){vm.openJournal(row)}
-    if(!vm.activeBusy&&!vm.active.remote){
-     Round(R.drawable.ic_rotate_ccw,bi("Создать ответ заново","Regenerate response"),Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row,true)}
-     Round(R.drawable.ic_git_branch,bi("Создать ветку отсюда","Branch from here"),Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row)}
-    }
-    if(vm.showStats)Text(if(row.tokens>0)row.tokens.toString()+bi(" ток."," tokens") else row.model,Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
    }
   }
  }
@@ -218,9 +246,16 @@ import kotlin.math.*
   SelectionContainer{StreamText(remember(text){AnnotatedString(text)},running,Ink,13.sp,20.sp,Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp),Mono)}
  }
 }
-@Composable internal fun Markdown(s:String,running:Boolean,interrupted:Boolean=false,open:(String)->Unit){
+@Composable internal fun Markdown(s:String,running:Boolean,interrupted:Boolean=false,fresh:Boolean=false,open:(String)->Unit){
  val parts=remember(s){replyBlocks(s)}
- parts.forEachIndexed{i,part->ReplyPart(part,running&&i==parts.lastIndex,open,interrupted)}
+ val existing=remember{if(fresh)0 else parts.size}
+ parts.forEachIndexed{i,part->
+  // Preserve the object identity of completed blocks, including tables.
+  val block=remember(part){part}
+  CompositionLocalProvider(LocalNewInk provides (i>=existing)){
+   ReplyPart(block,running&&i==parts.lastIndex,open,interrupted)
+  }
+ }
 }
 
 @Composable internal fun MarkdownDocument(text:String){
