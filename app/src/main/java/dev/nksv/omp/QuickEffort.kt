@@ -45,8 +45,8 @@ import kotlin.math.*
  val scrim=Color.Black.copy(if(dark).68f else .32f)
  val fast=model.supportsFast&&vm.fastFor==model.key
  var confirmFast by remember(model){mutableStateOf(false)}
- if(confirmFast)Confirm("Включить Fast?","OpenAI получит запрос на приоритетную обработку. Этот запуск может стоить дороже или быстрее расходовать лимит.",
-  "Включить",{confirmFast=false}){
+ if(confirmFast)Confirm(bi("Включить Fast?","Enable Fast?"),bi("OpenAI получит запрос на приоритетную обработку. Этот запуск может стоить дороже или быстрее расходовать лимит.","OpenAI will receive a priority request. This run may cost more or consume limits faster."),
+  bi("Включить","Enable"),{confirmFast=false}){
   if(vm.current==model&&!vm.activeBusy&&model.supportsFast)vm.fastFor=model.key
   confirmFast=false
  }
@@ -55,7 +55,7 @@ import kotlin.math.*
  LaunchedEffect(motion){if(motion)offset.animateTo(0f,tween(175,easing=LinearOutSlowInEasing))else offset.snapTo(0f)}
  // Measure the fade above the *first* control, independent of slider height,
  // font scale, the cost notice and the keyboard. Never fade behind the label.
- BoxWithConstraints(Modifier.fillMaxWidth().semantics{paneTitle="Уровень рассуждения"},
+ BoxWithConstraints(Modifier.fillMaxWidth().semantics{paneTitle=bi("Уровень рассуждения","Reasoning effort")},
   contentAlignment=Alignment.BottomCenter){
   val short=maxHeight<248.dp
   val compact=maxWidth<370.dp||LocalDensity.current.fontScale>1.12f
@@ -74,7 +74,7 @@ import kotlin.math.*
     .padding(horizontal=20.dp).padding(top=if(short)0.dp else 4.dp,bottom=if(short)6.dp else 14.dp),
     horizontalAlignment=Alignment.CenterHorizontally){
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-     if(model.supportsFast)Round(R.drawable.ic_zap,if(fast)"Выключить Fast" else "Включить Fast",
+     if(model.supportsFast)Round(R.drawable.ic_zap,if(fast)bi("Выключить Fast","Disable Fast") else bi("Включить Fast","Enable Fast"),
       if(fast)Blue.copy(.16f) else Color.Transparent,if(fast)Sky else Ink,48,20){
       if(fast)vm.fastFor=null else confirmFast=true
      }
@@ -95,17 +95,17 @@ import kotlin.math.*
     // Reserve one line at every stop to keep the thumb under the finger when
     // the cost notice appears. A locked stop provides a path to its settings.
     val configure=if(issue==null)Modifier else Modifier.clip(rounded(12)).clickable(role=Role.Button,
-     onClickLabel="Настроить Orchestration",onClick=touch{
+     onClickLabel=bi("Настроить Orchestration","Configure orchestration"),onClick=touch{
       keyboard?.hide()
       if(!vm.editing)vm.sheet=PocketSheet.Access else vm.panel=PocketPanel.Agent
      })
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).then(configure),
      horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
      if(choice.orchestration){
-      Text(issue?:"Расходует лимит быстрее",Modifier.weight(1f,false),color=if(issue==null)Muted else Sky,
+      Text(issue?:bi("Расходует лимит быстрее","Uses your limit faster"),Modifier.weight(1f,false),color=if(issue==null)Muted else Sky,
        fontSize=13.sp,lineHeight=16.sp,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
       if(issue!=null)Glyph(R.drawable.ic_chevron_right,Sky,15)
-     }else if(fast)Text("Fast · приоритетная обработка",fontSize=13.sp,lineHeight=16.sp,color=Sky)
+     }else if(fast)Text(bi("Fast · приоритетная обработка","Fast · priority processing"),fontSize=13.sp,lineHeight=16.sp,color=Sky)
     }
    }
   }
@@ -166,7 +166,7 @@ private object KeyboardPosition:PopupPositionProvider{
    if(radius>0f)scale(1f,size.height*.82f/radius,center){drawCircle(shadow,radius,center)}
   }
  }.pane(track,35).semantics{
-   contentDescription="Уровень рассуждения";stateDescription=values[index].label
+   contentDescription=bi("Уровень рассуждения","Reasoning effort");stateDescription=values[index].label
    progressBarRangeInfo=ProgressBarRangeInfo(index.toFloat(),0f..last.toFloat(),last-1)
    setProgress{target->
     // With two stops TalkBack sends fractional increments for a continuous range.

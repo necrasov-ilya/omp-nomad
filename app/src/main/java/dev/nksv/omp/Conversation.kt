@@ -107,6 +107,7 @@ private enum class Reading{Follow,Paused,History}
     Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
      if(vm.active.lines.isEmpty())Box(Modifier.padding(top=top,bottom=bottom)){Welcome(vm)}
      else key(vm.active.id){MessageThread(vm,top,bottom,(limits.maxHeight-footer.height).toDp()-top,turn,reading)}
+     if(!hidden)ActivityPills(vm,Modifier.align(Alignment.BottomCenter).padding(start=16.dp,end=16.dp,top=top+4.dp,bottom=bottom+5.dp))
     }
    }
   }.single().measure(limits)
@@ -148,7 +149,7 @@ private fun Modifier.fadingEdge(top:Dp,bottom:Dp,fadeDepth:Dp)=graphicsLayer{com
  Column(Modifier.fillMaxWidth(.87f),horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)){
   files.forEach{file->
    val name=file.name
-   Row(Modifier.pane(Panel,18).clickable(role=Role.Button,onClickLabel="Открыть файл"){vm.openFile(name)}
+   Row(Modifier.pane(Panel,18).clickable(role=Role.Button,onClickLabel=bi("Открыть файл","Open file")){vm.openFile(name)}
     .heightIn(min=48.dp).padding(horizontal=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
     Glyph(fileIcon(name.substringAfterLast('.',"")),Sky,18)
     Text(name,Modifier.weight(1f,false),maxLines=2,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=14.sp)
@@ -272,11 +273,11 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
     children[r.id]?.let{BranchLink(vm,it)}
    }
   }
-  if(rows.isEmpty())item{Message("Нет совпадений")}
+  if(rows.isEmpty())item{Message(bi("Нет совпадений","No matches"))}
   item("end"){Spacer(Modifier.height(1.dp))}
  }
  if(mode!=Reading.Follow&&term.isEmpty()&&(list.canScrollBackward||list.canScrollForward))Box(Modifier.align(Alignment.BottomCenter).padding(bottom=bottom+5.dp)){
-  Round(R.drawable.ic_arrow_down,"В конец",Surface2,Ink,46,19){
+  Round(R.drawable.ic_arrow_down,bi("В конец","Jump to bottom"),Surface2,Ink,46,19){
    scope.launch{
     val layout=list.layoutInfo
     val last=layout.visibleItemsInfo.lastOrNull()

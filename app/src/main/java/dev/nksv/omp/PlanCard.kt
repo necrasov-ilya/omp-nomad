@@ -17,13 +17,13 @@ import org.json.JSONObject
 internal fun planAction(args:String):String{
  val op=runCatching{JSONObject(args).optString("op")}.getOrNull()
  return when(op){
-  "init"->"Составить план"
-  "append"->"Дополнить план"
-  "view"->"Проверить план"
-  "start"->"Начать пункт плана"
-  "done"->"Завершить пункт плана"
-  "rm","drop"->"Убрать пункт плана"
-  else->"Обновить план"
+  "init"->bi("Составить план","Create plan")
+  "append"->bi("Дополнить план","Add to plan")
+  "view"->bi("Проверить план","Review plan")
+  "start"->bi("Начать пункт плана","Start task")
+  "done"->bi("Завершить пункт плана","Complete task")
+  "rm","drop"->bi("Убрать пункт плана","Remove task")
+  else->bi("Обновить план","Update plan")
  }
 }
 
@@ -56,14 +56,14 @@ internal fun Step.tasks():List<PlanPhase>{
  val done=tasks.count{it.status=="completed"}
  val skipped=tasks.count{it.status=="abandoned"}
  val current=tasks.firstOrNull{it.status=="in_progress"}?:tasks.firstOrNull{it.status=="pending"}
- val progress=if(skipped==0)"$done из ${tasks.size}" else "$done из ${tasks.size} · снято $skipped"
+ val progress=if(skipped==0)bi("$done из ${tasks.size}","$done of ${tasks.size}") else bi("$done из ${tasks.size} · снято $skipped","$done of ${tasks.size} · skipped $skipped")
  val complete=current==null&&done+skipped==tasks.size
  val tone=if(complete)Mint else Sky
  Column(if(inline)Modifier.fillMaxWidth() else Modifier.fillMaxWidth().pane(Panel,20)){
   Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClick=touch{expanded=!expanded}).heightIn(min=48.dp).padding(horizontal=14.dp,vertical=13.dp),
    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
    Glyph(R.drawable.ic_list_checks,tone,19)
-   Text("План",Modifier.weight(1f),fontWeight=Medium,color=Ink,fontSize=15.sp)
+   Text(bi("План","Plan"),Modifier.weight(1f),fontWeight=Medium,color=Ink,fontSize=15.sp)
    Text(progress,fontSize=13.sp,color=Muted)
    Glyph(R.drawable.ic_chevron_down,Muted,17,mod=Modifier.rotate(if(expanded)180f else 0f))
   }
@@ -81,10 +81,10 @@ internal fun Step.tasks():List<PlanPhase>{
 
 @Composable private fun TaskRow(task:PlanTask){
  val (icon,tint,label)=when(task.status){
-  "completed"->Triple(R.drawable.ic_circle_check,Mint,"Выполнено")
-  "in_progress"->Triple(R.drawable.ic_activity,Sky,"В работе")
-  "abandoned"->Triple(R.drawable.ic_circle_x,Quiet,"Снято")
-  else->Triple(0,Quiet,"Ожидает")
+  "completed"->Triple(R.drawable.ic_circle_check,Mint,bi("Выполнено","Completed"))
+  "in_progress"->Triple(R.drawable.ic_activity,Sky,bi("В работе","In progress"))
+  "abandoned"->Triple(R.drawable.ic_circle_x,Quiet,bi("Снято","Skipped"))
+  else->Triple(0,Quiet,bi("Ожидает","Pending"))
  }
  Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true){stateDescription=label},horizontalArrangement=Arrangement.spacedBy(10.dp)){
   Box(Modifier.size(19.dp),contentAlignment=Alignment.Center){

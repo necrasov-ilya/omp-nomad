@@ -88,14 +88,14 @@ import kotlin.math.*
  @Composable fun actions(){
   HeaderRow(if(floating)Modifier else Modifier.background(HeaderTone)){
    val parent=vm.active.projectId
-   if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,"Назад в проект"){vm.openProject(parent,focusInput=false)}
-   else Round(R.drawable.ic_panel_left,"Меню",onTap=drawer)
+   if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,bi("Назад в проект","Back to project")){vm.openProject(parent,focusInput=false)}
+   else Round(R.drawable.ic_panel_left,bi("Меню","Menu"),onTap=drawer)
    RunningChats(vm,Modifier.weight(1f).enterTurn(turn))
    Row(Modifier.pane(Surface2,24),verticalAlignment=Alignment.CenterVertically){
-    Round(R.drawable.ic_square_pen,"Новый чат",Color.Transparent,Sky){vm.newChat()}
+    Round(R.drawable.ic_square_pen,bi("Новый чат","New chat"),Color.Transparent,Sky){vm.newChat()}
     Spacer(Modifier.size(1.dp,22.dp).background(LineColor))
     Box{
-     Round(R.drawable.ic_ellipsis_vertical,"Действия чата",Color.Transparent){vm.sheet=PocketSheet.Menu}
+     Round(R.drawable.ic_ellipsis_vertical,bi("Действия чата","Chat actions"),Color.Transparent){vm.sheet=PocketSheet.Menu}
      ChatMenu(vm)
     }
    }
@@ -118,11 +118,11 @@ import kotlin.math.*
     }
    }
    if(vm.filtering&&!expanded)Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-    Box(Modifier.weight(1f)){Field(vm.filter,"Найти сообщение",R.drawable.ic_search){vm.filter=it}}
-    TextButton({vm.filtering=false;vm.filter=""}){Text("Готово",color=Sky)}
+    Box(Modifier.weight(1f)){Field(vm.filter,bi("Найти сообщение","Find a message"),R.drawable.ic_search){vm.filter=it}}
+    TextButton({vm.filtering=false;vm.filter=""}){Text(bi("Готово","Done"),color=Sky)}
    }
   }){compact->
-   if(header&&!vm.setup.ready){
+   if(header&&!vm.setup.ready&&!vm.active.remote){
     val s=vm.setup
     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
      if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
@@ -133,36 +133,48 @@ import kotlin.math.*
      Glyph(R.drawable.ic_chevron_right,Quiet,15)
     }
    }
-   if(!searchOnly||expanded)Composer(vm,dictate,compact=compact)
+   val remote=vm.collab.current
+   if(!searchOnly||expanded){
+    if(remote!=null&&!expanded)CollabBar(vm,remote)
+    if(!vm.active.remote||remote?.writable==true||expanded)Composer(vm,dictate,compact=compact)
+   }
   }
  }
 }
 @Composable fun Welcome(vm:Pocket){
+ vm.collab.current?.let{session->
+  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+   Glyph(R.drawable.ic_monitor_smartphone,Sky,28)
+   Message(session.chat.pretty,session.model.ifBlank{session.label},hero=true)
+  }
+  return
+ }
  val connected=vm.accounts.isNotEmpty()
  val ready=connected&&vm.current?.source in vm.accounts
  val mark=LocalConfiguration.current.screenHeightDp>=560&&!WindowInsets.isImeVisible
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
   horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
   if(mark)PocketEmblem()
-  if(ready)Message("Что соберём?",hero=true)
-  else Message("Что соберём?",hero=true){
-   EmptyAction(if(connected)"Выбрать модель" else "Подключить провайдера"){
+  if(ready)Message(bi("Что соберём?","What shall we build?"),hero=true)
+  else Message(bi("Что соберём?","What shall we build?"),hero=true){
+   EmptyAction(if(connected)bi("Выбрать модель","Choose a model") else bi("Подключить провайдера","Connect provider")){
     if(connected)vm.pickModels() else vm.tab=Tabs.Providers
    }
-   if(vm.project==null)EmptyAction("Мои проекты"){vm.projectPage=null;vm.tab=Tabs.Projects}
+   if(vm.project==null)EmptyAction(bi("Мои проекты","My projects")){vm.projectPage=null;vm.tab=Tabs.Projects}
   }
  }
 }
 @Composable fun AgentMessage(vm:Pocket,row:Line,running:Boolean,onReadSteps:()->Unit){
  val ctx=LocalContext.current
- Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+ ReplyHaptics(vm,row,running)
+ Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
   val chain=row.steps.isNotEmpty()||row.thoughts.any{it.narration||vm.showThinking}
   if(chain)ThoughtChain(vm,row,running,onReadSteps)
   if(row.body.isNotBlank())Markdown(row.body,running,row.interruptedTurn){vm.openFile(it)}
   if(running){
    val run=vm.activeRun
    if(run?.pending!=null&&run.deferred){
-    TextButton(onClick=touch{run.deferred=false}){Text("Ответить OMP",color=Sky)}
+    TextButton(onClick=touch{run.deferred=false}){Text(bi("Ответить OMP","Reply to OMP"),color=Sky)}
    }else if(!chain&&row.body.isBlank()){
     Row(Modifier.height(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
      Dot(Sky,6)
@@ -171,40 +183,28 @@ import kotlin.math.*
     }
    }
   }else{
-   if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
+   if(row.note.isNotBlank())Group{SelectionContainer{Text(row.note,Modifier.padding(14.dp),color=if(row.note=="Остановлено"||row.note=="Stopped")Muted else Alarm,fontSize=14.sp,lineHeight=20.sp)}}
    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
     if(row.body.isNotBlank()){
-     Round(R.drawable.ic_copy,"Скопировать",Color.Transparent,Muted,48,18){copy(ctx,row.body)}
-     Round(R.drawable.ic_share_2,"Поделиться",Color.Transparent,Muted,48,18){vm.shareChat(ctx,listOf(row),single=true)}
+     Round(R.drawable.ic_copy,bi("Скопировать","Copy"),Color.Transparent,Muted,48,18){copy(ctx,row.body)}
+     Round(R.drawable.ic_share_2,bi("Поделиться","Share"),Color.Transparent,Muted,48,18){vm.shareChat(ctx,listOf(row),single=true)}
     }
-    if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,"Журнал действий",Color.Transparent,Muted,48,19){vm.openJournal(row)}
-    if(!vm.activeBusy){
-     Round(R.drawable.ic_rotate_ccw,"Создать ответ заново",Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row,true)}
-     Round(R.drawable.ic_git_branch,"Создать ветку отсюда",Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row)}
+    if(row.steps.isNotEmpty())Round(R.drawable.ic_list_tree,bi("Журнал действий","Activity log"),Color.Transparent,Muted,48,19){vm.openJournal(row)}
+    if(!vm.activeBusy&&!vm.active.remote){
+     Round(R.drawable.ic_rotate_ccw,bi("Создать ответ заново","Regenerate response"),Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row,true)}
+     Round(R.drawable.ic_git_branch,bi("Создать ветку отсюда","Branch from here"),Color.Transparent,Muted,44,17){vm.forkChat(vm.active,row)}
     }
-    if(vm.showStats)Text(if(row.tokens>0)row.tokens.toString()+" ток." else row.model,Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+    if(vm.showStats)Text(if(row.tokens>0)row.tokens.toString()+bi(" ток."," tokens") else row.model,Modifier.weight(1f),textAlign=TextAlign.End,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
    }
   }
  }
-}
-fun symbol(s:Step)=when(s.name){
- "todo"->R.drawable.ic_list_checks
- "web_search"->R.drawable.ic_globe
- "bash"->R.drawable.ic_square_terminal;"read"->R.drawable.ic_book_open;"edit","write"->R.drawable.ic_file_code_2;"glob","grep"->R.drawable.ic_search;else->R.drawable.ic_wrench
-}
-internal fun Step.searchLabel()=searchName(provider).let{if(it.isEmpty())"Поиск в интернете" else "Поиск · $it"}
-fun summary(s:Step):String{
- if(s.name=="todo")return planAction(s.args)
- val type=when(s.name){"bash"->"Команда";"read"->"Чтение";"edit"->"Изменение";"write"->"Запись";"glob","grep"->"Поиск";"web_search"->s.searchLabel();else->s.name}
- val arg=runCatching{val o=JSONObject(s.args);listOf("path","file","command","pattern","query").firstNotNullOfOrNull{o.optString(it).ifBlank{null}}}.getOrDefault(s.args)
- return type+"  "+arg.orEmpty().take(120)
 }
 @Composable fun CodeBox(text:String,label:String,running:Boolean=false){
  val ctx=LocalContext.current
  Group{
   Row(Modifier.padding(start=14.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
    Text(label,Modifier.weight(1f),fontSize=12.sp,fontFamily=Mono,color=Sky,maxLines=1,overflow=TextOverflow.Ellipsis)
-   Round(R.drawable.ic_copy,"Копировать код",Color.Transparent,Muted,48,17){copy(ctx,text)}
+   Round(R.drawable.ic_copy,bi("Копировать код","Copy code"),Color.Transparent,Muted,48,17){copy(ctx,text)}
   }
   HorizontalDivider(color=LineColor)
   SelectionContainer{StreamText(remember(text){AnnotatedString(text)},running,Ink,13.sp,20.sp,Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp),Mono)}
@@ -238,13 +238,13 @@ fun summary(s:Step):String{
    when{
     live&&!part.closed&&(figure!=null||math||chart)->Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
      Glyph(R.drawable.ic_activity,Sky,18)
-     Text(when{math->"Набираю формулу";chart->"Строю график";else->"Готовлю визуализацию"},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
+     Text(when{math->bi("Набираю формулу","Writing an equation");chart->bi("Строю график","Plotting chart");else->bi("Готовлю визуализацию","Preparing visualization")},Modifier.padding(start=9.dp),color=Muted,fontSize=14.sp)
     }
     part.closed&&figure!=null&&part.source.isNotBlank()->InteractiveFigure(part.source,figure)
     part.closed&&math&&part.source.isNotBlank()->MathBlock(part.source)
     data!=null->ChartView(data,part.source)
     part.closed&&open==null&&part.language.lowercase() in listOf("html","svg")&&part.source.isNotBlank()->WebFigure(part.source,part.language.equals("svg",true),true)
-    else->CodeBox(part.source,part.language.ifBlank{"код"},live&&!part.closed)
+    else->CodeBox(part.source,part.language.ifBlank{bi("код","code")},live&&!part.closed)
    }
   }
   is ReplyBlock.Table->InlineTable(part.rows)
@@ -260,12 +260,12 @@ fun summary(s:Step):String{
  val ctx=LocalContext.current
  val chat=vm.active
  val close={vm.sheet=PocketSheet.None}
- ActionBubble("Действия чата",end=true,close=close,visible=vm.sheet==PocketSheet.Menu){
-  BubbleAction(R.drawable.ic_folder_open,"Файлы проекта"){close();vm.panel=PocketPanel.Files}
+ ActionBubble(bi("Действия чата","Chat actions"),end=true,close=close,visible=vm.sheet==PocketSheet.Menu){
+  if(!chat.remote)BubbleAction(R.drawable.ic_folder_open,bi("Файлы проекта","Project files")){close();vm.panel=PocketPanel.Files}
   if(chat.lines.isNotEmpty()){
-   BubbleAction(R.drawable.ic_search,"Найти в чате"){close();vm.filtering=true}
-   BubbleAction(R.drawable.ic_share_2,"Поделиться"){close();vm.shareChat(ctx,chat.lines)}
-   if(!vm.activeBusy&&!vm.importing)BubbleAction(R.drawable.ic_git_branch,"Новая ветка"){close();vm.forkChat(chat)}
+   BubbleAction(R.drawable.ic_search,bi("Найти в чате","Search chat")){close();vm.filtering=true}
+   BubbleAction(R.drawable.ic_share_2,bi("Поделиться","Share")){close();vm.shareChat(ctx,chat.lines)}
+   if(!chat.remote&&!vm.activeBusy&&!vm.importing)BubbleAction(R.drawable.ic_git_branch,bi("Новая ветка","New branch")){close();vm.forkChat(chat)}
   }
   if(vm.chats.any{it.id==chat.id}){
    Rule()
@@ -275,23 +275,23 @@ fun summary(s:Step):String{
 }
 
 @Composable internal fun ManageChat(vm:Pocket,chat:ThreadData,close:()->Unit,rename:()->Unit,extra:@Composable ()->Unit={}){
- BubbleAction(if(chat.pinned)R.drawable.ic_pin_off else R.drawable.ic_pin,if(chat.pinned)"Открепить" else "Закрепить"){
+ BubbleAction(if(chat.pinned)R.drawable.ic_pin_off else R.drawable.ic_pin,if(chat.pinned)bi("Открепить","Unpin") else bi("Закрепить","Pin")){
   close()
   vm.chats.firstOrNull{it.id==chat.id}?.let{vm.replace(it.copy(pinned=!it.pinned))}
  }
- BubbleAction(R.drawable.ic_pencil,"Переименовать"){close();rename()}
+ BubbleAction(R.drawable.ic_pencil,bi("Переименовать","Rename")){close();rename()}
  extra()
  if(chat.id !in vm.runs&&!vm.importing){
-  BubbleAction(R.drawable.ic_trash_2,"Удалить чат",Alarm){close();vm.pendingDelete=chat}
+  BubbleAction(R.drawable.ic_trash_2,if(chat.remote)bi("Забыть сеанс","Forget session") else bi("Удалить чат","Delete chat"),Alarm){close();vm.pendingDelete=chat}
  }
 }
 
 @Composable fun Rename(vm:Pocket,chat:ThreadData=vm.active,close:()->Unit={vm.sheet=PocketSheet.None}){
  var s by remember(chat.id){mutableStateOf(chat.pretty)}
- Sheet(vm,"Название чата",close){
-  Field(s,"Название"){s=it.take(100)}
+ Sheet(vm,bi("Название чата","Chat name"),close){
+  Field(s,bi("Название","Name")){s=it.take(100)}
   Spacer(Modifier.height(16.dp))
-  Primary("Готово",s.isNotBlank()){
+  Primary(bi("Готово","Done"),s.isNotBlank()){
    vm.chats.firstOrNull{it.id==chat.id}?.let{vm.replace(it.copy(title=s.trim()))}
    close()
   }
@@ -300,6 +300,6 @@ fun summary(s:Step):String{
 @Composable fun Steps(vm:Pocket){
  val r=vm.pickedLine?:return
  val latest=vm.active.lines.find{it.id==r.id}?:r
- Sheet(vm,"Журнал действий"){Journal(latest,vm.showThinking,vm.journalStep)}
+ Sheet(vm,bi("Журнал действий","Activity log")){Journal(latest,vm.showThinking,vm.journalStep)}
 }
 

@@ -64,7 +64,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
     enter=if(motion==Motion.OFF)androidx.compose.animation.EnterTransition.None else androidx.compose.animation.fadeIn(tween(130)),
     exit=if(motion==Motion.OFF)androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(tween(108))){
     Box(Modifier.fillMaxSize().background(Ground.copy(alpha=.58f)),contentAlignment=Alignment.BottomCenter){
-     Box(Modifier.matchParentSize().semantics{contentDescription="Закрыть настройку рассуждений"}
+     Box(Modifier.matchParentSize().semantics{contentDescription=bi("Закрыть настройку рассуждений","Close reasoning settings")}
       .clickable(remember{MutableInteractionSource()},indication=null,role=Role.Button,onClick=dismiss))
      Box(Modifier.fillMaxWidth().imePadding()){
       QuickEffort(vm,model,picker.values){dismiss();vm.pickModels()}
@@ -172,6 +172,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  val picker=requireNotNull(LocalEffortPicker.current)
  val delivery=LocalSendPicker.current
  val run=vm.activeRun
+ val remote=vm.collab.current
  var focused by remember{mutableStateOf(false)}
  val expanded=vm.draftExpanded
  val draft=LocalDraftTransition.current
@@ -183,7 +184,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  var layout by remember{mutableStateOf<TextLayoutResult?>(null)}
  val scroll=rememberScrollState()
  val long=(layout?.lineCount?:0)>5||scroll.canScrollForward||scroll.canScrollBackward
- val brief=compact&&!voice.active&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!expanded&&
+ val brief=compact&&remote==null&&!voice.active&&run==null&&!vm.importing&&(!focused||project)&&!picker.open&&!expanded&&
   vm.draft.isEmpty()&&vm.attachments.isEmpty()&&!WindowInsets.isImeVisible
  val level=picker.values.firstOrNull{
   if(vm.orchestration)it.orchestration else it.effort==vm.effort
@@ -235,7 +236,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
   }
   if(recording){Box(transition){VoiceBar(voice,run,vm)};return}
   Row(transition,verticalAlignment=Alignment.CenterVertically){
-   val full=vm.editing&&vm.approval==Approval.Full
+   val full=remote==null&&vm.editing&&vm.approval==Approval.Full
    val anchor=LocalAddAnchor.current
    Box(Modifier.size(48.dp).onGloballyPositioned{anchor.button=IntRect(it.positionInRoot().round(),it.size)},contentAlignment=Alignment.Center){
     InputButton(R.drawable.ic_plus,stringResource(if(full)R.string.add_full_access else R.string.add_action),
@@ -245,19 +246,26 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
    // Keep the middle of the compact row free for the text field. The model
    // label only fades in once the hint has cleared its baseline.
    if(openness<=.58f)Spacer(Modifier.weight(1f))
-   else ModelControls(picker.model,level,Modifier.weight(1f).graphicsLayer{alpha=(openness-.58f)/.42f},
+   else if(remote!=null){
+    Row(Modifier.weight(1f).heightIn(min=48.dp).clip(rounded(15))
+     .clickable(enabled=vm.collab.showInChat,onClick=touch{vm.pickModels()}).padding(start=4.dp),
+     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     Glyph(R.drawable.ic_monitor_smartphone,Sky,16,"Collab")
+     Text(remote.model.ifBlank{remote.chat.pretty},color=Ink,fontSize=12.5.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+   }else ModelControls(picker.model,level,Modifier.weight(1f).graphicsLayer{alpha=(openness-.58f)/.42f},
     !brief&&run==null,vm.fastFor!=null&&vm.fastFor==picker.model?.key,{vm.pickModels()},{if(openAiPicker)picker.open=true else vm.pickModels(efforts=true)})
    if(long&&!brief&&!expanded){
-    InputButton(R.drawable.ic_expand,"Развернуть поле ввода",17){expandDraft(true)}
+    InputButton(R.drawable.ic_expand,bi("Развернуть поле ввода","Expand composer"),17){expandDraft(true)}
    }
    InputButton(R.drawable.ic_mic,stringResource(R.string.voice_mic),19,feedback=null,onClick=begin)
    when{
-    vm.importing||run?.submitting!=null||run?.stopping==true->Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
-     val description=when{vm.importing->stringResource(R.string.importing);run?.stopping==true->"Остановка";else->"Отправка"}
+    vm.importing||remote?.submitting==true||run?.submitting!=null||run?.stopping==true->Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){
+     val description=when{vm.importing->stringResource(R.string.importing);run?.stopping==true->bi("Остановка","Stopping");else->bi("Отправка","Sending")}
      CircularProgressIndicator(modifier=Modifier.size(18.dp).semantics{contentDescription=description},strokeWidth=2.dp,color=Sky)
     }
     hasContent->SendButton(run,vm,::send)
-    run!=null->InputButton(R.drawable.ic_square,stringResource(R.string.stop_task),13,Ink,Ground,Pulse.Stop){vm.stop()}
+    run!=null||remote?.running==true->InputButton(R.drawable.ic_square,stringResource(R.string.stop_task),13,Ink,Ground,Pulse.Stop){vm.stop()}
    }
   }
  }
@@ -267,7 +275,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  val travel=with(LocalDensity.current){ime.getBottom(this).toDp()}
  val bottom=4.dp+(travel*.08f).coerceAtMost(10.dp)
  val editor=if(expanded)Modifier.fillMaxSize().background(Ground).padding(6.dp,0.dp,6.dp,bottom)
-  .semantics{paneTitle="Черновик"} else
+  .semantics{paneTitle=bi("Черновик","Draft")} else
   Modifier.widthIn(max=720.dp).fillMaxWidth().padding(start=11.dp,end=11.dp,top=3.dp,bottom=bottom)
  val shift=if(expanded)32.dp else (-12).dp
  BoxWithConstraints(editor.then(back).onSizeChanged{if(!expanded)draft.compactHeight=it.height}.graphicsLayer{
@@ -297,7 +305,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
    Column((if(expanded)Modifier.fillMaxSize() else Modifier.fillMaxWidth()).padding(bottom=48.dp*openness)){
     if(waiting.isNotEmpty()&&!short&&!expanded){
      val item=waiting.last()
-     val status=if(item.mode==Delivery.Queue)"В очереди" else "Уточнение"
+     val status=if(item.mode==Delivery.Queue)bi("В очереди","Queued") else bi("Уточнение","Steering")
      val count=if(waiting.size>1)" ("+waiting.size+")" else ""
      Text(status+count+"  ·  "+item.line.body.lineSequence().first(),Modifier.padding(start=13.dp,end=13.dp,top=6.dp)
       .semantics{liveRegion=LiveRegionMode.Polite},fontSize=12.sp,lineHeight=18.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -315,7 +323,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
      .padding(top=11.dp*openness,bottom=5.dp*openness)
      .then(if(expanded)Modifier.fillMaxHeight() else Modifier.height(space))
      .then(if(recording)Modifier else Modifier.scrollFade(scroll,if(expanded)Ground else Surface2)),contentAlignment=if(openness<1f)alignment else Alignment.TopStart){
-     if(!recording&&value.text.isEmpty())Text(if(project&&vm.attachments.isEmpty())"Новый чат" else stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
+     if(!recording&&value.text.isEmpty())Text(if(remote!=null)bi("Задача для ","Task for ")+remote.chat.pretty else if(project&&vm.attachments.isEmpty())bi("Новый чат","New chat") else stringResource(if(run!=null)R.string.message_next else if(vm.attachments.isEmpty())R.string.message_hint else R.string.message_files),
       color=Muted,fontSize=15.sp,lineHeight=21.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      if(project)LaunchedEffect(vm.focusRequest){
       if(vm.focusProjectInput){
@@ -343,7 +351,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
    }
    Box(Modifier.align(Alignment.BottomCenter)){controls(openness)}
    if(expanded)Box(Modifier.align(Alignment.TopEnd)){
-    InputButton(R.drawable.ic_contract,"Свернуть поле ввода",18){expandDraft(false)}
+    InputButton(R.drawable.ic_contract,bi("Свернуть поле ввода","Collapse composer"),18){expandDraft(false)}
    }
    }
   }

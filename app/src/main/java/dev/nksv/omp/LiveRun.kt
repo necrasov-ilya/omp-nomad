@@ -43,14 +43,14 @@ internal class LiveRun(chat:ThreadData,val slot:Int,val model:Model?=null,val to
  var waiting by mutableStateOf(listOf<Input>())
  var reply:Line?=null
  var checkpointAt:Long?=null
- var progress by mutableStateOf("Запускаю")
+ var progress by mutableStateOf(bi("Запускаю","Starting"))
  private val queue=ArrayDeque<JSONObject>()
  var pending by mutableStateOf<JSONObject?>(null);private set
  var deferred by mutableStateOf(false)
  var stopping by mutableStateOf(false);private set
  val label get()=when{
-  stopping->"Остановка…"
-  pending!=null->"Нужен ответ"
+  stopping->bi("Остановка…","Stopping…")
+  pending!=null->bi("Нужен ответ","Input needed")
   else->progress
  }
  fun receive(frame:JSONObject){

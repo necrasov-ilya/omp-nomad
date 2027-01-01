@@ -2,8 +2,8 @@ package dev.nksv.omp
 
 import org.json.JSONObject
 
-internal enum class Delivery(val wire:String,val label:String){
- Steer("steer","Без очереди"), Queue("followUp","В очередь")
+internal enum class Delivery(val wire:String,val title:()->String){
+ Steer("steer",{bi("Без очереди","Send now")}), Queue("followUp",{bi("В очередь","Queue")})
 }
 
 internal class Input(val text:String,val files:List<Attachment>,val mode:Delivery,id:String=uuid()){
@@ -34,3 +34,5 @@ internal fun ThreadData.continueWith(previous:Line,input:Input,next:Line):Thread
  val before=if(hasOutput)lines.dropLast(1)+previous else lines.dropLast(1)
  return copy(lines=before+input.line+next,time=System.currentTimeMillis())
 }
+
+internal val Delivery.label get()=title()

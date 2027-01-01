@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -34,7 +36,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-private val paragraphs=Regex("""\n\s*\n+""")
 
 // Both surfaces use the number of tool starts seen when the explanation arrived.
 // A completion updates its own row; it must not move past a more recent event.
@@ -73,7 +74,7 @@ private sealed interface Event {
   }
   elapsed
  }
- Text(if(start==null&&seconds==0L)"<1 с" else "$seconds с",color=Muted,fontSize=13.sp,maxLines=1)
+ Text(elapsedLabel(seconds*1000),color=Muted,fontSize=11.sp,maxLines=1)
 }
 
 @Composable internal fun ThoughtChain(vm:Pocket,row:Line,running:Boolean,onReadSteps:()->Unit){
@@ -81,6 +82,20 @@ private sealed interface Event {
  val motion=LocalLook.current.motion
  val animate=motion==Motion.FULL
  val duration=if(open)225 else 165
+ var step by remember(row.id){mutableIntStateOf(0)}
+ val owner=LocalLifecycleOwner.current
+ if(running&&vm.liveWords&&LocalFiguresVisible.current)LaunchedEffect(owner,row.id){
+  owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+   while(true){delay(6300);step++}
+  }
+ }
+ val title=when{
+  running->workLabel(vm.activeRun,row,vm.liveWords,step)
+  row.interruptedTurn->bi("Работа прервана","Interrupted")
+  row.note.isNotBlank()->bi("Журнал задачи","Task log")
+  row.took>0->bi("Работал ","Worked for ")+elapsedLabel(row.took)
+  else->bi("Журнал работы","Activity log")
+ }
  val progress=animateFloatAsState(if(open)1f else 0f,if(animate)tween(duration) else snap(),label="journal")
  val face=lerp(Panel,Surface2,.68f)
  var pillWidth by remember{mutableIntStateOf(0)}
@@ -101,21 +116,21 @@ private sealed interface Event {
   }
  }){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.weight(1f,fill=open)
-    .clickable(interactionSource=null,indication=null,role=Role.Button,onClickLabel=if(open)"Свернуть" else "Развернуть",onClick=touch{
+   Box(Modifier.weight(1f,fill=open).semantics{contentDescription=bi("Ход решения","Activity timeline")}
+    .clickable(interactionSource=null,indication=null,role=Role.Button,onClickLabel=if(open)bi("Свернуть","Collapse") else bi("Развернуть","Expand"),onClick=touch{
      if(!open)onReadSteps()
      open=!open
     })
     .heightIn(min=48.dp),contentAlignment=Alignment.CenterStart){
-    Row(Modifier.onSizeChanged{pillWidth=it.width}.padding(start=13.dp,end=11.dp),
-     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     ThinkingLabel(running,running&&row.steps.any{it.phase=="run"},face)
-     TurnDuration(if(running)vm.activeRun?.turnStartedAt else null,row.took)
+    Row(Modifier.onSizeChanged{pillWidth=it.width}.padding(horizontal=10.dp),
+     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     ThinkingLabel(running,running&&row.steps.any{it.phase=="run"},face,title)
+     if(running)TurnDuration(vm.activeRun?.turnStartedAt,0L)
      Glyph(R.drawable.ic_chevron_down,Muted,16,mod=Modifier.graphicsLayer{rotationZ=180f*progress.value})
     }
    }
    if(open)Box(Modifier.graphicsLayer{alpha=progress.value}){
-    Round(R.drawable.ic_list_tree,"Открыть полный журнал",Color.Transparent,Muted,48,18){vm.openJournal(row)}
+    Round(R.drawable.ic_list_tree,bi("Открыть полный журнал","Open full log"),Color.Transparent,Muted,48,18){vm.openJournal(row)}
    }
   }
   AnimatedVisibility(open,
@@ -129,22 +144,57 @@ private sealed interface Event {
 @Composable private fun ChainEvents(vm:Pocket,row:Line,running:Boolean){
  val chain=events(row,vm.showThinking)
  val lastPlan=remember(row.steps){row.steps.indexOfLast{it.name=="todo"&&it.phase=="done"}}
- Column(Modifier.fillMaxWidth().padding(start=13.dp,end=12.dp,bottom=11.dp)){
-  chain.forEachIndexed{i,event->
-   val first=i==0
-   val last=i==chain.lastIndex
+ Column(Modifier.fillMaxWidth().padding(start=10.dp,end=8.dp,bottom=7.dp)){
+  var index=0
+  while(index<chain.size){
+   val i=index
+   val event=chain[i]
+   index++
    when(event){
-    is Event.Reason->{
-     val parts=remember(event.thought.text){event.thought.text.split(paragraphs).filter(String::isNotBlank)}
-     parts.forEachIndexed{j,text->
-      val end=last&&j==parts.lastIndex
-      ThoughtNode(text,first&&j==0,end,running&&end&&row.body.isEmpty(),event.thought.narration)
-     }
+    is Event.Reason->key(row.id,i){
+     val last=i==chain.lastIndex
+     val live=running&&last&&row.body.isEmpty()
+     if(event.thought.narration)ThoughtNode(event.thought.text,i==0,last,live,true)
+     else ThinkingBlock(event.thought.text,i==0,last,live)
     }
-    is Event.Action->ActionNode(event.step,first,last,event.index==lastPlan){vm.openJournal(row,event.index)}
+    is Event.Action->{
+     if(event.step.phase=="done"&&event.step.name in setOf("read","grep","glob","edit","write")){
+      while(index<chain.size){
+       val next=(chain[index] as? Event.Action)?.step?:break
+       if(next.name!=event.step.name||next.phase!="done")break
+       index++
+      }
+     }
+     val count=index-i
+     val total=if(count==1)event.step.elapsed else row.steps.subList(event.index,event.index+count).sumOf{it.elapsed}
+     key(event.step.id,i){ActionNode(event.step,i==0,index==chain.size,event.index==lastPlan,count,total){vm.openJournal(row,event.index)}}
+    }
    }
   }
  }
+}
+
+@Composable private fun ThinkingBlock(text:String,first:Boolean,last:Boolean,live:Boolean){
+ var open by rememberSaveable{mutableStateOf(false)}
+ Column(rail(first,last,15.dp,10.dp)){
+  Row(Modifier.clip(rounded(12)).clickable(role=Role.Button,onClick=touch{open=!open})
+   .heightIn(min=30.dp).padding(horizontal=3.dp),verticalAlignment=Alignment.CenterVertically,
+   horizontalArrangement=Arrangement.spacedBy(7.dp)){
+   Glyph(R.drawable.ic_brain,if(live)Sky else Quiet,13)
+   Text("Thinking",fontSize=12.sp,color=Muted,fontWeight=Medium)
+   Glyph(R.drawable.ic_chevron_down,Quiet,12,mod=Modifier.rotate(if(open)180f else 0f))
+  }
+  if(open)Box(Modifier.padding(start=23.dp,end=5.dp,bottom=5.dp)){
+   SelectionContainer{StreamText(linkedText(text),live,Muted,12.5.sp,17.sp)}
+  }
+ }
+}
+
+internal fun groupedAction(name:String,count:Int)=when(name){
+ "read"->bi("Прочитано файлов · $count","Files read · $count")
+ "edit"->bi("Правок · $count","Edits · $count")
+ "write"->bi("Создано файлов · $count","Files created · $count")
+ else->bi("Поисковых запросов · $count","Searches · $count")
 }
 
 @Composable private fun rail(first:Boolean,last:Boolean,center:Dp,gap:Dp):Modifier{
@@ -156,7 +206,7 @@ private sealed interface Event {
  }
 }
 
-@Composable private fun ActionNode(step:Step,first:Boolean,last:Boolean,showPlan:Boolean,onDetails:()->Unit){
+@Composable private fun ActionNode(step:Step,first:Boolean,last:Boolean,showPlan:Boolean,count:Int,total:Long,onDetails:()->Unit){
  val tint=when{
   step.phase=="error"->Alarm
   !LocalLook.current.colorSteps->Muted
@@ -165,26 +215,33 @@ private sealed interface Event {
   else->Quiet
  }
  val plan=if(showPlan)remember(step){step.tasks()} else emptyList()
- Column(rail(first,last,24.dp,13.dp)){
-  Row(Modifier.fillMaxWidth().clip(rounded(10)).clickable(role=Role.Button,onClickLabel="Открыть в журнале",onClick=touch(onDetails))
-   .heightIn(min=48.dp).padding(end=4.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)){
-   Box(Modifier.size(19.dp,48.dp),contentAlignment=Alignment.Center){Glyph(symbol(step),tint,17)}
-   Text(remember(step){summary(step)},Modifier.weight(1f).align(Alignment.CenterVertically),
-    color=if(step.phase=="error")Alarm else Ink,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-   Glyph(R.drawable.ic_chevron_right,Quiet,15,mod=Modifier.align(Alignment.CenterVertically))
+ val shade by animateColorAsState(tint,if(LocalLook.current.motion==Motion.FULL)tween(220) else snap(),label="tool phase")
+ Column(rail(first,last,16.dp,10.dp)){
+  Row(Modifier.fillMaxWidth().clip(rounded(10)).clickable(role=Role.Button,onClickLabel=bi("Открыть в журнале","Open in log"),onClick=touch(onDetails))
+   .heightIn(min=32.dp).padding(end=2.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+   Box(Modifier.size(19.dp,32.dp),contentAlignment=Alignment.Center){
+    Glyph(if(step.phase=="error")R.drawable.ic_circle_alert else symbol(step),shade,14)
+    if(step.phase=="run")Dot(shade,4)
+   }
+   Text(remember(step,count,Language.english){if(count>1)groupedAction(step.name,count) else summary(step)},Modifier.weight(1f).align(Alignment.CenterVertically),
+    color=if(step.phase=="error")Alarm else Ink,fontSize=12.5.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+   if(total>0)Text(elapsedLabel(total),Modifier.align(Alignment.CenterVertically),color=Quiet,fontSize=11.sp)
+   Glyph(R.drawable.ic_chevron_right,Quiet,12,mod=Modifier.align(Alignment.CenterVertically))
   }
-  if(plan.isNotEmpty())Box(Modifier.padding(start=28.dp,bottom=8.dp)){PlanCard(plan)}
+  if(plan.isNotEmpty())Column(Modifier.padding(start=24.dp,bottom=4.dp)){
+   plan.flatMap{it.tasks}.forEach{item->Text((if(item.status=="completed")"✓ " else "· ")+item.text,fontSize=12.sp,lineHeight=16.sp,color=Muted)}
+  }
  }
 }
 
 @Composable private fun ThoughtNode(text:String,first:Boolean,last:Boolean,live:Boolean,narration:Boolean){
  val dot=if(live||narration)Sky else Muted
  val body=linkedText(text)
- val center=with(androidx.compose.ui.platform.LocalDensity.current){6.dp+10.sp.toDp()}
+ val center=with(androidx.compose.ui.platform.LocalDensity.current){4.dp+8.sp.toDp()}
  Box(rail(first,last,center,6.dp).drawBehind{
   drawCircle(dot,if(live)4.dp.toPx() else 3.dp.toPx(),Offset(9.5.dp.toPx(),center.toPx()))
- }.padding(start=28.dp,top=6.dp,bottom=8.dp)){
-  SelectionContainer{StreamText(body,live,if(narration)Ink else Muted,14.sp,21.sp)}
+ }.padding(start=24.dp,top=3.dp,bottom=4.dp)){
+  SelectionContainer{StreamText(body,live,if(narration)Ink else Muted,12.5.sp,17.sp)}
  }
 }
 
@@ -197,7 +254,7 @@ private sealed interface Event {
    when(event){
     is Event.Reason->item("thought:$i"){
      Column{
-      Text(when{event.thought.narration->"Комментарий";event.thought.after<0->"Из истории · время не указано";else->"Рассуждения"},color=Sky,fontWeight=Medium,fontSize=13.sp)
+      Text(when{event.thought.narration->bi("Комментарий","Comment");event.thought.after<0->bi("Из истории · время не указано","History · time unavailable");else->bi("Рассуждения","Reasoning")},color=Sky,fontWeight=Medium,fontSize=13.sp)
       ThoughtNode(event.thought.text,true,true,false,event.thought.narration)
      }
     }
@@ -210,8 +267,8 @@ private sealed interface Event {
 @Composable private fun ActionPanel(index:Int,step:Step){
  val search=step.name=="web_search"
  val todo=step.name=="todo"
- val title=when{search->step.searchLabel();todo->"План";else->step.name}
- val (status,tint)=when(step.phase){"run"->"В работе" to Sky;"done"->"Готово" to Mint;"error"->"Ошибка" to Alarm;else->"Прервано" to Quiet}
+ val title=when{search->step.searchLabel();todo->bi("План","Plan");else->summary(step)}
+ val (status,tint)=when(step.phase){"run"->bi("В работе","Running") to Sky;"done"->bi("Готово","Done") to Mint;"error"->bi("Ошибка","Error") to Alarm;else->bi("Прервано","Interrupted") to Quiet}
  Group(Surface2){
   Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
    Glyph(symbol(step),Ink,18)
@@ -224,7 +281,9 @@ private sealed interface Event {
    else->step.args
   }}
   if(todo)Text(remember(step.args){planAction(step.args)},fontSize=14.sp,color=Ink,modifier=Modifier.padding(start=14.dp,top=12.dp))
-  DataSection(if(search)"Запрос" else "Входные данные",input,false)
+  if(step.elapsed>0)Text(step.name+" · "+elapsedLabel(step.elapsed),Modifier.padding(start=14.dp,top=8.dp),fontSize=12.sp,color=Muted)
+  if(step.agents.isNotEmpty())Column(Modifier.padding(horizontal=14.dp)){step.agents.forEach{AgentDetail(it)}}
+  DataSection(if(search)bi("Запрос","Query") else bi("Входные данные","Input"),input,false)
   val plan=if(todo)remember(step){step.tasks()} else emptyList()
   if(plan.isNotEmpty()){
    HorizontalDivider(color=LineColor)
@@ -232,7 +291,7 @@ private sealed interface Event {
   }
   if(step.output.isNotBlank()&&(plan.isEmpty()||step.phase=="error")){
    HorizontalDivider(color=LineColor)
-   DataSection("Результат",step.output,search)
+   DataSection(bi("Результат","Result"),step.output,search)
   }
  }
 }
@@ -242,7 +301,7 @@ private sealed interface Event {
  Column(Modifier.padding(start=14.dp,end=9.dp,bottom=13.dp)){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    Text(label,Modifier.weight(1f),color=Muted,fontSize=13.sp)
-   Round(R.drawable.ic_copy,"Скопировать: $label",Color.Transparent,Muted,40,16){copy(ctx,body)}
+   Round(R.drawable.ic_copy,bi("Скопировать: $label","Copy $label"),Color.Transparent,Muted,40,16){copy(ctx,body)}
   }
   if(links)SearchResults(body) else SelectionContainer{Text(body,Modifier.fillMaxWidth().padding(end=5.dp),fontFamily=Mono,fontSize=13.sp,lineHeight=19.sp,color=Ink)}
  }
