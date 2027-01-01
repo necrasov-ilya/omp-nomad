@@ -107,7 +107,7 @@ private enum class AgentPage(val title:String){
   Item(R.drawable.ic_square_pen,if(book.rules.isEmpty())"Задать правила" else "Изменить правила",
    book.rules.take(140).let{if(book.rules.length>140)"$it…" else it}.ifEmpty{"Стиль ответов, соглашения о коде и порядке работы"}){editor=-1}
  }
- Hint("Включённые записи Pocket добавляет к системным инструкциям со следующего запроса. Не сохраняйте здесь ключи и пароли.")
+ Hint("Включённые записи Bivak добавляет к системным инструкциям со следующего запроса. Не сохраняйте здесь ключи и пароли.")
  editor?.let{index->
   val rule=index<0
   val original=if(rule)book.rules else book.notes.getOrNull(index).orEmpty()

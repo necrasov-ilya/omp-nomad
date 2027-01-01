@@ -102,7 +102,7 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
  if(confirm && offer!=null){
   AlertDialog(onDismissRequest={confirm=false},containerColor=Panel,
    title={Text("Обновить OMP до ${offer.version}?",fontSize=20.sp,color=Ink)},
-   text={Text("Pocket скачает $mb МБ из репозитория ${BuildConfig.OMP_REPO} на GitHub, сверит SHA-256 и проверит запуск. Чаты и проекты сохранятся. Переустановка среды вернёт версию $BUNDLED_OMP.",fontSize=15.sp,color=Muted)},
+   text={Text("Bivak скачает $mb МБ из репозитория ${BuildConfig.OMP_REPO} на GitHub, сверит SHA-256 и проверит запуск. Чаты и проекты сохранятся. Переустановка среды вернёт версию $BUNDLED_OMP.",fontSize=15.sp,color=Muted)},
    confirmButton={TextButton(onClick=touch{confirm=false;updates.start(vm,offer)},enabled=enabled){Text("Обновить")}},
    dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
  }

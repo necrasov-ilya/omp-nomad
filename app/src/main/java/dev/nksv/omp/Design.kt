@@ -456,59 +456,11 @@ private val LocalSymbols=staticCompositionLocalOf{false}
  val tint=if(Panel.luminance()>.5f)Color.Black.copy(alpha=.48f).compositeOver(v.tint) else v.tint
  Glyph(v.icon,tint,size)
 }
-private val wordmarkRows=arrayOf(
- "011110 1100100 111110 00000",
- "110011 1111110 110011 00000",
- "110011 1101011 110011 00000",
- "110011 1101011 111110 00000",
- "011110 1101011 110000 00000",
- "000000 0000000 110000 11111",
- "000000 0000000 110000 00000")
-// The same seven-row logotype as About and the chat sample, with a second
-// pixel plane for depth. It stays clear of the input on short windows.
 @Composable internal fun PocketEmblem(){
- val look=LocalLook.current
- val base=Sky
- val edge=Blue
- val partner=if(look.accent==Accent.MONO||look.highContrast)base else Violet
- val ink=Ink
- Spacer(Modifier.size(148.dp,44.dp).drawWithCache{
-  val unit=(size.width/38f).roundToInt().coerceAtLeast(1).toFloat()
-  val origin=Offset(round(size.width*.5f-13.5f*unit),round(size.height*.5f-3.5f*unit))
-  val tile=Size(unit,unit)
-  val letters=Brush.horizontalGradient(listOf(base,lerp(base,ink,.38f),partner),
-   startX=origin.x,endX=origin.x+23f*unit)
-  onDrawBehind{
-   for(depth in 1 downTo 0)wordmarkRows.forEachIndexed{row,lettersAtRow->
-    lettersAtRow.forEachIndexed{column,ch->if(ch=='1'){
-     val at=origin+Offset(column*unit,(row+depth*.55f)*unit)
-     if(depth==1)drawRect(edge,at,tile,alpha=.72f) else drawRect(letters,at,tile)
-    }}
-   }
-   fun gleam(x:Float,y:Float,color:Color){
-    val p=origin+Offset(x*unit,y*unit)
-    drawRect(color,p-Offset(unit,0f),Size(3*unit,unit))
-    drawRect(color,p-Offset(0f,unit),Size(unit,3*unit))
-   }
-   gleam(-3f,4f,partner)
-   gleam(28f,0f,base)
-   drawRect(base,origin+Offset(-unit,-unit),tile,alpha=.58f)
-   drawRect(partner,origin+Offset(unit*30,unit*4),tile,alpha=.7f)
-  }
- })
+ Wordmark(Modifier.width(136.dp))
 }
 @Composable fun Wordmark(mod:Modifier=Modifier){
- val color=Sky
- Canvas(mod.semantics{contentDescription="OMP Pocket"}.aspectRatio(27f/7f)){
-  val u=size.width/27f
-  wordmarkRows.forEachIndexed{r,s->
-   val y=round(r*u)
-   s.forEachIndexed{c,ch->if(ch=='1'){
-    val x=round(c*u)
-    drawRect(color,Offset(x,y),Size(round((c+1)*u)-x,round((r+1)*u)-y))
-   }}
-  }
- }
+ Icon(painterResource(R.drawable.bivak_wordmark),"OMP Bivak",mod.aspectRatio(888f/256f),tint=Ink)
 }
 fun shortModel(s:String):String=s.substringAfterLast(" / ").take(80)
 fun nameFor(count:Int):String{

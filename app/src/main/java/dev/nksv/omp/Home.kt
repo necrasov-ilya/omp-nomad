@@ -335,7 +335,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
 }
 @Composable fun About(vm:Pocket){
  var content by remember{mutableStateOf("")}
- Sheet(vm,"OMP Pocket"){
+ Sheet(vm,"OMP Bivak"){
   Column(Modifier.verticalScroll(rememberScrollState())){
    Wordmark(Modifier.width(106.dp).padding(vertical=17.dp))
    Text("Android  ·  "+BuildConfig.VERSION_NAME,color=Muted,fontSize=14.sp)

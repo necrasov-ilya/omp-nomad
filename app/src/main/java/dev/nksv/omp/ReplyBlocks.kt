@@ -4,14 +4,14 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.net.URLDecoder
 
-internal const val VisualInstructions="""OMP Pocket renders a complete visual fence offline inside the reply as soon as its closing fence arrives. The reader can interact immediately or expand it. When a visual makes the answer clearer, state a short takeaway in the user's language and follow it with one complete Markdown fence. Use real data or label examples. For code samples use text or code instead of interactive, html or svg. Pick the simplest format:
+internal const val VisualInstructions="""OMP Bivak renders a complete visual fence offline inside the reply as soon as its closing fence arrives. The reader can interact immediately or expand it. When a visual makes the answer clearer, state a short takeaway in the user's language and follow it with one complete Markdown fence. Use real data or label examples. For code samples use text or code instead of interactive, html or svg. Pick the simplest format:
 - chart for comparisons (bar), a trend (line, 2+ points) or parts of a whole (donut, <=12 nonnegative items). Supply JSON with matching labels and numeric values, up to 48 points. Example:
 ```chart
 {"type":"bar","title":"Time by task","unit":"min","labels":["A","B"],"values":[5,8]}
 ```
 For switchable scenarios replace values with "series":[{"name":"Before","values":[5,8]},{"name":"After","values":[3,6]}] (2–4 series, same labels and unit).
 - svg with viewBox and currentColor for diagrams. Use plain Markdown for tables.
-- interactive for a simulation, calculator or custom plot. Use self-contained HTML, inline CSS and vanilla JavaScript with a short <title> (shown by Pocket). Put the result first, then labelled controls with units. Show real output on load and update it on input. Prefer native range inputs. For custom sliders and switches support taps and drag with Pointer Events, pointer capture and the slider or switch role. For example, show a pendulum, period and length slider linked by one render() function. Fit a 280px column through landscape: fluid widths, SVG viewBox or responsive canvas, natural document height (no vh), 44px touch targets. Use CSS var(--bg), var(--fg), var(--accent) supplied by Pocket. No external resources, imports, network, storage, navigation or native APIs.
+- interactive for a simulation, calculator or custom plot. Use self-contained HTML, inline CSS and vanilla JavaScript with a short <title> (shown by Bivak). Put the result first, then labelled controls with units. Show real output on load and update it on input. Prefer native range inputs. For custom sliders and switches support taps and drag with Pointer Events, pointer capture and the slider or switch role. For example, show a pendulum, period and length slider linked by one render() function. Fit a 280px column through landscape: fluid widths, SVG viewBox or responsive canvas, natural document height (no vh), 44px touch targets. Use CSS var(--bg), var(--fg), var(--accent) supplied by Bivak. No external resources, imports, network, storage, navigation or native APIs.
 Write LaTeX as \(inline\) or \[display\] outside code. To open a project file, put [title](relative/path.ext) on its own line."""
 
 internal sealed interface ReplyBlock {

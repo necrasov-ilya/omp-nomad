@@ -376,7 +376,7 @@ private fun LoginRoute.description()=when(providerId){
     vm.busy->"Сначала завершите задачу."
     vm.engine.updates.busy->"Дождитесь завершения обновления OMP."
     connected->"Учётные данные сохранены в OMP на этом устройстве."
-    else->"Пароль вводите только на сайте провайдера. После входа вернитесь в Pocket."
+    else->"Пароль вводите только на сайте провайдера. После входа вернитесь в Bivak."
    },color=Muted,fontSize=13.sp,lineHeight=19.sp)
    Primary(if(connected)"Обновить список моделей" else "Войти через OMP",enabled){auth.login(route)}
    if(connected||active&&auth.error.isNotBlank())TextButton(onClick={remove=true},enabled=enabled,modifier=Modifier.fillMaxWidth()){
