@@ -74,7 +74,7 @@ internal object ThinkingPixels {
  fun sweep(ms:Long)=((ms+500L)%2000L-500L)*.000955f-.02f
 }
 
-@Composable internal fun RowScope.ThinkingLabel(running:Boolean,tool:Boolean,face:Color){
+@Composable internal fun RowScope.ThinkingLabel(running:Boolean,tool:Boolean,face:Color,label:String="Ход решения"){
  val animate=running&&LocalLook.current.motion==Motion.FULL
  val frame=remember{mutableLongStateOf(0L)}
  var visible by remember{mutableStateOf(false)}
@@ -143,6 +143,6 @@ internal object ThinkingPixels {
    if(software)canvas.restore()
   }
  }
- Text("Ход решения",Modifier.weight(1f,false).then(gleam),color=when{animate->Quiet;running->peak;else->Ink},
+ if(label.isNotEmpty())Text(label,Modifier.weight(1f,false).then(gleam),color=when{animate->Quiet;running->peak;else->Ink},
   fontSize=14.sp,fontWeight=Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
 }

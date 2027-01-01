@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.*
 private const val GoId="opencode-go"
 private const val ZenId="opencode-zen"
 private val openCodeIds=listOf(GoId,ZenId)
-private val openCodePlans=listOf("Go","Кредиты")
+private val openCodePlans get()=listOf("Go",bi("Кредиты","Credits"))
 internal val providerOrder=connectionVendors.sortedByDescending{it.id in openCodeIds}
 private val routesByVendor=loginRoutes.groupBy{it.baseId}
 
@@ -32,8 +32,8 @@ internal fun Vendor.matchesProvider(word:String):Boolean=
  name.contains(word,true)||id.contains(word,true)||routesByVendor[id].orEmpty().any{
   it.title.contains(word,true)||it.providerId.contains(word,true)||"OAuth".contains(word,true)
  }||when(id){
-  GoId->"OpenCode Подписка Go".contains(word,true)
-  ZenId->"OpenCode Кредиты API".contains(word,true)||"OpenCode Console".contains(word,true)||"credits".contains(word,true)
+  GoId->bi("OpenCode Подписка Go","OpenCode Go subscription").contains(word,true)
+  ZenId->bi("OpenCode Кредиты API","OpenCode API credits").contains(word,true)||"OpenCode Console".contains(word,true)||"credits".contains(word,true)
   else->false
  }
 
@@ -88,14 +88,14 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }
  val title=if(settings==null&&v.id in openCodeIds)"OpenCode" else v.name
  val tile=modifier.pane(bg,22)
-  .clickable(role=Role.Button,onClickLabel=if(settings==null)"Подключить" else "Выбрать модель",onClick=touch(open))
+  .clickable(role=Role.Button,onClickLabel=if(settings==null)bi("Подключить","Connect") else bi("Выбрать модель","Choose model"),onClick=touch(open))
   .padding(start=15.dp,end=if(settings==null)15.dp else 5.dp,top=15.dp,bottom=15.dp)
  @Composable fun Labels(mod:Modifier){
   Column(mod){
    Text(title,color=fg,fontWeight=Bold,fontSize=16.5.sp,lineHeight=21.sp)
    Spacer(Modifier.height(3.dp))
    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-    if(active)Glyph(R.drawable.ic_check,fg,16,"Выбрана")
+    if(active)Glyph(R.drawable.ic_check,fg,16,bi("Выбрана","Selected"))
     Text(detail,color=fg,fontSize=13.5.sp,lineHeight=18.sp)
    }
   }
@@ -105,7 +105,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
    Glyph(v.icon,logo,36)
    Labels(Modifier.weight(1f))
    if(settings==null)Glyph(R.drawable.ic_plus,fg,22)
-   else Round(R.drawable.ic_pencil,"Настроить "+v.name,Color.Transparent,fg,48,21,settings)
+   else Round(R.drawable.ic_pencil,bi("Настроить ","Configure ")+v.name,Color.Transparent,fg,48,21,settings)
   }
  }else{
   Column(tile){
@@ -120,7 +120,7 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }
 }
 
-@Composable fun Providers(vm:Pocket,drawer:()->Unit){
+@Composable fun Providers(vm:Pocket,drawer:()->Unit,setup:Boolean=false){
  var query by remember{mutableStateOf("")}
  val word=query.trim()
  val groups=remember(vm.models){vm.models.groupBy{it.source}}
@@ -137,14 +137,18 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
  }
  val both=available.count{it.id in openCodeIds}==2
  Column(Modifier.fillMaxSize()){
-  Head("Провайдеры",R.drawable.ic_panel_left,drawer){ Round(R.drawable.ic_plus,"Свой сервер"){vm.prefsFor(customVendor)} }
+  if(setup)HeaderRow{
+   Text(bi("Провайдеры","Providers"),Modifier.weight(1f),fontSize=19.sp,color=Ink)
+   TextButton(onClick=drawer){Text(bi("Это всё","Done"))}
+  }else Head(bi("Провайдеры","Providers"),R.drawable.ic_panel_left,drawer){ Round(R.drawable.ic_plus,bi("Свой сервер","Custom server")){vm.prefsFor(customVendor)} }
   LazyColumn(Modifier.fillMaxWidth().dockFade(),contentPadding=PaddingValues(start=17.dp,end=17.dp,bottom=DockFadeHeight)){
+   if(setup)item{TextButton(onClick={vm.prefsFor(customVendor)}){Text(bi("Свой сервер","Custom server"))}}
    item{
-    Field(query,"Поиск по названию или модели",R.drawable.ic_search){query=it}
+    Field(query,bi("Поиск по названию или модели","Search by name or model"),R.drawable.ic_search){query=it}
    }
-   if(saved.isEmpty()&&available.isEmpty())item{Message("Ничего не найдено")}
+   if(saved.isEmpty()&&available.isEmpty())item{Message(bi("Ничего не найдено","No results"))}
    if(saved.isNotEmpty()){
-    item{ProviderHeading("Мои подключения",saved.sumOf{groups[it.id].orEmpty().size})}
+    item{ProviderHeading(bi("Мои подключения","My connections"),saved.sumOf{groups[it.id].orEmpty().size})}
     items(saved,key={"saved."+it.id}){v->
      val model=current?.takeIf{it.source==v.id}
      ProviderTile(v,model?.name?:nameFor(groups[v.id].orEmpty().size),true,Modifier.fillMaxWidth().padding(bottom=11.dp),
@@ -152,19 +156,19 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
     }
    }
    if(available.isNotEmpty()){
-    item{ProviderHeading("Каталог",available.sumOf{groups[it.id].orEmpty().size})}
+    item{ProviderHeading(bi("Каталог","Catalog"),available.sumOf{groups[it.id].orEmpty().size})}
     items(rows,key={"catalog."+it.first().id}){row->
      Row(Modifier.fillMaxWidth().padding(bottom=11.dp),horizontalArrangement=Arrangement.spacedBy(11.dp)){
       row.forEach{v->
        val detail=when{
-        both&&v.id in openCodeIds->"Go и кредиты"
-        v.id==GoId->"Подписка Go"
-        v.id==ZenId->"Кредиты API"
+        both&&v.id in openCodeIds->bi("Go и кредиты","Go and credits")
+        v.id==GoId->bi("Подписка Go","Go subscription")
+        v.id==ZenId->bi("Кредиты API","API credits")
         v==customVendor->v.sub
-        v.id=="openai"->"API и ChatGPT"
-        v.id=="nanogpt"->"API и Pro"
-        v.id=="moonshot"->"API и Kimi Code"
-        v.id in routesByVendor->"API и OAuth"
+        v.id=="openai"->bi("API и ChatGPT","API and ChatGPT")
+        v.id=="nanogpt"->bi("API и Pro","API and Pro")
+        v.id=="moonshot"->bi("API и Kimi Code","API and Kimi Code")
+        v.id in routesByVendor->bi("API и OAuth","API and OAuth")
         else->nameFor(groups[v.id].orEmpty().size)
        }
        ProviderTile(v,detail,row.size==1,Modifier.weight(1f)){vm.prefsFor(v)}
@@ -173,29 +177,29 @@ private fun Vendor.tileColor()=when(loginBySource[id]?.baseId?:id){
     }
    }
    item{
-    Text("Доступ к моделям зависит от тарифа. Чтобы добавить другой способ входа, откройте настройки подключения.",color=Quiet,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.padding(5.dp,6.dp))
+    Text(bi("Доступ к моделям зависит от тарифа. Чтобы добавить другой способ входа, откройте настройки подключения.","Available models depend on your plan. Open connection settings to add another sign-in method."),color=Quiet,fontSize=13.sp,lineHeight=18.sp,modifier=Modifier.padding(5.dp,6.dp))
    }
   }
  }
 }
 
 private fun Vendor.keyHint()=when(id){
- GoId->"Нужен ключ из OpenCode Console с активной подпиской Go. Если включено «Use balance», после исчерпания лимита расходуются кредиты."
- ZenId->"В OpenCode Console (ранее Zen) платные запросы списывают кредиты с баланса. Бесплатные чат-модели доступны только в приложении OpenCode."
- "openai"->"Используйте ключ OpenAI Platform. API оплачивается отдельно от подписки ChatGPT."
- "anthropic"->"Нужен ключ из Claude Console. Подписка Claude Pro или Max не заменяет ключ API."
- "google"->"Используйте ключ Gemini API из Google AI Studio. Это подключение не использует Vertex AI."
- "moonshot"->"Нужен ключ Moonshot Platform. У Kimi Code другие ключи."
- "zai"->"Это подключение для GLM Coding Plan. Используйте ключ API из кабинета Z.ai."
- "xai"->"Нужен ключ API из xAI Console. Подписка SuperGrok подключается отдельно от API."
- "openrouter"->"Введите ключ OpenRouter, а не ключ разработчика модели."
- "nanogpt"->"Без подписки токены оплачиваются с баланса. Чтобы тратить только лимит Pro, выберите Subscription only в настройках ключа. Фильтр меняет лишь список моделей."
- "chutes"->"Создайте ключ в Account → Access и разрешите вызов моделей."
- "venice"->"Создайте ключ для генерации в настройках API Venice. Проверьте лимит расходов ключа."
- "deepinfra"->"Вставьте ключ из раздела API Keys в панели DeepInfra."
- "together"->"Используйте ключ проекта Together AI, с которого будут списываться средства."
- customVendor.id->"Если сервер не требует ключа, оставьте поле пустым."
- else->"Вставьте ключ из кабинета $name без префикса Bearer."
+ GoId->bi("Нужен ключ из OpenCode Console с активной подпиской Go. Если включено «Use balance», после исчерпания лимита расходуются кредиты.","Use an OpenCode Console key with an active Go subscription. If Use balance is on, requests will spend credits after you reach the limit.")
+ ZenId->bi("В OpenCode Console (ранее Zen) платные запросы списывают кредиты с баланса. Бесплатные чат-модели доступны только в приложении OpenCode.","OpenCode Console (formerly Zen) deducts credits for paid requests. Free chat models are only available in the OpenCode app.")
+ "openai"->bi("Используйте ключ OpenAI Platform. API оплачивается отдельно от подписки ChatGPT.","Use an OpenAI Platform key. API usage is billed separately from ChatGPT subscriptions.")
+ "anthropic"->bi("Нужен ключ из Claude Console. Подписка Claude Pro или Max не заменяет ключ API.","Use a Claude Console key. Claude Pro and Max subscriptions require a separate API key.")
+ "google"->bi("Используйте ключ Gemini API из Google AI Studio. Это подключение не использует Vertex AI.","Use a Gemini API key from Google AI Studio. This connection does not use Vertex AI.")
+ "moonshot"->bi("Нужен ключ Moonshot Platform. У Kimi Code другие ключи.","Use a Moonshot Platform key. Kimi Code uses separate keys.")
+ "zai"->bi("Это подключение для GLM Coding Plan. Используйте ключ API из кабинета Z.ai.","For GLM Coding Plan, use an API key from your Z.ai dashboard.")
+ "xai"->bi("Нужен ключ API из xAI Console. Подписка SuperGrok подключается отдельно от API.","Use an API key from the xAI Console. Connect your SuperGrok subscription separately.")
+ "openrouter"->bi("Введите ключ OpenRouter, а не ключ разработчика модели.","Enter your OpenRouter key here.")
+ "nanogpt"->bi("Без подписки токены оплачиваются с баланса. Чтобы тратить только лимит Pro, выберите Subscription only в настройках ключа. Фильтр меняет лишь список моделей.","Without a subscription, tokens use your balance. To use only your Pro allowance, choose Subscription only in key settings. The filter only changes the model list.")
+ "chutes"->bi("Создайте ключ в Account → Access и разрешите вызов моделей.","Create a key under Account → Access and enable model inference.")
+ "venice"->bi("Создайте ключ для генерации в настройках API Venice. Проверьте лимит расходов ключа.","Create an inference key in Venice API settings and review its spending limit.")
+ "deepinfra"->bi("Вставьте ключ из раздела API Keys в панели DeepInfra.","Paste a key from API Keys in your DeepInfra dashboard.")
+ "together"->bi("Используйте ключ проекта Together AI, с которого будут списываться средства.","Use a key from the Together AI project you want to charge.")
+ customVendor.id->bi("Если сервер не требует ключа, оставьте поле пустым.","Leave this blank if your server does not require a key.")
+ else->bi("Вставьте ключ из кабинета $name без префикса Bearer.","Paste your key from $name without the Bearer prefix.")
 }
 
 @Composable private fun TokenField(label:String,value:String,modifier:Modifier,change:(String)->Unit){
@@ -218,7 +222,7 @@ private fun Vendor.keyHint()=when(id){
  val methods=routesByVendor[baseId].orEmpty()
  val count=remember(vm.models,v.id){vm.models.count{it.source==v.id}}
  var saving by remember{mutableStateOf(false)}
- Sheet(vm,if(has)"Подключение" else "Новый провайдер",close={
+ Sheet(vm,if(has)bi("Подключение","Connection") else bi("Новый провайдер","New provider"),close={
   if(!saving)vm.sheet=PocketSheet.None
  }){
   val keyboard=LocalSoftwareKeyboardController.current
@@ -229,15 +233,15 @@ private fun Vendor.keyHint()=when(id){
     Column(Modifier.weight(1f)){
      Text(v.name,color=Ink,fontWeight=Bold,fontSize=21.sp,lineHeight=26.sp)
      Text(when{
-      custom->"Совместимый с OpenAI сервер"
-      route!=null&&!has->"Вход через OMP"
-      else->nameFor(count)+" в каталоге"
+      custom->bi("Совместимый с OpenAI сервер","OpenAI-compatible server")
+      route!=null&&!has->bi("Вход через OMP","Sign in with OMP")
+      else->nameFor(count)+bi(" в каталоге"," in the catalog")
      },color=Muted,fontSize=14.sp)
     }
    }
    if(plan>=0||methods.isNotEmpty()){
     Spacer(Modifier.height(8.dp))
-    val labels=if(plan>=0)openCodePlans else listOf("Ключ API")+methods.map{it.label}
+    val labels=if(plan>=0)openCodePlans else listOf(bi("Ключ API","API key"))+methods.map{it.label}
     val index=if(plan>=0)plan else if(route==null)0 else methods.indexOf(route)+1
     ChoiceBar(labels,index){next->
      if(!saving&&!vm.oauth.busy&&next!=index){
@@ -279,9 +283,9 @@ private fun Vendor.keyHint()=when(id){
      }
     }
     if(custom){
-     Section("Базовый адрес API")
+     Section(bi("Базовый адрес API","API base URL"))
      Field(url,"http://192.168.1.10:8080/v1",R.drawable.ic_globe){url=it}
-     Section("ID моделей, по одному в строке")
+     Section(bi("ID моделей, по одному в строке","Model IDs, one per line"))
      Field(ids,"model-id",lines=3){ids=it}
      Section(stringResource(R.string.server_tokens))
      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.Bottom){
@@ -296,60 +300,60 @@ private fun Vendor.keyHint()=when(id){
      }){Text(stringResource(R.string.server_limits_reset),color=Sky)}
     }
     if(v.id=="nanogpt"){
-     Section("Модели NanoGPT")
-     ChoiceBar(listOf("Все модели","Только Pro"),if(proOnly)1 else 0){
+     Section(bi("Модели NanoGPT","NanoGPT models"))
+     ChoiceBar(listOf(bi("Все модели","All models"),bi("Только Pro","Pro only")),if(proOnly)1 else 0){
       if(!saving){proOnly=it==1;error=""}
      }
     }
-    if(methods.isEmpty())Section(if(custom)"Ключ API, если требуется" else "Ключ API")
+    if(methods.isEmpty())Section(if(custom)bi("Ключ API, если требуется","API key, if required") else bi("Ключ API","API key"))
     else Spacer(Modifier.height(16.dp))
-    Field(secret,if(keep)"••••••••  Сохранён" else if(custom)"Без ключа" else "Введите ключ API",R.drawable.ic_key_round,true){if(!saving)secret=it}
-    val hint=if(custom&&base.startsWith("http://"))"HTTP без шифрования. Используйте только свою доверенную локальную сеть." else v.keyHint()
+    Field(secret,if(keep)bi("••••••••  Сохранён","••••••••  Saved") else if(custom)bi("Без ключа","No key") else bi("Введите ключ API","Enter API key"),R.drawable.ic_key_round,true){if(!saving)secret=it}
+    val hint=if(custom&&base.startsWith("http://"))bi("HTTP без шифрования. Используйте только свою доверенную локальную сеть.","HTTP is unencrypted. Use only on a trusted local network.") else v.keyHint()
     v.keyPage?.let{address->
      val uri=LocalUriHandler.current
      TextButton(onClick=touch{
-      runCatching{uri.openUri(address)}.onFailure{vm.toast("Не удалось открыть браузер")}
+      runCatching{uri.openUri(address)}.onFailure{vm.toast(bi("Не удалось открыть браузер","Could not open browser"))}
      },enabled=!saving){
       Glyph(R.drawable.ic_external_link,Sky,17)
       Spacer(Modifier.width(8.dp))
-      Text("Получить ключ",color=Sky)
+      Text(bi("Получить ключ","Get a key"),color=Sky)
      }
     }
     Text(hint,Modifier.padding(start=5.dp,end=5.dp,top=if(v.keyPage==null)12.dp else 0.dp,bottom=12.dp),fontSize=13.sp,lineHeight=18.sp,color=Muted)
     Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(start=5.dp,bottom=18.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
      Glyph(R.drawable.ic_lock_keyhole,Mint,15)
-     Text("Ключ шифруется на устройстве",color=Muted,fontSize=13.sp)
+     Text(bi("Ключ шифруется на устройстве","The key is encrypted on this device"),color=Muted,fontSize=13.sp)
     }
     if(error.isNotBlank())Text(error,color=Alarm,modifier=Modifier.padding(bottom=12.dp),fontSize=14.sp)
     val enabled=!saving&&!vm.busy
     val action=when{
-     saving->"Сохранение…"
-     proOnly&&keep&&secret.isBlank()->"Обновить список Pro"
-     LocalDensity.current.fontScale>1.3f->"Сохранить"
-     else->"Сохранить и выбрать модель"
+     saving->bi("Сохранение…","Saving…")
+     proOnly&&keep&&secret.isBlank()->bi("Обновить список Pro","Refresh Pro list")
+     LocalDensity.current.fontScale>1.3f->bi("Сохранить","Save")
+     else->bi("Сохранить и выбрать модель","Save and choose a model")
     }
     Primary(action,enabled&&(if(custom)limits!=null else secret.isNotBlank()||keep)){submit(false)}
-    if(has) TextButton({remove=true},Modifier.fillMaxWidth(),enabled=enabled){Text("Отключить провайдера",color=if(enabled)Alarm else Quiet)}
-    if(vm.busy)Text("Дождитесь завершения задания",color=Muted)
-    if(remove)Confirm("Отключить "+v.name+"?","С телефона удалится ключ только этого подключения. Переписка останется.","Отключить",{remove=false}){remove=false;submit(true)}
+    if(has) TextButton({remove=true},Modifier.fillMaxWidth(),enabled=enabled){Text(bi("Отключить провайдера","Disconnect provider"),color=if(enabled)Alarm else Quiet)}
+    if(vm.busy)Text(bi("Дождитесь завершения задания","Wait for the task to finish"),color=Muted)
+    if(remove)Confirm(bi("Отключить ","Disconnect ")+v.name+"?",bi("С телефона удалится ключ только этого подключения. Переписка останется.","This removes only the key for this connection. Chats will be kept."),bi("Отключить","Disconnect"),{remove=false}){remove=false;submit(true)}
    }
   }
  }
 }
 
 private fun LoginRoute.description()=when(providerId){
- "openai-codex"->"Войдите в ChatGPT и выберите нужное рабочее пространство. OMP использует лимиты Codex этого аккаунта, без ключа OpenAI Platform."
- "google-ai-ultra"->"Нужна подписка Google AI Ultra и разрешение для OMP. Перед входом прочитайте условия Google."
- "openrouter"->"OpenRouter выдаст OMP отдельный ключ. Запросы оплачиваются с вашего баланса OpenRouter."
- "mistral"->"Войдите в Mistral и разрешите доступ Vibe. OMP сохранит ключ для вашего плана."
- else->"Войдите в $title в браузере. Доступ к моделям и лимиты определяет провайдер."
+ "openai-codex"->bi("Войдите в ChatGPT и выберите нужное рабочее пространство. OMP использует лимиты Codex этого аккаунта, без ключа OpenAI Platform.","Sign in to ChatGPT and choose a workspace. OMP uses the Codex allowance on this account without an OpenAI Platform key.")
+ "google-ai-ultra"->bi("Нужна подписка Google AI Ultra и разрешение для OMP. Перед входом прочитайте условия Google.","You need a Google AI Ultra subscription and must authorize OMP. Read the Google terms before signing in.")
+ "openrouter"->bi("OpenRouter выдаст OMP отдельный ключ. Запросы оплачиваются с вашего баланса OpenRouter.","OpenRouter will issue a separate key for OMP. Requests use your OpenRouter balance.")
+ "mistral"->bi("Войдите в Mistral и разрешите доступ Vibe. OMP сохранит ключ для вашего плана.","Sign in to Mistral and authorize Vibe. OMP will save the key for your plan.")
+ else->bi("Войдите в $title в браузере. Доступ к моделям и лимиты определяет провайдер.","Sign in to $title in your browser. The provider determines model access and limits.")
 }
 
 @Composable private fun BrowserLogin(vm:Pocket,route:LoginRoute,connected:Boolean){
  val auth=vm.oauth
  val active=auth.route==route
  val waiting=auth.busy&&active
- val enabled=vm.setup.ready&&!vm.busy&&!vm.engine.updates.busy&&!auth.busy
+ val enabled=vm.setup.ready&&!vm.engine.packagesBusy&&!vm.busy&&!vm.engine.updates.busy&&!auth.busy
  var remove by remember{mutableStateOf(false)}
  Column(Modifier.fillMaxWidth().padding(top=15.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
   Text(route.description(),color=Ink,fontSize=15.sp,lineHeight=21.sp)
@@ -359,34 +363,35 @@ private fun LoginRoute.description()=when(providerId){
    if(auth.instructions.isNotBlank())SelectionContainer{
     Text(auth.instructions,color=Ink,fontSize=14.sp,lineHeight=20.sp)
    }
-   if(auth.canOpen)Primary("Открыть браузер"){auth.openBrowser()}
+   if(auth.canOpen)Primary(bi("Открыть браузер","Open browser")){auth.openBrowser()}
    val question=auth.inputPrompt
    if(question!=null){
     var value by remember(question){mutableStateOf("")}
     Text(question,color=Ink,fontSize=14.sp,lineHeight=20.sp)
-    Field(value,if(auth.canOpen)"Код или адрес возврата" else "Ответ",password=auth.canOpen){value=it}
-    Primary("Продолжить",value.isNotBlank(),background=if(auth.canOpen)Surface2 else Blue,fg=if(auth.canOpen)Ink else OnBlue){
+    Field(value,if(auth.canOpen)bi("Код или адрес возврата","Code or callback URL") else bi("Ответ","Response"),password=auth.canOpen){value=it}
+    Primary(bi("Продолжить","Continue"),value.isNotBlank(),background=if(auth.canOpen)Surface2 else Blue,fg=if(auth.canOpen)Ink else OnBlue){
      auth.submit(value.trim());value=""
     }
    }
-   TextButton(onClick={auth.cancel()},modifier=Modifier.fillMaxWidth()){Text("Отмена")}
+   TextButton(onClick={auth.cancel()},modifier=Modifier.fillMaxWidth()){Text(bi("Отмена","Cancel"))}
   }else{
    Text(when{
-    !vm.setup.ready->"Дождитесь запуска среды OMP."
-    vm.busy->"Сначала завершите задачу."
-    vm.engine.updates.busy->"Дождитесь завершения обновления OMP."
-    connected->"Учётные данные сохранены в OMP на этом устройстве."
-    else->"Пароль вводите только на сайте провайдера. После входа вернитесь в Bivak."
+    vm.engine.packagesBusy->bi("Подождите завершения установки пакетов.","Wait for the packages to finish installing.")
+    !vm.setup.ready->bi("Дождитесь запуска среды OMP.","Wait for OMP to start.")
+    vm.busy->bi("Сначала завершите задачу.","Finish your task first.")
+    vm.engine.updates.busy->bi("Дождитесь завершения обновления OMP.","Wait for the OMP update to finish.")
+    connected->bi("Учётные данные сохранены в OMP на этом устройстве.","OMP saved the credentials on this device.")
+    else->bi("Пароль вводите только на сайте провайдера. После входа вернитесь в Bivak.","Enter your password only on the provider website, then return to Bivak.")
    },color=Muted,fontSize=13.sp,lineHeight=19.sp)
-   Primary(if(connected)"Обновить список моделей" else "Войти через OMP",enabled){auth.login(route)}
+   Primary(if(connected)bi("Обновить список моделей","Refresh models") else bi("Войти через OMP","Sign in with OMP"),enabled){auth.login(route)}
    if(connected||active&&auth.error.isNotBlank())TextButton(onClick={remove=true},enabled=enabled,modifier=Modifier.fillMaxWidth()){
-    Text("Выйти из аккаунта",color=if(enabled)Alarm else Quiet)
+    Text(bi("Выйти из аккаунта","Sign out"),color=if(enabled)Alarm else Quiet)
    }
   }
  }
  if(remove){
-  val text=if(route.providerId=="google-ai-ultra")"Google отзовёт доступ OMP к этому аккаунту на всех устройствах. Чаты останутся."
-   else "Устройство забудет это подключение OMP. Переписка и отдельно добавленные ключи API останутся."
-  Confirm("Выйти из ${route.title}?",text,"Выйти",{remove=false}){remove=false;auth.logout(route)}
+  val text=if(route.providerId=="google-ai-ultra")bi("Google отзовёт доступ OMP к этому аккаунту на всех устройствах. Чаты останутся.","Google will revoke OMP access to this account on all devices. Chats will be kept.")
+   else bi("Устройство забудет это подключение OMP. Переписка и отдельно добавленные ключи API останутся.","This device will forget the OMP connection. Chats and separate API keys will be kept.")
+  Confirm(bi("Выйти из ${route.title}?","Sign out of ${route.title}?"),text,bi("Выйти","Sign out"),{remove=false}){remove=false;auth.logout(route)}
  }
 }

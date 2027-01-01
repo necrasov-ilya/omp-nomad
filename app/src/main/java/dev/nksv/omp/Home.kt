@@ -105,6 +105,7 @@ import kotlin.math.*
    EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
+     panel==PocketPanel.Collab->CollabPanel(vm)
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)
      panel==PocketPanel.Files->FilesPage(vm,importer)
@@ -138,6 +139,7 @@ import kotlin.math.*
   PocketSheet.Shortcuts->AgentShortcuts(vm)
   PocketSheet.ForgetMemory->Confirm("Очистить память OMP?","Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","Очистить",{vm.sheet=PocketSheet.None}){vm.clearMemory()}
   PocketSheet.Connection->CompositionLocalProvider(LocalCompactUi provides false){ConnectionSheet(vm)}
+  PocketSheet.Storage->StorageSheet(vm)
   PocketSheet.Runtime->RuntimeSheet(vm)
   PocketSheet.Add,PocketSheet.Menu->Unit // Positioned at the initiating button.
   PocketSheet.Voice,PocketSheet.Dictate->VoiceSheet(vm,systemVoice)
@@ -162,28 +164,35 @@ import kotlin.math.*
  }
  }
 }
+private fun environmentLabel(vm:Pocket):String{
+ val s=vm.setup
+ val u=vm.engine.updates
+ return when{
+  u.busy&&u.percent>=0->bi("Обновление среды OMP","Updating OMP")+" · ${u.percent}%"
+  u.busy->bi("Проверка обновлений OMP","Checking for OMP updates")
+  vm.engine.packagesBusy->bi("Настройка инструментов","Configuring tools")
+  s.error.isNotBlank()->bi("Требуется восстановление OMP","OMP needs repair")
+  s.active&&s.percent in 1..86->bi("Загрузка среды OMP","Downloading OMP")+" · ${s.percent}%"
+  s.active->bi("Подготовка среды OMP","Setting up OMP")
+  !s.ready->bi("Среда OMP не установлена","OMP is not installed")
+  u.offer!=null->bi("Доступно обновление OMP","OMP update available")
+  else->bi("Среда OMP готова","OMP is ready")
+ }
+}
 @Composable private fun RuntimeStatus(vm:Pocket){
  val s=vm.setup
  val status=when{
   s.error.isNotBlank()->Alarm
-  !s.ready||vm.busy||vm.engine.updates.busy->Sky
+  s.active||vm.engine.updates.busy||vm.engine.packagesBusy->Sky
+  !s.ready->Muted
   else->Mint
  }
- val label=when{
-  vm.engine.updates.busy->"Обновление"
-  vm.busy->vm.busyLabel
-  !s.ready&&s.percent>0->"${s.label} · ${s.percent}%"
-  else->s.label
- }
  Row(Modifier.fillMaxWidth().settingTile().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
-  .padding(horizontal=14.dp,vertical=10.dp),
+  .padding(horizontal=14.dp,vertical=13.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
   SettingSymbol(R.drawable.ic_terminal,Ink,18)
   Dot(status,8)
-  Column(Modifier.weight(1f)){
-   Text("Среда OMP",fontSize=14.5.sp,lineHeight=20.sp,fontWeight=Medium,color=Ink)
-   Text(label,fontSize=13.sp,lineHeight=18.sp,color=if(s.error.isNotBlank())Alarm else Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
-  }
+  Text(environmentLabel(vm),Modifier.weight(1f),fontSize=14.5.sp,lineHeight=20.sp,fontWeight=Medium,color=Ink)
   Glyph(R.drawable.ic_chevron_right,Muted,17)
  }
 }
@@ -196,11 +205,12 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
  val launch=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){vm.notificationRevision++}
  Item(R.drawable.ic_clock,"Уведомления",extra=if(enabled)"Включены" else "Выключены"){
   runCatching{
+   vm.prefs.edit().putBoolean("returnSettings",true).apply()
    launch.launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,vm.ctx.packageName))
   }.recoverCatching{
    launch.launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",vm.ctx.packageName,null)))
-  }.onFailure{vm.toast(vm.ctx.getString(R.string.nav_notifications_hint))}
+  }.onFailure{vm.prefs.edit().remove("returnSettings").apply();vm.toast(vm.ctx.getString(R.string.nav_notifications_hint))}
  }
 }
 
@@ -212,20 +222,23 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
 }
 
 @Composable private fun Settings(vm:Pocket,drawer:()->Unit){
- var query by remember{mutableStateOf("")}
- var searching by remember{mutableStateOf(false)}
+ var query by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf("")}
+ var searching by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(false)}
  val close={searching=false;query=""}
  BackHandler(searching){close()}
  val sections=remember(vm,vm.busy){
   listOf(
    listOfNotNull(
     Setting("Среда OMP на телефоне обновление"){RuntimeStatus(vm)},
-    if(vm.busy)Setting("Активные задачи"){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet=PocketSheet.Runs}} else null
+    Setting("Хранилище кеш пакеты Storage cache"){Item(R.drawable.ic_hard_drive,bi("Хранилище","Storage")){vm.sheet=PocketSheet.Storage}},
+    Setting("Collab компьютер удалённо remote"){Item(R.drawable.ic_monitor_smartphone,"Collab"){vm.panel=PocketPanel.Collab}},
+    Setting("Активные задачи parallel tasks"){Item(R.drawable.ic_activity,bi("Параллельные задачи","Parallel tasks"),extra=vm.runs.size.toString()){vm.sheet=PocketSheet.Runs}}
    ),
    listOf(
     Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация цветные значки иконки статусы эффекты выбор модели список OpenAI"){
      Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel=PocketPanel.Appearance}
     },
+    Setting("Язык Language English Русский"){Item(R.drawable.ic_globe,bi("Язык","Language"),extra=when(Language.choice){"en"->"English";"ru"->"Русский";else->bi("Системный","System")}){Language.cycle(vm)}},
     Setting("Уведомления оповещения разрешения Android"){NotificationSetting(vm)},
     Setting("Виброотклик вибрация тактильный"){Item(R.drawable.ic_vibrate,"Виброотклик",toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
    ),
@@ -250,6 +263,15 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     Setting("Ход решения действия агента"){
      Item(R.drawable.ic_list_tree,"Раскрывать ход решения",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
     },
+    Setting("Живые статусы live status"){Item(R.drawable.ic_sparkles,bi("Живые статусы","Live status"),toggle=vm.liveWords){
+     vm.liveWords=!vm.liveWords
+     vm.prefs.edit().putBoolean("liveWords",vm.liveWords).apply()
+    }},
+    Setting("Вибрация ответа haptics"){Item(R.drawable.ic_vibrate,bi("Вибрация ответа","Response haptics"),
+     extra=listOf(bi("Нет","Off"),bi("Тихая","Soft"),bi("Средняя","Medium"),bi("Сильная","Strong"))[vm.feedback]){
+     vm.feedback=(vm.feedback+1)%4
+     vm.prefs.edit().putInt("answerTouch",vm.feedback).apply()
+    }},
     Setting("Расход токенов"){Item(R.drawable.ic_activity,"Расход токенов",toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}}
    ),
    listOf(
@@ -259,7 +281,8 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     Setting("Модель"){Item(R.drawable.ic_brain,"Модель",extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_disconnected) else vm.current?.name?:"Выбрать"){vm.pickModels()}},
     Setting("Каталог моделей"){Item(R.drawable.ic_book_open,"Каталог моделей",extra=vm.models.size.toString()){vm.sheet=PocketSheet.Catalog}}
    ),
-   listOf(Setting("О приложении версия лицензии"){Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet=PocketSheet.About}})
+   listOf(Setting("Знакомство первая настройка setup"){Item(R.drawable.ic_sparkles,bi("Повторить знакомство","Run setup again")){vm.intro.restart()}},
+    Setting("О приложении версия лицензии"){Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet=PocketSheet.About}})
   )
  }
  val filtered=remember(query,sections){
@@ -309,27 +332,36 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
  val version by produceState(BUNDLED_OMP,vm.engine,s.ready,vm.engine.updates.version){
   value=withContext(Dispatchers.IO){runCatching{vm.engine.ompVersion}.getOrDefault(BUNDLED_OMP)}
  }
- Sheet(vm,"Среда OMP"){
+ Sheet(vm,bi("Среда OMP","OMP environment")){
   Column(Modifier.verticalScroll(rememberScrollState())){
    Row(Modifier.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
     Dot(if(s.ready)Mint else if(s.error.isEmpty())Sky else Alarm,9)
-    Text(if(vm.busy)vm.busyLabel else s.label,color=Ink,fontSize=17.sp,fontWeight=Medium)
+    Text(if(s.active)s.label else environmentLabel(vm),color=Ink,fontSize=17.sp,fontWeight=Medium)
    }
-   if(!s.ready && s.error.isBlank())LinearProgressIndicator(progress={s.percent/100f},modifier=Modifier.fillMaxWidth())
+   if(s.active)LinearProgressIndicator(progress={s.percent/100f},modifier=Modifier.fillMaxWidth())
    if(s.error.isNotBlank())SelectionContainer{Text(s.error,color=Alarm,fontSize=13.sp,lineHeight=18.sp)}
-   Section("Компоненты")
+   Section(bi("Компоненты","Components"))
    val alpine="Alpine ${image.first?:BuildConfig.ALPINE_VERSION}"
-   Text("OMP $version   /   $alpine   /   ${vm.engine.arch.label}\nBash, Git и curl",fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
+   Text("OMP $version   /   $alpine   /   ${vm.engine.arch.label}\nBash, Git, curl, ripgrep, fd, jq, unzip, tree, diffutils",
+    fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
    Spacer(Modifier.height(14.dp))
-   val size=image.second?.let{stringResource(R.string.nav_runtime_size,android.text.format.Formatter.formatShortFileSize(vm.ctx,it))+" "}.orEmpty()
-   Text(size+stringResource(R.string.nav_runtime_storage),color=Muted,fontSize=14.sp,lineHeight=20.sp)
+   val size=image.second?.let{stringResource(R.string.nav_runtime_size,android.text.format.Formatter.formatShortFileSize(vm.ctx,it))}
+   Text(size?:bi("Первый запуск требует подключения к интернету.","The first installation requires internet access."),color=Muted,fontSize=14.sp,lineHeight=20.sp)
    Spacer(Modifier.height(20.dp))
    if(s.ready)UpdateControls(vm)
    var reset by remember{mutableStateOf(false)}
-   if(s.error.isNotBlank()||s.ready)Primary(if(s.ready)"Переустановить среду" else "Повторить",enabled=!vm.busy&&!vm.oauth.busy&&!vm.engine.updates.busy,background=Surface2,fg=Ink){
+   val action=when{
+    s.ready->bi("Переустановить среду","Reinstall environment")
+    s.error.isNotEmpty()->bi("Повторить","Retry")
+    else->bi("Скачать и установить","Download and install")
+   }
+   if(!s.active)Primary(action,enabled=!vm.busy&&!vm.oauth.busy&&!vm.engine.updates.busy&&!vm.engine.packagesBusy,background=Surface2,fg=Ink){
     if(s.ready)reset=true else vm.prepare(true)
    }
-   if(reset)Confirm("Вернуть встроенную среду?","Обновления OMP будут сброшены. Проекты и чаты останутся.","Переустановить",{reset=false}){reset=false;vm.prepare(true)}
+   if(reset)Confirm(bi("Переустановить среду?","Reinstall environment?"),
+    bi("Версия OMP и дополнительные пакеты будут сброшены. Проекты и чаты останутся.",
+       "The OMP version and add-ons will reset. Projects and chats will be kept."),
+    bi("Переустановить","Reinstall"),{reset=false}){reset=false;vm.prepare(true)}
   }
  }
 }

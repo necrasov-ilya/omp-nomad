@@ -31,10 +31,10 @@ import androidx.compose.ui.unit.*
 import kotlin.math.*
 
 internal enum class Tabs { Chat, Projects, Providers, Settings }
-internal enum class PocketPanel { None, Appearance, Agent, Files }
+internal enum class PocketPanel { None, Appearance, Agent, Files, Collab }
 internal enum class PocketSheet {
  None, Models, Runs, Project, Access, Search, Shortcuts, ForgetMemory, Connection,
- Runtime, Add, Voice, Dictate, Menu, Rename, Steps, File, About, Catalog
+ Runtime, Storage, Add, Voice, Dictate, Menu, Rename, Steps, File, About, Catalog
 }
 
 internal data class Destination(val tab:Tabs,val icon:Int,@androidx.annotation.StringRes val title:Int)
