@@ -10,9 +10,9 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.ParserConfigurationException
 import javax.xml.parsers.SAXParserFactory
 
-private const val INVALID="Документ повреждён или защищён паролем. Сохраните копию без пароля в исходном формате."
-private const val LARGE="Документ слишком большой для просмотра. Сохраните копию и откройте её в офисном приложении."
-private const val UNSAFE="Документы с DTD и внешними сущностями не поддерживаются. Пересохраните файл в офисном приложении."
+private val INVALID get()=bi("Документ повреждён или защищён паролем. Сохраните копию без пароля в исходном формате.","The document is damaged or password-protected. Save a copy in its original format without a password.")
+private val LARGE get()=bi("Документ слишком большой для просмотра. Сохраните копию и откройте её в офисном приложении.","Document too large to preview. Save a copy and open it in an office app.")
+private val UNSAFE get()=bi("Документы с DTD и внешними сущностями не поддерживаются. Пересохраните файл в офисном приложении.","Documents with DTDs or external entities are unsupported. Save the file again in an office app.")
 private const val MAX_TEXT=1_000_000
 private const val MAX_RUN=65536
 private const val MAX_ROWS=10000
@@ -388,20 +388,20 @@ private class OfficeDocument(private val kind:String){
    val number=if(relationships && item!=null)item.id?.let(links::get) else numbers.getOrNull(i)
    val blocks=pages.remove(number?:continue)?:continue
    if(blocks.isEmpty()||(!slides && !(blocks.single() as DocBlock.Table).rows.readable()))continue
-   val title=if(slides)"Слайд ${i+1}" else item?.title?.takeIf{it.isNotBlank()}?:"Лист ${i+1}"
+   val title=if(slides)bi("Слайд ${i+1}","Slide ${i+1}") else item?.title?.takeIf{it.isNotBlank()}?:bi("Лист ${i+1}","Sheet ${i+1}")
    limits.text(title.length.toLong())
    limits.block()
    if(!slides)limits.block()
    output.add(DocBlock.Paragraph(title,true))
    output.addAll(blocks)
   }
-  check(output.isNotEmpty()){"В документе нет текста или таблиц для просмотра. Сохраните копию и откройте её в офисном приложении."}
+  check(output.isNotEmpty()){bi("В документе нет текста или таблиц для просмотра. Сохраните копию и откройте её в офисном приложении.","No text or tables to preview. Save a copy and open it in an office app.")}
   return output
  }
 }
 
 internal fun readOfficeXml(extension:String,input:InputStream):List<DocBlock>{
- check(extension=="docx"||extension=="odt"||extension=="pptx"||extension=="xlsx"){"Формат документа не поддерживается."}
+ check(extension=="docx"||extension=="odt"||extension=="pptx"||extension=="xlsx"){bi("Формат документа не поддерживается.","Unsupported document format.")}
  val doc=OfficeDocument(extension)
  try{
   val reader=SAXParserFactory.newInstance().apply{isNamespaceAware=true}.newSAXParser().xmlReader
@@ -432,6 +432,6 @@ internal fun readOfficeXml(extension:String,input:InputStream):List<DocBlock>{
   }
  }catch(e:IOException){throw IllegalStateException(INVALID,e)}
  catch(e:SAXException){throw IllegalStateException(INVALID,e)}
- catch(e:ParserConfigurationException){throw IllegalStateException("Не удалось запустить безопасное чтение XML.",e)}
+ catch(e:ParserConfigurationException){throw IllegalStateException(bi("Не удалось запустить безопасное чтение XML.","Could not start the secure XML reader."),e)}
  return doc.result()
 }

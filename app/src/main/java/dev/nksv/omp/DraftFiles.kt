@@ -53,7 +53,7 @@ internal fun draftPreview(dir:File,name:String):ImageBitmap?{
    val ratio=if(image==null)1f else (image.width.toFloat()/image.height).coerceIn(.8f,1.3f)
    val size=if(file.image)Modifier.width(maxOf(96.dp,h*ratio)) else Modifier.widthIn(min=96.dp,max=206.dp)
    Box(Modifier.then(size).height(h).clip(rounded(16)).background(Panel)){
-    val view=Modifier.clickable(role=Role.Button,onClickLabel="Открыть файл",onClick=touch{open(file.name)})
+    val view=Modifier.clickable(role=Role.Button,onClickLabel=bi("Открыть файл","Open file"),onClick=touch{open(file.name)})
     if(image!=null)Image(image,file.name,view.fillMaxSize(),contentScale=ContentScale.Crop)
     else Row(view.fillMaxHeight().padding(start=11.dp,end=48.dp),verticalAlignment=Alignment.CenterVertically,
      horizontalArrangement=Arrangement.spacedBy(7.dp)){
@@ -63,7 +63,7 @@ internal fun draftPreview(dir:File,name:String):ImageBitmap?{
     Box(Modifier.align(Alignment.TopEnd).size(48.dp).clickable(role=Role.Button,onClick=touch{vm.attachments=vm.attachments-file}),
      contentAlignment=Alignment.Center){
      Box(Modifier.size(24.dp).background(Color.Black.copy(.7f),CircleShape),contentAlignment=Alignment.Center){
-      Glyph(R.drawable.ic_x,Color.White,16,"Убрать "+file.name)
+      Glyph(R.drawable.ic_x,Color.White,16,bi("Убрать ","Remove ")+file.name)
      }
     }
    }

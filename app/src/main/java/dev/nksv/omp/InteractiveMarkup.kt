@@ -83,7 +83,7 @@ private fun head(active:Boolean,frames:String):String{
 // HTML end tag or an already encoded entity, is host markup.
 private fun frame(child:String,active:Boolean)=buildString(child.length+1536){
  val sandbox=if(active)"allow-scripts" else ""
- append("""<!doctype html><html><head>${head(active,"about:")}<style>html,body,iframe{border:0;margin:0;width:100%;height:100%;display:block;overflow:hidden}</style></head><body><iframe title="Виджет" sandbox="$sandbox" referrerpolicy="no-referrer" allow="$deniedPermissions" srcdoc=""")
+ append("""<!doctype html><html><head>${head(active,"about:")}<style>html,body,iframe{border:0;margin:0;width:100%;height:100%;display:block;overflow:hidden}</style></head><body><iframe title=bi("Виджет","Widget") sandbox="$sandbox" referrerpolicy="no-referrer" allow="$deniedPermissions" srcdoc=""")
  append('"')
  for(c in child)when(c){
   '&'->append("&amp;")
@@ -109,17 +109,17 @@ internal fun figureTitle(source:String,kind:FigureKind):String{
 }
 
 internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:Int,dark:Boolean,svg:Boolean=false):FigurePage{
- if(source.length>figureSourceLimit||source.count{it=='<'}>8192)return FigurePage.Invalid("Слишком большой объём HTML для запуска.")
- if(source.isBlank()||'\u0000' in source)return FigurePage.Invalid("Нужен HTML-код виджета.")
+ if(source.length>figureSourceLimit||source.count{it=='<'}>8192)return FigurePage.Invalid(bi("Слишком большой объём HTML для запуска.","HTML is too large to run."))
+ if(source.isBlank()||'\u0000' in source)return FigurePage.Invalid(bi("Нужен HTML-код виджета.","Widget HTML is missing."))
  val doc=Jsoup.parse(source)
  doc.outputSettings().prettyPrint(false)
- if(doc.selectFirst("script[src],link[rel*=stylesheet]")!=null)return FigurePage.Invalid("Вставьте стили и скрипты прямо в HTML.")
+ if(doc.selectFirst("script[src],link[rel*=stylesheet]")!=null)return FigurePage.Invalid(bi("Вставьте стили и скрипты прямо в HTML.","Include styles and scripts directly in the HTML."))
  doc.select("meta,link,base,iframe,frame,frameset,object,embed,applet,video,audio,source,track,input[type=file]").remove()
  doc.select("form").unwrap()
  val body=doc.body()
  var aspect:Float?=null
  if(svg){
-  val root=body.children().firstOrNull{it.normalName()=="svg"}?:return FigurePage.Invalid("Нужна схема в теге <svg>.")
+  val root=body.children().firstOrNull{it.normalName()=="svg"}?:return FigurePage.Invalid(bi("Нужна схема в теге <svg>.","Wrap the diagram in an <svg> element."))
   if(!root.hasAttr("viewBox")){
    fun dimension(name:String)=root.attr(name).removeSuffix("px").toFloatOrNull()?.takeIf{it.isFinite()&&it>0}
    val w=dimension("width")
@@ -134,7 +134,7 @@ internal fun figurePage(source:String,active:Boolean,ink:Int,panel:Int,accent:In
   }
  }
  val scripted=doc.select("script").any{it.data().isNotBlank()}||body.hasAttr("onload")
- if(!scripted&&body.children().isEmpty())return FigurePage.Invalid("Добавьте разметку HTML, а не только текст или код JavaScript.")
+ if(!scripted&&body.children().isEmpty())return FigurePage.Invalid(bi("Добавьте разметку HTML, а не только текст или код JavaScript.","Include HTML markup alongside any text or JavaScript."))
  if(!active){
   doc.select("script,noscript,animate,animateMotion,animateTransform,set").remove()
   if(!body.hasText()&&body.selectFirst("input,button,select,textarea,svg,img,progress,meter")==null&&(scripted||body.selectFirst("canvas")!=null))return FigurePage.DrawOnStart

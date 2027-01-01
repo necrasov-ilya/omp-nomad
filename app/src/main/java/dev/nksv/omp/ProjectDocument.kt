@@ -25,21 +25,21 @@ internal fun fileIcon(extension:String)=when(extension.lowercase()){
 }
 
 internal fun readDocument(dir:File,file:File):ProjectDocument{
- check(safeProjectEntry(dir,file)){"Файл недоступен. Проверьте папку проекта."}
+ check(safeProjectEntry(dir,file)){bi("Файл недоступен. Проверьте папку проекта.","File unavailable. Check the project folder.")}
  val ext=file.extension.lowercase()
  if(ext=="pdf")return ProjectDocument.Pdf
  val size=file.length()
- check(size>0){"Файл пуст"}
- check(size<=MaxFileBytes){"Файл больше $MaxFileMiB МБ. Сохраните копию для просмотра."}
+ check(size>0){bi("Файл пуст","File is empty")}
+ check(size<=MaxFileBytes){bi("Файл больше $MaxFileMiB МБ. Сохраните копию для просмотра.","This file exceeds $MaxFileMiB MB. Save a copy to view it.")}
  fun stream()=Files.newInputStream(file.toPath(),NOFOLLOW_LINKS)
  if(ext in imageExtensions){
   val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
   stream().use{BitmapFactory.decodeStream(it,null,options)}
-  check(options.outWidth>0&&options.outHeight>0){"Не удалось прочитать изображение"}
+  check(options.outWidth>0&&options.outHeight>0){bi("Не удалось прочитать изображение","Could not read image")}
   options.inJustDecodeBounds=false
   options.inSampleSize=1
   while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize>3072)options.inSampleSize*=2
-  val picture=stream().use{BitmapFactory.decodeStream(it,null,options)}?:error("Не удалось открыть изображение")
+  val picture=stream().use{BitmapFactory.decodeStream(it,null,options)}?:error(bi("Не удалось открыть изображение","Could not open image"))
   return ProjectDocument.Picture(picture)
  }
  return stream().buffered().use{input->
@@ -54,7 +54,7 @@ internal fun readDocument(dir:File,file:File):ProjectDocument{
      "html","htm"->ProjectDocument.Source(body,"html")
      "svg"->ProjectDocument.Source(body,"svg")
      "md","markdown"->ProjectDocument.Source(body,"markdown")
-     else->ProjectDocument.Source(body,"текст")
+     else->ProjectDocument.Source(body,bi("текст","text"))
     }
    }
   }
@@ -71,11 +71,11 @@ private fun InputStream.looksLikeHtml():Boolean{
 }
 
 private fun readProjectText(input:InputStream,size:Long):String{
- check(size<=2*1024*1024){"Текст больше 2 МБ. Сохраните копию, чтобы открыть файл целиком."}
+ check(size<=2*1024*1024){bi("Текст больше 2 МБ. Сохраните копию, чтобы открыть файл целиком.","Text exceeds 2 MB. Save a copy to open the full file.")}
  val raw=ByteArray(size.toInt())
  DataInputStream(input).readFully(raw)
  val bom=raw.size>=2&&((raw[0]==(-1).toByte()&&raw[1]==(-2).toByte())||(raw[0]==(-2).toByte()&&raw[1]==(-1).toByte()))
- check(bom||raw.none{it==0.toByte()}){"Этот формат нельзя показать. Сохраните копию и откройте её в другом приложении."}
+ check(bom||raw.none{it==0.toByte()}){bi("Этот формат нельзя показать. Сохраните копию и откройте её в другом приложении.","Preview unavailable for this format. Save a copy and open it in another app.")}
  return if(bom)String(raw,Charsets.UTF_16) else String(raw,Charsets.UTF_8).removePrefix("\uFEFF")
 }
 
@@ -98,7 +98,7 @@ internal fun readDelimited(text:String,tsv:Boolean):List<List<String>>{
  var count=0
  val field=StringBuilder()
  fun finish(last:Boolean){
-  check(row.size<128&&++count<=50000){"Таблица слишком велика для просмотра. Сохраните копию."}
+  check(row.size<128&&++count<=50000){bi("Таблица слишком велика для просмотра. Сохраните копию.","Table too large to preview. Save a copy.")}
   row.add(field.toString());field.clear()
   if(last){rows.add(row);row=mutableListOf()}
  }
@@ -115,8 +115,8 @@ internal fun readDelimited(text:String,tsv:Boolean):List<List<String>>{
    else->field.append(c)
   }
  }
- check(!quoted){"В таблице не закрыты кавычки"}
+ check(!quoted){bi("В таблице не закрыты кавычки","Missing closing quote in table")}
  if(field.isNotEmpty()||row.isNotEmpty())finish(true)
- check(rows.isNotEmpty()){"Таблица пуста"}
+ check(rows.isNotEmpty()){bi("Таблица пуста","Table is empty")}
  return rows
 }

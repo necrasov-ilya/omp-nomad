@@ -34,7 +34,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
    host.addView(view,MATCH_PARENT,MATCH_PARENT)
   }catch(_:RuntimeException){
    close()
-   error="Не удалось запустить Android System WebView."
+   error=bi("Не удалось запустить Android System WebView.","Could not start Android System WebView.")
   }
   return host
  }
@@ -88,13 +88,13 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     return WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),null)
    }
    override fun onReceivedError(view:WebView,request:WebResourceRequest,problem:WebResourceError){
-    if(view===web&&request.isForMainFrame)error="Не удалось открыть виджет."
+    if(view===web&&request.isForMainFrame)error=bi("Не удалось открыть виджет.","Could not open widget.")
    }
    override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean{
     // A renderer can die between frames, including while the activity is paused.
     // Drop its unusable view immediately rather than waiting for recomposition.
     if(view===web){
-     if(error==null)error="WebView завершил работу."
+     if(error==null)error=bi("WebView завершил работу.","WebView stopped.")
      close()
     }
     return true
@@ -114,7 +114,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     return true
    }
    override fun onConsoleMessage(message:ConsoleMessage):Boolean{
-    if(view===web&&message.messageLevel()==ConsoleMessage.MessageLevel.ERROR&&message.message().startsWith("Uncaught "))error="Ошибка в JavaScript. Проверьте исходник."
+    if(view===web&&message.messageLevel()==ConsoleMessage.MessageLevel.ERROR&&message.message().startsWith("Uncaught "))error=bi("Ошибка в JavaScript. Проверьте исходник.","JavaScript error. Check the source.")
     return true
    }
   }
@@ -126,7 +126,7 @@ internal class FigureSession(private val page:FigurePage.Document,private val ac
     override fun onRenderProcessResponsive(view:WebView,renderer:WebViewRenderProcess?)=Unit
     override fun onRenderProcessUnresponsive(view:WebView,renderer:WebViewRenderProcess?){
      if(view!==web)return
-     error="Сценарий не отвечает."
+     error=bi("Сценарий не отвечает.","Script is not responding.")
      renderer?.terminate()
     }
    }

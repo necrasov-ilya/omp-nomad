@@ -64,7 +64,7 @@ private fun Color.css()="#"+(toArgb() and 0xffffff).toString(16).padStart(6,'0')
  Box(modifier,contentAlignment=Alignment.Center){
   val page=html
   when{
-   failed->Message("Предпросмотр недоступен","Откройте исходный код.")
+   failed->Message(bi("Предпросмотр недоступен","Preview unavailable"),bi("Откройте исходный код.","Open the source code."))
    page==null->CircularProgressIndicator(color=Sky)
    else->key(page){
     AndroidView(modifier=Modifier.fillMaxSize(),factory={ctx->

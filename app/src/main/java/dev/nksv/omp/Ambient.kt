@@ -31,7 +31,7 @@ internal enum class AmbientActivity { Idle, Working, Attention, Recording, Decod
 
 internal fun Pocket.ambientActivity():AmbientActivity=when(tab){
  Tabs.Chat->when{
-  pending!=null->AmbientActivity.Attention
+  pending!=null||collab.current?.pending!=null->AmbientActivity.Attention
   activeBusy||importing||forking->AmbientActivity.Working
   else->AmbientActivity.Idle
  }

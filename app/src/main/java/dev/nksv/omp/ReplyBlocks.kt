@@ -90,8 +90,9 @@ internal fun replyBlocks(text:String):List<ReplyBlock>{
 }
 
 // An HTML example in a project README is a document, never a request to execute it.
-internal enum class FigureKind(val title:String){
- Interactive("Интерактив"),Html("Страница HTML"),Svg("Схема SVG")
+internal enum class FigureKind{
+ Interactive,Html,Svg;
+ val title get()=when(this){Interactive->bi("Интерактив","Interactive");Html->bi("Страница HTML","HTML page");Svg->bi("Схема SVG","SVG diagram")}
 }
 internal fun ReplyBlock.Fence.figureKind(inChat:Boolean):FigureKind?=if(!inChat)null else when(language.lowercase()){
  "interactive"->FigureKind.Interactive

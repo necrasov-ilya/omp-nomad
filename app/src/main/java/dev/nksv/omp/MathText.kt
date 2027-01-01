@@ -156,7 +156,7 @@ strong{font-weight:600}.heading{font-size:1.1875rem}code,.source{font:.875rem/1.
     },onRelease={it.destroy()})
    }
   }
-  if(block)Round(R.drawable.ic_copy,"Скопировать LaTeX",Color.Transparent,Muted,48,18){copy(ctx,source)}
+  if(block)Round(R.drawable.ic_copy,bi("Скопировать LaTeX","Copy LaTeX"),Color.Transparent,Muted,48,18){copy(ctx,source)}
  }
 }
 

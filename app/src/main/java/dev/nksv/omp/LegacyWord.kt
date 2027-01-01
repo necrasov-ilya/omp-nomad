@@ -6,9 +6,9 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder.LITTLE_ENDIAN
 
-private const val DAMAGED="Файл DOC повреждён или загружен не полностью. Скачайте его заново."
-private const val ENCRYPTED="Файл DOC зашифрован. Сохраните копию без пароля."
-private const val TOO_LONG="Слишком много текста для предпросмотра DOC. Разделите документ на части."
+private val DAMAGED get()=bi("Файл DOC повреждён или загружен не полностью. Скачайте его заново.","This DOC file is damaged or incomplete. Download it again.")
+private val ENCRYPTED get()=bi("Файл DOC зашифрован. Сохраните копию без пароля.","This DOC file is encrypted. Save a copy without a password.")
+private val TOO_LONG get()=bi("Слишком много текста для предпросмотра DOC. Разделите документ на части.","Too much text to preview this DOC file. Split it into smaller documents.")
 private const val END=-2
 private fun validDoc(ok:Boolean)=check(ok){DAMAGED}
 
@@ -77,7 +77,7 @@ private class WordOle(input:DataInputStream){
    input.readFully(block.array(),n,unit-n)
    sectors.add(block)
   }
-  check(input.read()<0){"Для предпросмотра выберите DOC не больше $MaxFileMiB МБ."}
+  check(input.read()<0){bi("Для предпросмотра выберите DOC не больше $MaxFileMiB МБ.","Choose a DOC file up to $MaxFileMiB MB to preview.")}
   used=BooleanArray(sectors.size)
 
   // MS-CFB: the header holds the first 109 FAT sector IDs; the rest are in the DIFAT.
@@ -147,7 +147,7 @@ private val western by lazy{alphabet("windows-1252")}
 internal fun readLegacyWord(input:InputStream):List<DocBlock>{
  val ole=try{WordOle(DataInputStream(input))}catch(_:EOFException){error(DAMAGED)}
  val word=ole.stream("worddocument")
- check(word.short(0)==0xa5ec && word.short(2)>=0xc1){"Нужен DOC Word 97–2003. Пересохраните файл как DOCX."}
+ check(word.short(0)==0xa5ec && word.short(2)>=0xc1){bi("Нужен DOC Word 97–2003. Пересохраните файл как DOCX.","Only Word 97–2003 DOC files are supported. Save the document as DOCX.")}
  val flags=word.short(10)
  check(flags and 0x8100==0){ENCRYPTED}
  val table=ole.stream(if(flags and 0x200!=0)"1table" else "0table")

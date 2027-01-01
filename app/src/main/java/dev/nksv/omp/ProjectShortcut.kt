@@ -17,8 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val OpenProjectAction="dev.nksv.omp.OPEN_PROJECT"
-private const val MissingProject="Проект больше не существует"
-private const val PinUnavailable="На этом устройстве нельзя добавить ярлык на главный экран"
+private val MissingProject get()=bi("Проект больше не существует","This project no longer exists")
+private val PinUnavailable get()=bi("На этом устройстве нельзя добавить ярлык на главный экран","This device cannot add a home screen shortcut")
 private val shortcutWorker=Dispatchers.IO.limitedParallelism(1)
 private val Project.shortcutId get()="project:$id"
 
@@ -49,7 +49,7 @@ internal fun Pocket.pinProjectShortcut(project:Project)=scope.launch{
    // A successful request still needs the user's confirmation in the launcher.
    if(manager?.isRequestPinShortcutSupported==true&&manager.requestPinShortcut(current.shortcut(ctx),null))null
    else PinUnavailable
-  }catch(_:RuntimeException){"Не удалось добавить ярлык проекта. Попробуйте ещё раз."}
+  }catch(_:RuntimeException){bi("Не удалось добавить ярлык проекта. Попробуйте ещё раз.","Could not add project shortcut. Try again.")}
  }
  if(error!=null)toast(error)
 }

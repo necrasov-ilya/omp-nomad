@@ -85,7 +85,7 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
     }
     ensureActive()
     if(owner!=vm.active.id||job!==session)return@launch
-    if(phrase.isBlank())vm.toast(vm.ctx.getString(R.string.voice_no_speech))
+    if(phrase.isBlank())vm.toast(Language.localized(vm.ctx).getString(R.string.voice_no_speech))
     else if(vm.appendDictation(owner,phrase)){
      delivery?.let{mode->if(vm.sheet==PocketSheet.None)vm.sendTo(target,mode)}
     }
@@ -93,8 +93,8 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
    catch(e:Exception){
     if(isActive&&job===session&&owner==vm.active.id)vm.toast(when{
      e is TinyAsrError->vm.ctx.getString(e.messageId,e.status)
-     phase==VoicePhase.Recording->vm.ctx.getString(R.string.voice_unavailable)
-     else->vm.ctx.getString(R.string.voice_failed)
+     phase==VoicePhase.Recording->Language.localized(vm.ctx).getString(R.string.voice_unavailable)
+     else->Language.localized(vm.ctx).getString(R.string.voice_failed)
     })
    }finally{
     // Both AudioRecord and the JNI reader have stopped before we erase PCM.
@@ -192,8 +192,8 @@ internal val LocalHistoryOpen=compositionLocalOf{false}
  val text=voice.partial
  val listen=when{
   voice.phase==VoicePhase.Decoding->"" // The action row already announces final decoding.
-  voice.thinking->"Распознаю…"
-  else->"Слушаю…"
+  voice.thinking->bi("Распознаю…","Transcribing…")
+  else->bi("Слушаю…","Listening…")
  }
  val motion=LocalLook.current.motion==Motion.FULL
  val scroll=rememberScrollState(Int.MAX_VALUE)

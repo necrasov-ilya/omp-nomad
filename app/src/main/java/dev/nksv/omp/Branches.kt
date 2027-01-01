@@ -21,7 +21,7 @@ internal fun ThreadData.branch(origin:String,at:Line,regenerate:Boolean):ForkReq
   if(at.who!="agent")return null
   lines.subList(0,index).indexOfLast{it.who=="user"}.takeIf{it>=0}?:return null
  }else index+1
- val child=ThreadData(title="Ветка · "+pretty.removePrefix("Ветка · "),lines=lines.take(end),projectId=projectId,
+ val child=ThreadData(title=bi("Ветка · ","Branch · ")+pretty.removePrefix(bi("Ветка · ","Branch · ")),lines=lines.take(end),projectId=projectId,
   model=model,level=level,parentId=id,forkAt=at.id,inherited=end,sharedFolder=workspaceId.takeIf{projectId==null})
  return ForkRequest(origin,this,child,if(regenerate)lines[end] else null)
 }
@@ -29,7 +29,7 @@ internal fun ThreadData.branch(origin:String,at:Line,regenerate:Boolean):ForkReq
 // Keep OMP's per-turn directives out of the editor and display text. A native
 // fork must compare against the original RPC message, including these words.
 internal fun promptBody(text:String,files:List<Attachment>,orchestrated:Boolean=false):String{
- val body=if(files.isEmpty())text else text+"\n\nФайлы проекта в рабочей папке\n"+files.joinToString("\n"){"• "+it.name}
+ val body=if(files.isEmpty())text else text+bi("\n\nФайлы проекта в рабочей папке\n","\n\nProject files in the working directory\n")+files.joinToString("\n"){"• "+it.name}
  return if(orchestrated)"${MagicWord.Delegate.word} ${MagicWord.Deep.word}\n$body" else body
 }
 

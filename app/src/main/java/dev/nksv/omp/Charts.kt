@@ -24,7 +24,7 @@ private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").repla
  var full by remember(data){mutableStateOf(false)}
  var scenario by remember(data){mutableIntStateOf(0)}
  val chart=remember(data,scenario){data.copy(index=scenario)}
- val title=chart.title.ifBlank{when(chart.type){"line"->"График";"donut"->"Доли";else->"Сравнение"}}
+ val title=chart.title.ifBlank{when(chart.type){"line"->bi("График","Chart");"donut"->bi("Доли","Breakdown");else->bi("Сравнение","Comparison")}}
  val selected=remember(data){mutableIntStateOf(if(chart.type=="line")chart.labels.lastIndex else chart.values.indexOf(chart.values.max()))}
  @Composable fun ColumnScope.plot(expanded:Boolean){
   if(chart.series.size>1){
@@ -43,7 +43,7 @@ private fun ChartData.value(i:Int)=values[i].toString().removeSuffix(".0").repla
    else->Bars(chart)
   }
  }
- Figure(title,source,"Развернуть график",full,{full=it},inline={
+ Figure(title,source,bi("Развернуть график","Expand chart"),full,{full=it},inline={
   Column(Modifier.fillMaxWidth().padding(start=14.dp,end=14.dp,bottom=14.dp)){plot(false)}
  }){
   Column(Modifier.widthIn(max=760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp)){
