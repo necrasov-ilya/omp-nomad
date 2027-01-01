@@ -88,7 +88,7 @@ internal class CollabSessions(private val vm:Pocket){
   if(!showInChat||vm.active.id!=id||vm.draft!=original||original.isBlank()||vm.attachments.isNotEmpty()||
     vm.importing||vm.composingInProject||target.chat.id==id||sessions[target.chat.id]!==target||
     target.generation!=epoch||!target.writable)return false
-  if(!target.send(json("t" to "prompt","text" to original.trim(),"followUp" to target.running)))return false
+  if(!target.sendPrompt(json("t" to "prompt","text" to original.trim(),"followUp" to target.running),original,emptyList()))return false
   vm.updateDraft("");vm.flushDraft()
   vm.open(target.chat)
   return true
@@ -118,7 +118,7 @@ internal class CollabSessions(private val vm:Pocket){
     }
     // Never hand the message to a different guest or a restarted connection.
     if(current!==session||send!=session.generation||text!=vm.draft||files!=vm.attachments)return@launch
-    if(session.send(prompt)){
+    if(session.sendPrompt(prompt,text,files)){
      vm.updateDraft("");vm.attachments=emptyList();vm.flushDraft();vm.goBottom++
     }
    }catch(_:Exception){vm.toast(bi("Сообщение осталось в черновике","Message kept as a draft"))}
@@ -128,6 +128,14 @@ internal class CollabSessions(private val vm:Pocket){
 }
 
 internal enum class RemotePhase{Offline,Joining,Live,Retry,Ended}
+
+// WebSocket.send only admits a frame to the outgoing queue. Keep a recoverable
+// copy scoped to the destination until a live entry from this guest arrives.
+// No prompt, image data or delivery state is written to the connection vault.
+internal class UnconfirmedPrompt(val text:String,val files:List<Attachment>,val epoch:Long){
+ var uncertain by mutableStateOf(false)
+ var timeout:Job?=null
+}
 
 private class Terminal(val explanation:String):Exception()
 private class Dropped(val code:Int):Exception()
@@ -160,6 +168,9 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
  private var attempt:Job?=null
  private var link:CollabLink?=null
  private var socket:WebSocket?=null
+ private val guestName="Bivak "+uuid().take(8)
+ private val outgoing=mutableStateListOf<UnconfirmedPrompt>()
+ val recoverable get()=outgoing.firstOrNull{it.uncertain}
  private var responded:Int?=null
  private var progress by mutableStateOf("")
  val label get()=when(phase){
@@ -179,6 +190,7 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
   else vm.chats=vm.chats.toMutableList().apply{set(i,chat)}
  }
  fun disconnect(){
+  markUncertain()
   generation++;attempt?.cancel();attempt=null
   socket?.cancel();socket=null
   pending=null;phase=RemotePhase.Offline
@@ -204,7 +216,7 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
     socket=ws
     responded=null
     try{
-     check(ws.send(target.seal(target.hello()).toByteString()))
+     check(ws.send(target.seal(target.hello().put("name",guestName)).toByteString()))
      while(isActive){
       val payload=if(replica.live)receiver.inbox.receive()
        else withTimeoutOrNull(30_000){receiver.inbox.receive()}?:throw Dropped(0)
@@ -215,7 +227,9 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
       if(generation!=epoch)return@launch
       val t=frame.optString("t")
       if(t=="bye")throw Terminal(frame.optString("reason").take(260))
+      if(t=="entry"&&phase==RemotePhase.Live)confirm(frame.optJSONObject("entry"))
       if(t=="error"){
+       markUncertain()
        if(frame.optBoolean("resync"))throw Dropped(0)
        if(!replica.live)throw Terminal(frame.optString("message").take(260))
       }
@@ -248,13 +262,54 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
      failures.add(now)
      pending=null;phase=RemotePhase.Retry
     }finally{
-     if(socket===ws)socket=null
+     if(socket===ws){markUncertain();socket=null}
      receiver.inbox.cancel()
      ws.cancel()
     }
     delay(1000L shl tries.coerceAtMost(5));tries++
    }
   }
+ }
+
+ fun sendPrompt(frame:JSONObject,text:String,files:List<Attachment>):Boolean{
+  if(outgoing.size>=32){
+   markUncertain()
+   vm.toast(bi("Проверьте доставку предыдущих сообщений","Check delivery of earlier messages"))
+   return false
+  }
+  if(!send(frame))return false
+  val saved=UnconfirmedPrompt(text,files.toList(),generation)
+  outgoing+=saved
+  saved.timeout=vm.scope.launch{delay(45_000);saved.uncertain=true}
+  return true
+ }
+ private fun markUncertain(){
+  outgoing.forEach{it.timeout?.cancel();it.uncertain=true}
+ }
+ private fun confirm(entry:JSONObject?){
+  if(entry==null||entry.optString("type")!="custom_message"||entry.optString("customType")!="collab-prompt"||
+    entry.optJSONObject("details")?.optString("from")!=guestName)return
+  val blocks=entry.optJSONArray("content")
+  val body=blocks?.optJSONObject(0)?.optString("text")?:entry.optString("content")
+  val images=blocks.objects{it}.count{it.optString("type")=="image"}
+  // A reconnect snapshot or an identically worded prompt from another
+  // participant must never acknowledge a new submission.
+  outgoing.firstOrNull{it.epoch==generation&&it.text.trim()==body&&it.files.size==images}?.let(::dismiss)
+ }
+ fun dismiss(saved:UnconfirmedPrompt){
+  if(outgoing.remove(saved))saved.timeout?.cancel()
+ }
+ fun recover(saved:UnconfirmedPrompt):Boolean{
+  if(vm.collab.current!==this||saved!==recoverable||vm.importing||submitting)return false
+  if(vm.draft.isNotEmpty()||vm.attachments.isNotEmpty()){
+   vm.toast(bi("Сначала освободите черновик этого чата","Clear this chat’s draft first"))
+   return false
+  }
+  vm.updateDraft(saved.text)
+  vm.attachments=saved.files
+  vm.flushDraft()
+  dismiss(saved)
+  return true
  }
 
  // Nothing is queued on a dead socket. Only the hello is replayed on reconnect.
@@ -273,8 +328,8 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
    responded=id;pending=null
   }
  }
- fun agentCommand(agent:RemoteAgent,action:String,text:String?=null){
-  if(agents.any{it.id==agent.id}&&action in setOf("chat","kill","revive"))
+ fun agentCommand(agent:RemoteAgent,action:String,text:String?=null):Boolean{
+  return agents.any{it.id==agent.id}&&action in setOf("chat","kill","revive")&&
    send(json("t" to "agent-cmd","cmd" to action,"agentId" to agent.id,"text" to text))
  }
  private var transcriptId=0

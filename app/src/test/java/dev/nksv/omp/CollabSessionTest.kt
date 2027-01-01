@@ -39,6 +39,7 @@ class CollabSessionTest{
    }
    return open
   }
+  fun deliver(frame:JSONObject)=listen.onMessage(open,codec.seal(frame).toByteString())
   fun welcome(read:Boolean=false){
    val frame=json("t" to "welcome","proto" to 3,"state" to json("isStreaming" to false),
     "header" to json("title" to "Desktop"),"entryCount" to 0,"readOnly" to read)
@@ -72,6 +73,10 @@ class CollabSessionTest{
    drain{session.phase==RemotePhase.Live}
    vm.stop();vm.send()
    check(vm.draft=="keep this"&&!session.writable)
+   val saved=checkNotNull(session.recoverable)
+   check(!session.recover(saved)&&vm.draft=="keep this")
+   vm.updateDraft("")
+   check(session.recover(saved)&&vm.draft=="once"&&session.recoverable==null)
    check(relay.frames.map{it.getString("t")}==listOf("hello","prompt","hello"))
   }finally{session.disconnect()}
  }
@@ -94,6 +99,42 @@ class CollabSessionTest{
    check(vm.draft=="unrelated"&&vm.active.id==session.chat.id)
    check(relay.frames.size==2&&relay.frames.last().getString("text")=="local")
    check(!vm.collab.forward(original,"local",session,epoch))
+   relay.deliver(json("t" to "error","message" to "prompt rejected"))
+   drain{session.recoverable!=null}
+   val failed=checkNotNull(session.recoverable)
+   check(!session.recover(failed)&&vm.draft=="unrelated")
+   vm.newChat()
+   check(!session.recover(failed)&&vm.draft.isEmpty())
+   vm.open(session.chat)
+   vm.updateDraft("")
+   check(session.recover(failed)&&vm.draft=="local")
+   check(relay.frames.size==2)
+  }finally{session.disconnect()}
+ }
+
+ @Test fun onlyThisGuestsLiveEchoConfirmsDelivery(){
+  val vm=Pocket(RuntimeEnvironment.getApplication())
+  val relay=Relay()
+  val session=vm.collab.create(url,relay)!!
+  try{
+   relay.welcome();drain{session.writable}
+   val name=relay.frames.first().getString("name")
+   vm.open(session.chat)
+   vm.updateDraft("delivered")
+   vm.send()
+   vm.updateDraft("uncertain")
+   vm.send()
+   fun echo(author:String,body:String)=relay.deliver(json("t" to "entry","entry" to json(
+    "type" to "custom_message","customType" to "collab-prompt","id" to uuid(),
+    "details" to json("from" to author),"content" to body)))
+   echo(name,"delivered")
+   echo("someone else","uncertain")
+   relay.deliver(json("t" to "error","message" to "delivery failure"))
+   drain{session.notice=="delivery failure"}
+   val saved=checkNotNull(session.recoverable)
+   check(saved.text=="uncertain")
+   session.dismiss(saved)
+   check(session.recoverable==null&&vm.draft.isEmpty()&&relay.frames.size==3)
   }finally{session.disconnect()}
  }
 }

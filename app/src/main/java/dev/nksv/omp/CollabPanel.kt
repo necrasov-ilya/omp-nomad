@@ -171,6 +171,16 @@ private fun Pocket.insertRemoteDraft(text:String){
 
 @Composable internal fun CollabBar(vm:Pocket,session:CollabSession){
  val blocked=!session.writable
+ session.recoverable?.let{saved->
+  Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){
+    Text(bi("Доставка не подтверждена","Delivery unconfirmed"),color=Alarm,fontSize=13.sp)
+    Text(saved.text.ifBlank{bi("Изображения","Images")},maxLines=1,overflow=TextOverflow.Ellipsis,color=Muted,fontSize=12.sp)
+   }
+   TextButton({session.recover(saved)}){Text(bi("В черновик","Restore draft"),color=Sky)}
+   Round(R.drawable.ic_x,bi("Убрать копию","Discard backup"),Color.Transparent,Muted,42,18){session.dismiss(saved)}
+  }
+ }
  if(session.notice.isNotBlank())Text(session.notice,Modifier.padding(horizontal=18.dp),color=Alarm,fontSize=13.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
  if(blocked)Row(Modifier.padding(horizontal=12.dp,vertical=6.dp).fillMaxWidth().pane(Surface2,24)
    .clickable(onClick=touch{
@@ -245,7 +255,7 @@ internal val RemoteAgent.statusLabel get()=when(status){
      Spacer(Modifier.height(8.dp))
      Field(draft,bi("Сообщение субагенту","Message subagent"),lines=3){draft=it.take(DraftLimit)}
      Row{
-      TextButton({session.agentCommand(agent,"chat",draft);draft=""},enabled=draft.isNotBlank()){Text(bi("Отправить","Send"),color=Sky)}
+      TextButton({if(session.agentCommand(agent,"chat",draft))draft=""},enabled=draft.isNotBlank()){Text(bi("Отправить","Send"),color=Sky)}
       val stop=agent.status=="running"
       TextButton({session.agentCommand(agent,if(stop)"kill" else "revive")}){
        Text(if(stop)bi("Остановить","Stop") else bi("Возобновить","Revive"),color=if(stop)Alarm else Sky)
