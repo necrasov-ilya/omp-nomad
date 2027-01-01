@@ -186,7 +186,7 @@ internal suspend fun historyMatches(chats:List<ThreadData>,query:String):List<Hi
 
 @Composable private fun HistoryRow(vm:Pocket,match:HistoryMatch,term:String,close:()->Unit,menuId:String?,setMenu:(String?)->Unit){
  val chat=match.chat
- val active=vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.active.id==chat.id
+ val active=vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.activeId==chat.id
  val menu=menuId==chat.id
  var rename by remember(chat.id){mutableStateOf(false)}
  val pulse=rememberPulse()

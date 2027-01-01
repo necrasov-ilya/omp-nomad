@@ -71,7 +71,7 @@ import kotlin.math.*
 }
 @Composable fun Root(vm:Pocket){
  val pick=rememberImport(vm)
- val keyboardModels=remember(vm.active.id,vm.tab,vm.projectPage,vm.panel){KeyboardModels()}
+ val keyboardModels=remember(vm.activeId,vm.tab,vm.projectPage,vm.panel){KeyboardModels()}
  CompositionLocalProvider(LocalTouch provides vm.tactile,LocalAttachmentPicker provides pick,LocalKeyboardModels provides keyboardModels){
  val addSources=rememberSourcePicker(vm)
  val drawer=rememberDrawerState(DrawerValue.Closed)
@@ -91,7 +91,7 @@ import kotlin.math.*
   when{
    vm.panel!=PocketPanel.None->vm.panel=PocketPanel.None
    vm.tab==Tabs.Projects&&vm.projectPage!=null->if(vm.leaveProject())vm.projectPage=null
-   vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId?.let{vm.openProject(it,focusInput=false)}
+   vm.tab==Tabs.Chat&&vm.fromProject->vm.activeProjectId?.let{vm.openProject(it,focusInput=false)}
    else->vm.tab=Tabs.Chat
   }
  }
@@ -166,7 +166,7 @@ import kotlin.math.*
    "«${d.pretty}». $details",if(d.remote)bi("Забыть","Forget") else bi("Удалить","Delete"),{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
  }
  if(vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.sheet==PocketSheet.None&&!drawer.isOpen&&vm.activeRun?.deferred==false){
-  vm.pending?.let{j->key(vm.active.id,j){RequestSheet(vm,j)}}
+  vm.pending?.let{j->key(vm.activeId,j){RequestSheet(vm,j)}}
  }
  }
 }

@@ -46,7 +46,7 @@ internal fun tickPeriod(growth:Int)=when{
 @Composable internal fun ReplyHaptics(vm:Pocket,row:Line,running:Boolean){
  val view=LocalView.current
  val visible=vm.visible&&vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.sheet==PocketSheet.None&&
-  vm.active.lines.lastOrNull()?.id==row.id&&!vm.draftExpanded&&vm.feedback>0&&LocalTouch.current
+  vm.lastLineId==row.id&&!vm.draftExpanded&&vm.feedback>0&&LocalTouch.current
  if(!visible)return
  val eligible=row.body.isNotBlank()&&row.note.isBlank()&&row.steps.none{it.phase=="run"}&&vm.pending==null
  var previous by remember(row.id){mutableIntStateOf(row.body.length)}

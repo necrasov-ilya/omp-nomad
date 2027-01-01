@@ -82,12 +82,9 @@ internal val DockFadeHeight=44.dp
 
 // Keep the continuous position separate from the detent used for the tooltip and release.
 @Stable private class TabScrub {
- var origin by mutableIntStateOf(0)
  var preview by mutableIntStateOf(-1)
  var position by mutableFloatStateOf(0f)
- val offset by derivedStateOf{(origin-position).coerceIn(-1f,1f)}
- fun show(slot:Int,hit:Int,x:Float){
-  origin=slot
+ fun show(hit:Int,x:Float){
   preview=hit
   position=magnetic(x)
  }
@@ -107,9 +104,9 @@ private data class Page(val panel:PocketPanel,val tab:Tabs,val project:String?){
 
 private fun sectionChange(forward:Boolean):ContentTransform{
  val sign=if(forward)1 else -1
- val slide=tween<IntOffset>(195,easing=LinearOutSlowInEasing)
- return (fadeIn(tween(165,easing=LinearOutSlowInEasing))+slideInHorizontally(slide){sign*it/15}) togetherWith
-  (fadeOut(tween(108))+slideOutHorizontally(slide){-sign*it/22})
+ val slide=tween<IntOffset>(220,easing=LinearOutSlowInEasing)
+ return (fadeIn(tween(175,easing=LinearOutSlowInEasing))+slideInHorizontally(slide){sign*it/21}) togetherWith
+  (fadeOut(tween(155))+slideOutHorizontally(slide){-sign*it/32})
 }
 
 @Composable internal fun <T:Comparable<T>> SectionContent(value:T,modifier:Modifier,stacked:Boolean=false,content:@Composable (T)->Unit){
@@ -156,7 +153,6 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
  // During an IME animation only the dock layers need the fractional value.
  val shown by remember(ime,bars,density,dockSpace){derivedStateOf{dockFraction>0f}}
  val scrub=remember(shown){TabScrub()}
- var pageSequence by remember{mutableIntStateOf(0)}
  var recent by remember(shown,vm.tab,vm.sheet){mutableStateOf(false)}
  val pages=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
  val slot=destinations.indexOfFirst{it.tab==vm.tab}
@@ -164,71 +160,67 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
  val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
  val dim=animateFloatAsState(if(recent).38f else 1f,
   if(motion)tween(195,easing=LinearOutSlowInEasing) else snap(),label="focus")
- val departure=animateFloatAsState(if(tracking)scrub.offset else 0f,
-  if(!motion)snap() else if(tracking)spring(.98f,1900f,.001f) else tween(160,easing=LinearOutSlowInEasing),label="page departure")
+ // While scrubbing, read finger position in the layer only. The dock
+ // previews the destination. Commit a single page transition on release.
+ val drag=animateFloatAsState(if(tracking)1f else 0f,
+  if(motion)tween(125,easing=LinearOutSlowInEasing) else snap(),label="dock drag")
  val binding=remember{AmbientBinding()}
  CompositionLocalProvider(LocalAmbient provides binding){
  Box(Modifier.fillMaxSize()){
   val route=Page(vm.panel,vm.tab,when{
    vm.tab==Tabs.Projects->vm.projectPage
-   vm.tab==Tabs.Chat&&vm.fromProject->vm.active.projectId
+   vm.tab==Tabs.Chat&&vm.fromProject->vm.activeProjectId
    else->null
   })
   val bottomBar=bars.only(WindowInsetsSides.Bottom)
-  if(LocalLook.current.ambientEnabled){
-   val position=if(tracking)scrub.position else if(recent)chatSlot.toFloat() else slot.toFloat()
-   DockAmbient(vm,Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{alpha=dockFraction},
-    dockHeight+dockMargin*2,bottomBar,(position+.5f)/destinations.size,tracking,shown)
-  }
+  if(LocalLook.current.ambientEnabled)DockLight(vm,scrub,if(recent)chatSlot else slot,tracking,shown,bottomBar,
+   Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{alpha=dockFraction})
   val safeBottom=WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
   val dockInsets=bottomBar.add(WindowInsets(bottom=dockHeight+dockMargin*2)).union(safeBottom)
   val area=Modifier.fillMaxSize().then(if(recent)Modifier.clearAndSetSemantics{} else Modifier).graphicsLayer{
-   val shift=departure.value
-   alpha=dim.value*(1f-abs(shift)*1.24f).coerceAtLeast(0f)
-   translationX=if(slot==scrub.origin)shift*size.width*(if(rtl)-.32f else .32f) else 0f
+   alpha=dim.value
+   val scale=1f-.012f*drag.value
+   scaleX=scale
+   scaleY=scale
   }
-  key(pageSequence){
-   AnimatedContent(route,modifier=area,transitionSpec={
-    if(calm)return@AnimatedContent fadeIn(tween(100)) togetherWith fadeOut(tween(80))
-    if(!motion)return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform{_,_->snap()}
-    val panelChange=targetState.panel!=initialState.panel
-    if(panelChange)return@AnimatedContent projectTransition(targetState.panel!=PocketPanel.None,if(rtl)-1 else 1)
-    if(targetState.panel==PocketPanel.None){
-     val push=targetState.depth==1&&initialState.depth!=2||
-      (targetState.depth==2&&initialState.depth==1&&targetState.project==initialState.project)
-     val pop=initialState.depth==1&&targetState.tab==Tabs.Projects&&targetState.depth==0||
-      (initialState.depth==2&&targetState.depth==1&&initialState.project==targetState.project)
-     if(push||pop)return@AnimatedContent projectTransition(push,if(rtl)-1 else 1)
+  AnimatedContent(route,modifier=area,transitionSpec={
+   if(calm)return@AnimatedContent (fadeIn(tween(120)) togetherWith fadeOut(tween(110))) using null
+   if(!motion)return@AnimatedContent (EnterTransition.None togetherWith ExitTransition.None) using SizeTransform{_,_->snap()}
+   val panelChange=targetState.panel!=initialState.panel
+   if(panelChange)return@AnimatedContent projectTransition(targetState.panel!=PocketPanel.None,if(rtl)-1 else 1) using null
+   if(targetState.panel==PocketPanel.None){
+    val push=targetState.depth==1&&initialState.depth!=2||
+     (targetState.depth==2&&initialState.depth==1&&targetState.project==initialState.project)
+    val pop=initialState.depth==1&&targetState.tab==Tabs.Projects&&targetState.depth==0||
+     (initialState.depth==2&&targetState.depth==1&&initialState.project==targetState.project)
+    if(push||pop)return@AnimatedContent projectTransition(push,if(rtl)-1 else 1) using null
+   }
+   // Start both pages on touch-up, without a blank hold or a size spring.
+   val forward=targetState.tab.ordinal>initialState.tab.ordinal
+   sectionChange(forward!=rtl) using null
+  },label="page"){page->
+   val (panel,tab,project)=page
+   // The canvas and page share the same transform, including during a dock scrub.
+   val layer=if(page==route)Modifier else Modifier.clearAndSetSemantics{}
+   Box(Modifier.fillMaxSize().then(layer)){
+    val moving=transition.currentState!=transition.targetState
+    if((page.depth>0||panel!=PocketPanel.None)&&moving)Box(Modifier.matchParentSize().background(Ground))
+    if(panel==PocketPanel.None&&tab==Tabs.Chat)ChatBackground(vm)
+    val insets=when{
+     panel==PocketPanel.Appearance->WindowInsets(0)
+     panel!=PocketPanel.None||(!showNav&&vm.panel==PocketPanel.None)->safeBottom
+     else->dockInsets
     }
-    // Start both pages on touch-up, without a blank hold or a size spring.
-    val forward=targetState.tab.ordinal>initialState.tab.ordinal
-    sectionChange(forward!=rtl) using null
-   },label="page"){page->
-    val (panel,tab,project)=page
-    // The canvas and page share the same transform, including during a dock scrub.
-    val layer=if(page==route)Modifier else Modifier.clearAndSetSemantics{}
-    Box(Modifier.fillMaxSize().then(layer)){
-     val moving=transition.currentState!=transition.targetState
-     if((page.depth>0||panel!=PocketPanel.None)&&moving)Box(Modifier.matchParentSize().background(Ground))
-     if(panel==PocketPanel.None&&tab==Tabs.Chat)ChatBackground(vm)
-     val insets=when{
-      panel==PocketPanel.Appearance->WindowInsets(0)
-      panel!=PocketPanel.None||(!showNav&&vm.panel==PocketPanel.None)->safeBottom
-      else->dockInsets
-     }
-     Box(Modifier.fillMaxSize().windowInsetsPadding(insets)){
-      if(panel==PocketPanel.None&&tab!=Tabs.Chat&&project==null)
-       pages.SaveableStateProvider(tab.name){body(panel,tab,null,true)}
-      else body(panel,tab,project,page==route&&!moving)
-     }
+    Box(Modifier.fillMaxSize().windowInsetsPadding(insets)){
+     if(panel==PocketPanel.None&&tab==Tabs.Chat){
+      pages.SaveableStateProvider(tab.name+(project?:"")){body(panel,tab,project,page==route&&!moving)}
+     }else if(panel==PocketPanel.None&&project==null)
+      pages.SaveableStateProvider(tab.name){body(panel,tab,null,true)}
+     else body(panel,tab,project,page==route&&!moving)
     }
    }
   }
   if(shown){
-   if(motion)androidx.compose.animation.AnimatedVisibility(tracking,modifier=Modifier.align(Alignment.Center),
-    enter=fadeIn(tween(95)),exit=fadeOut(tween(95))){
-    TabPreview(scrub,rtl)
-   }
    val dismissLabel=stringResource(R.string.nav_close_recent)
    if(recent)Box(Modifier.matchParentSize().semantics{contentDescription=dismissLabel}
     .clickable(remember{MutableInteractionSource()},indication=null){recent=false})
@@ -249,8 +241,6 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
     }
     Dock(slot,scrub,recent,Modifier.align(Alignment.BottomCenter),{recent=it}){i->
      recent=false
-     // A scrub has already moved the old page out. Don't crossfade it back in on release.
-     if(i!=slot&&scrub.preview>=0&&abs(departure.value)>.4f)pageSequence++
      val target=destinations[i].tab
      if(!vm.leaveProject())return@Dock
      if(target==Tabs.Projects)vm.projectPage=null
@@ -263,17 +253,10 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
  BackHandler(recent){recent=false}
 }
 
-// The current page occupies its own slot. Other slots show one faint, filled dock glyph.
-@Composable private fun TabPreview(scrub:TabScrub,rtl:Boolean){
- val position=animateFloatAsState(scrub.position,spring(.98f,1900f,.001f),label="preview position")
- val index=remember{derivedStateOf{position.value.roundToInt().coerceIn(destinations.indices)}}.value
- Box(Modifier.size(56.dp)){
-  if(index!=scrub.origin)Spacer(Modifier.fillMaxSize().graphicsLayer{
-   val distance=index-position.value
-   translationX=distance*size.width*(if(rtl)-2.35f else 2.35f)
-   alpha=.16f*(1f-2f*abs(distance)).coerceAtLeast(0f)
-  }.tabGlyph(index,Ink))
- }
+// Isolate high-frequency finger updates from the entire page host.
+@Composable private fun DockLight(vm:Pocket,scrub:TabScrub,slot:Int,tracking:Boolean,shown:Boolean,bars:WindowInsets,modifier:Modifier){
+ val position=if(tracking)scrub.position else slot.toFloat()
+ DockAmbient(vm,modifier,dockHeight+dockMargin*2,bars,(position+.5f)/destinations.size,tracking,shown)
 }
 
 @Composable private fun RecentMenu(vm:Pocket,openHistory:()->Unit,close:()->Unit){
@@ -366,7 +349,7 @@ private fun magnetic(x:Float):Float{
     var menu=false
     var elapsed=0L
     val hold=viewConfiguration.longPressTimeoutMillis
-    fun reveal(x:Float){caption=hit;scrub.show(slot,hit,x);hint=true}
+    fun reveal(x:Float){caption=hit;scrub.show(hit,x);hint=true}
     try{
      while(true){
       val deadline=if(!hint)minOf(210L,hold) else hold

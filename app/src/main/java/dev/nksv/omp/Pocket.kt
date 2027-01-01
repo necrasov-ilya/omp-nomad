@@ -177,8 +177,15 @@ class Pocket(val ctx:Context){
  internal var focusRequest by mutableIntStateOf(0)
  internal var fromProject by mutableStateOf(false)
   private set
- val project get()=projects.find{it.id==active.projectId}
  var active by mutableStateOf(ThreadData())
+ // A token replaces the whole ThreadData snapshot. Chrome, navigation, input
+ // and unrelated messages only need the small pieces of state below.
+ internal val activeId by derivedStateOf{active.id}
+ internal val activeProjectId by derivedStateOf{active.projectId}
+ internal val activeRemote by derivedStateOf{active.remote}
+ internal val activeEmpty by derivedStateOf{active.lines.isEmpty()}
+ internal val lastLineId by derivedStateOf{active.lines.lastOrNull()?.id}
+ val project by derivedStateOf{projects.find{it.id==activeProjectId}}
  var draft by mutableStateOf("");private set
  private var draftJob:Job?=null
  // Only the live process knows a guest's unsent text and attachment selection.
@@ -201,8 +208,8 @@ class Pocket(val ctx:Context){
    saveDraft()
   }
  internal val runs=mutableStateMapOf<String,LiveRun>()
- internal val activeRun get()=runs[active.id]
- val activeBusy get()=activeRun!=null||collab.current?.running==true
+ internal val activeRun by derivedStateOf{runs[activeId]}
+ val activeBusy by derivedStateOf{activeRun!=null||collab.current?.running==true}
  val pending get()=activeRun?.pending
  val busy get()=runs.isNotEmpty()
  val busyLabel get()=if(runs.size==1)runs.values.first().label else bi("Активных задач · ${runs.size}","Active tasks · ${runs.size}")

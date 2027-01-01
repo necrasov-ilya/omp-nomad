@@ -57,7 +57,7 @@ internal val LocalAmbient=staticCompositionLocalOf<AmbientBinding?>{null}
  val activity=voice?.light()?:work
  val event by remember(vm){derivedStateOf{
   when(vm.tab){
-   Tabs.Chat->vm.active.id
+   Tabs.Chat->vm.activeId
    Tabs.Projects->vm.projectPage to vm.projects
    Tabs.Providers->vm.chosen to vm.accounts
    Tabs.Settings->listOf(vm.tactile,vm.showThinking,vm.showStats,vm.showSteps,vm.approval)

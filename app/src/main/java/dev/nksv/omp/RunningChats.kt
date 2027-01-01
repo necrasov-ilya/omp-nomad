@@ -21,11 +21,11 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 @Composable internal fun HeaderContext(vm:Pocket,modifier:Modifier){
- val usage=vm.active.lines.lastOrNull()?.usage
+ val usage=remember(vm){derivedStateOf{vm.active.lines.lastOrNull()?.usage}}.value
  val density=LocalDensity.current
  Box(modifier.padding(end=6.dp),contentAlignment=Alignment.CenterEnd){
   if(vm.activeRun==null&&usage==null)return@Box
-  var tip by remember(vm.active.id,vm.sheet,vm.busy){mutableStateOf(false)}
+  var tip by remember(vm.activeId,vm.sheet,vm.busy){mutableStateOf(false)}
   Box{
    ContextMeter(usage,Modifier.size(48.dp).pane(Surface2,24)){tip=!tip}
    if(tip){
@@ -82,7 +82,7 @@ import kotlinx.coroutines.delay
         Text(run.slot.toString(),fontFamily=Mono,color=if(run.pending!=null)Alarm else Sky,fontSize=16.sp)
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
          Text(chat.pretty,color=Ink,fontWeight=Medium,fontSize=15.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-         Text(run.label+if(run.id==vm.active.id)bi(" · Этот чат"," · This chat") else "",color=if(run.pending!=null)Alarm else Muted,fontSize=13.sp,lineHeight=18.sp)
+         Text(run.label+if(run.id==vm.activeId)bi(" · Этот чат"," · This chat") else "",color=if(run.pending!=null)Alarm else Muted,fontSize=13.sp,lineHeight=18.sp)
         }
         Glyph(R.drawable.ic_chevron_right,Quiet,16)
        }

@@ -134,7 +134,7 @@ internal val LocalHistoryOpen=compositionLocalOf{false}
  val lifecycle=LocalLifecycleOwner.current.lifecycle
  val scope=rememberCoroutineScope()
  val engine=remember{TinyAsr(vm.ctx)}
- val voice=remember(vm.active.id){
+ val voice=remember(vm.activeId){
   Dictation(vm,scope,{VoiceRecorder(vm.ctx)}){audio->
    val languages=TinyAsr.languages
    val language=vm.prefs.getString(LanguageKey,Locale.getDefault().language)

@@ -28,15 +28,16 @@ private enum class ActivityType{Agents,Plan}
  * composer. Expansion can change neither input position nor scroll range. */
 @Composable internal fun ActivityPills(vm:Pocket,modifier:Modifier){
  if(!vm.activeBusy||vm.draftExpanded||vm.filtering)return
- val row=vm.active.lines.lastOrNull()?:return
- val local=remember(row.steps){row.steps.flatMap{it.agents}.distinctBy{it.id}}
- val remote=if(vm.active.remote)vm.collab.current else null
+ val rowId=vm.lastLineId?:return
+ val steps by remember(vm){derivedStateOf{vm.active.lines.lastOrNull()?.steps.orEmpty()}}
+ val local=remember(steps){steps.flatMap{it.agents}.distinctBy{it.id}}
+ val remote=if(vm.activeRemote)vm.collab.current else null
  val agents=remote?.agents.orEmpty()
- val plan=remember(row.steps){row.steps.lastOrNull{it.name=="todo"&&it.phase=="done"}?.tasks().orEmpty()}
+ val plan=remember(steps){steps.lastOrNull{it.name=="todo"&&it.phase=="done"}?.tasks().orEmpty()}
  val tasks=remember(plan){plan.flatMap{it.tasks}.filter{it.status!="abandoned"}}
  val hasAgents=local.isNotEmpty()||agents.isNotEmpty()
  if(!hasAgents&&tasks.isEmpty())return
- key(vm.active.id,row.id){
+ key(vm.activeId,rowId){
   var expanded by remember{mutableStateOf<ActivityType?>(null)}
   var hub by remember{mutableStateOf(false)}
   if(hub&&remote!=null&&remote.pending==null)AgentHub(vm,remote){hub=false}

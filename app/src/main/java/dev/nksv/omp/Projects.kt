@@ -286,7 +286,7 @@ private fun Pocket.editProject(p:Project?){
 @Composable private fun ColumnScope.ProjectDetail(vm:Pocket,p:Project,dictate:()->Unit,addSources:()->Unit){
  var sources by rememberSaveable(p.id,vm.focusRequest){mutableStateOf(false)}
  val focus=LocalFocusManager.current
- val editing=vm.composingInProject&&vm.active.projectId==p.id
+ val editing=vm.composingInProject&&vm.activeProjectId==p.id
  if(!editing||!vm.draftExpanded){
   Head(p.name,onBack={focus.clearFocus();if(vm.leaveProject())vm.projectPage=null}){
    var menu by remember{mutableStateOf(false)}
@@ -296,7 +296,7 @@ private fun Pocket.editProject(p:Project?){
    }
   }
   TabsRow(listOf(bi("Чаты","Chats"),bi("Источники","Sources")),if(sources)1 else 0){focus.clearFocus();sources=it==1}
-  val composing=if(editing)vm.active.id else null
+  val composing=if(editing)vm.activeId else null
   val history=remember(vm.chats,p.id,composing){
    vm.chats.filter{it.projectId==p.id&&it.id!=composing}.sortedWith(compareByDescending<ThreadData>{it.pinned}.thenByDescending{it.time})
   }

@@ -47,7 +47,7 @@ private val LocalAddAnchor=staticCompositionLocalOf<AddAnchor>{error("No compose
 // moving the draft, changing the IME connection or animating the chat again.
 @Composable internal fun EffortHost(vm:Pocket,modifier:Modifier=Modifier,body:@Composable ()->Unit){
  val model=remember(vm.models,vm.chosen,vm.accounts){vm.current?.takeIf{it.source in vm.accounts}}
- val picker=remember(vm.active.id,model,vm.activeBusy,vm.sheet,vm.tab,vm.panel,vm.projectPage){EffortPicker(model)}
+ val picker=remember(vm.activeId,model,vm.activeBusy,vm.sheet,vm.tab,vm.panel,vm.projectPage){EffortPicker(model)}
  val add=remember{AddAnchor()}
  val adding=vm.sheet==PocketSheet.Add
  val models=LocalKeyboardModels.current
@@ -95,7 +95,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  val action=draft.action?:return
  val motion=LocalLook.current.motion
  val ground=Ground
- val id=vm.active.id
+ val id=vm.activeId
  LaunchedEffect(draft,action,motion){
   val open=action==DraftAction.Open
   val full=motion==Motion.FULL
@@ -103,7 +103,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
   if(sending)draft.visible.snapTo(0f)
   else if(open!=vm.draftExpanded){
    if(motion!=Motion.OFF)draft.visible.animateTo(0f,tween(if(!full)65 else if(open)130 else 98,easing=FastOutLinearInEasing))
-   if(vm.active.id!=id||draft.action!=action)return@LaunchedEffect
+   if(vm.activeId!=id||draft.action!=action)return@LaunchedEffect
    vm.draftExpanded=open
   }
   val duration=when{!full->95;sending->145;open->195;else->170}
@@ -131,7 +131,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  val picker=LocalEffortPicker.current
  if(picker==null){EffortHost(vm){ChatLayout(vm,body)};return}
  val delivery=remember(picker){SendPicker()}
- val draft=remember(vm.active.id){DraftTransition()}
+ val draft=remember(vm.activeId){DraftTransition()}
  val back=if(delivery.menu!=null)effortBack(delivery::clear) else Modifier
  Box(Modifier.fillMaxSize().onGloballyPositioned{delivery.origin=it.positionInWindow()}.then(back),contentAlignment=Alignment.BottomCenter){
   CompositionLocalProvider(LocalSendPicker provides delivery,LocalDraftTransition provides draft){
@@ -168,7 +168,7 @@ private val LocalDraftTransition=staticCompositionLocalOf<DraftTransition>{error
  val (voice,begin)=rememberDictation(vm,dictate)
  // The constraints subcomposition captures both the draft and the send state.
  // Replace them together when a saved conversation arrives after the first frame.
- key(vm.active.id){ComposerBody(vm,voice,begin,compact,project)}
+ key(vm.activeId){ComposerBody(vm,voice,begin,compact,project)}
 }
 
 @Composable internal fun ComposerBody(vm:Pocket,voice:Dictation,begin:()->Unit,compact:Boolean=false,project:Boolean=false){

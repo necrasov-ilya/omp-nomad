@@ -31,7 +31,7 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
  var showInChat by mutableStateOf(prefs.getBoolean("collab.chat",true))
   private set
  fun toggle(){showInChat=!showInChat;prefs.edit().putBoolean("collab.chat",showInChat).apply()}
- val current get()=sessions[vm.active.id]
+ val current get()=sessions[vm.activeId]
  val all get()=sessions.values.sortedByDescending{it.chat.time}
  init{
   (saved+histories).forEach{id->
