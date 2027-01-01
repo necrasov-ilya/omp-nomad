@@ -16,52 +16,165 @@ private val guestClient by lazy{
   .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 }
 
-internal class CollabSessions(private val vm:Pocket){
+internal class CollabSessions(private val vm:Pocket,private val archive:CollabArchive){
+ constructor(vm:Pocket):this(vm,CollabArchive(java.io.File(vm.ctx.noBackupFilesDir,"collab"),vm.vault::seal,vm.vault::open))
  private val prefs=vm.prefs
  private val sessions=mutableStateMapOf<String,CollabSession>()
- private val saved=prefs.getStringSet("collab.ids",null).orEmpty().filter{
-  it.matches(Regex("collab-[a-f0-9-]{36}"))&&vm.vault.has(it)
- }.toMutableSet()
+ private fun ids(key:String)=prefs.getStringSet(key,null).orEmpty().filter{remoteChatId.matches(it)}.toMutableSet()
+ private val saved=ids("collab.ids").apply{removeAll{!vm.vault.has(it)}}
+ private val histories=ids("collab.history")
  private val io=Dispatchers.IO.limitedParallelism(1)
+ private val queued=mutableMapOf<String,Job>()
+ private val forgotten=mutableSetOf<String>()
  var showInChat by mutableStateOf(prefs.getBoolean("collab.chat",true))
   private set
  fun toggle(){showInChat=!showInChat;prefs.edit().putBoolean("collab.chat",showInChat).apply()}
  val current get()=sessions[vm.active.id]
  val all get()=sessions.values.sortedByDescending{it.chat.time}
  init{
-  saved.forEach{id->
-   sessions[id]=CollabSession(vm,ThreadData(id=id,title=prefs.getString("$id.alias",null)?:"OMP Collab",
-    pinned=prefs.getBoolean("$id.pin",false),time=prefs.getLong("$id.time",0)))
+  (saved+histories).forEach{id->
+   val s=CollabSession(vm,ThreadData(id=id,title=prefs.getString("$id.alias",null)?:"OMP Collab",
+    pinned=prefs.getBoolean("$id.pin",false),time=prefs.getLong("$id.time",0)),hub=this)
+   sessions[id]=s
+   s.history=id in histories
+   s.savedLink=id in saved
+   if(!s.savedLink)s.phase=RemotePhase.Ended
+   s.admitted=true
+   s.readHistory=s.history
+   s.restore=vm.scope.launch{
+    val info=withContext(io){runCatching{archive.header(id)}.getOrNull()}?:return@launch
+    if(sessions[id]!==s||s.phase==RemotePhase.Live)return@launch
+    s.restoreHeader(info)
+    if(info.computer in forgotten)unlink(s)
+   }
   }
  }
- fun savedChats()=all.map{it.chat}
- fun create(raw:String,factory:WebSocket.Factory=guestClient):CollabSession?{
+ fun savedChats()=all.filter{it.admitted}.map{it.chat}
+ fun create(raw:String,factory:WebSocket.Factory=guestClient,expectedSession:String?=null):CollabSession?{
   val parsed=CollabLink.parse(raw)?:return null
-  val session=CollabSession(vm,ThreadData(id="collab-"+uuid(),title="OMP Collab"),factory)
+  val session=CollabSession(vm,ThreadData(id="collab-"+uuid(),title="OMP Collab"),factory,this,expectedSession)
   sessions[session.chat.id]=session
   session.connect(parsed)
   return session
  }
+ // Reuse a local identity only after an explicit reconnect and a matching
+ // OMP session header. Room ids, device names, cwd and titles are not identities.
+ fun finishJoin(session:CollabSession,raw:String,persist:Boolean,history:Boolean,replaces:String?,computer:String?):CollabSession{
+  val temporary=session.chat.id
+  if(sessions[temporary]!==session||session.phase!=RemotePhase.Live||session.admitted)return session
+  val old=replaces?.let{sessions[it]}?.takeIf{it!==session&&it.admitted&&it.sessionId!=null&&it.sessionId==session.sessionId}
+  if(old!=null){
+   val id=old.chat.id
+   old.disconnect()
+   queued.remove(id)?.cancel()
+   sessions.remove(temporary)
+   sessions[id]=session
+   vm.chats=vm.chats.filterNot{it.id==temporary}
+   session.takeIdentity(old)
+  }
+  val id=session.chat.id
+  session.computer=computer
+  session.history=history
+  session.admitted=true
+  if(history)histories.add(id) else histories.remove(id)
+  index()
+  if(persist)remember(session,raw) else dropLink(session)
+  if(!history)vm.scope.launch(io){if(persist)archive.deleteRows(id) else archive.delete(id)}
+  session.publish(session.chat)
+  checkpoint(session,true)
+  return session
+ }
+ private fun index(){
+  prefs.edit().putStringSet("collab.ids",saved.toSet()).putStringSet("collab.history",histories.toSet()).apply()
+ }
  fun remember(session:CollabSession,raw:String){
   val id=session.chat.id
+  session.admitted=true
+  session.savedLink=true
   vm.scope.launch{
    val ok=withContext(io){runCatching{vm.vault.write(id,raw)}.isSuccess}
-   if(sessions[id]!==session)return@launch
-   if(!ok){vm.toast(bi("Не удалось сохранить ссылку","Could not save this link"));return@launch}
-   saved.add(id)
-   prefs.edit().putStringSet("collab.ids",saved.toSet()).putLong("$id.time",session.chat.time).apply()
+   if(sessions[id]!==session||!session.savedLink)return@launch
+   if(!ok){session.savedLink=false;vm.toast(bi("Не удалось сохранить ссылку","Could not save this link"));return@launch}
+   saved.add(id);index()
+   prefs.edit().putLong("$id.time",session.chat.time).apply()
   }
  }
+ private fun dropLink(s:CollabSession){
+  val id=s.chat.id
+  s.savedLink=false
+  if(saved.remove(id))index()
+  vm.scope.launch(io){runCatching{vm.vault.write(id,"")}}
+ }
+ // Stream updates coalesce into one pending snapshot, including the latest
+ // state when the timer fires. A final checkpoint skips the delay.
+ internal fun checkpoint(s:CollabSession,now:Boolean=false){
+  val id=s.chat.id
+  if(!s.admitted||sessions[id]!==s||!s.history&&!s.savedLink)return
+  if(!now&&id in queued)return
+  if(now)queued.remove(id)?.cancel()
+  fun save(){
+   val info=RemoteHeader(if(s.history)s.chat.title else "",if(s.history)s.model else "",s.lastContact,s.sessionId,s.computer)
+   val rows=if(s.history&&!s.readHistory)s.chat.lines else null
+   vm.scope.launch{
+    val ok=withContext(io){runCatching{
+     if(rows!=null)archive.writeRows(id,rows)
+     archive.writeHeader(id,info)
+    }.isSuccess}
+    if(!ok&&sessions[id]===s&&!s.cacheError){
+     s.cacheError=true
+     vm.toast(bi("Не удалось сохранить историю Collab","Could not save Collab history"))
+    }
+   }
+  }
+  if(now)save() else queued[id]=vm.scope.launch{
+   delay(2500)
+   queued.remove(id)
+   if(sessions[id]===s)save()
+  }
+ }
+ fun flushHistory(){queued.keys.toList().forEach{id->sessions[id]?.let{checkpoint(it,true)}}}
  fun ensure(id:String){
   val s=sessions[id]?:return
-  if(s.phase!=RemotePhase.Offline)return
-  if(s.reconnect())return
-  s.phase=RemotePhase.Joining
+  val resume=s.phase==RemotePhase.Offline
+  if(resume&&s.reconnect())return
+  if(!resume&&!s.readHistory||s.loading)return
+  s.loading=true
+  if(resume)s.phase=RemotePhase.Joining
   vm.scope.launch{
-   val link=withContext(io){runCatching{CollabLink.parse(vm.vault.read(id))}.getOrNull()}
-   if(sessions[id]!==s||s.phase!=RemotePhase.Joining)return@launch
-   if(link==null)s.fail(bi("Добавьте ссылку заново","Add the link again")) else s.connect(link)
+   try{
+    s.restore?.join()
+    if(sessions[id]!==s)return@launch
+    if(s.readHistory){
+     val rows=withContext(io){runCatching{archive.rows(id)}.getOrNull()}
+     if(sessions[id]!==s)return@launch
+     if(s.readHistory){
+      if(rows==null)vm.toast(bi("Не удалось открыть историю Collab","Could not open Collab history"))
+      else{
+       s.readHistory=false
+       s.publish(s.chat.copy(lines=rows,running=false))
+      }
+     }
+    }
+    if(!resume||s.phase!=RemotePhase.Joining)return@launch
+    val link=withContext(io){runCatching{CollabLink.parse(vm.vault.read(id))}.getOrNull()}
+    if(sessions[id]!==s||s.phase!=RemotePhase.Joining)return@launch
+    if(link==null)s.fail(bi("Добавьте ссылку заново","Add the link again")) else s.connect(link)
+   }finally{s.loading=false}
   }
+ }
+ internal fun archived(s:CollabSession){
+  if(sessions[s.chat.id]!==s||!s.admitted)return
+  queued.remove(s.chat.id)?.cancel()
+  dropLink(s)
+  if(s.history)checkpoint(s,true) else vm.scope.launch(io){archive.delete(s.chat.id)}
+ }
+ private fun unlink(s:CollabSession){
+  s.computer=null
+  s.archive()
+ }
+ fun forgetComputer(computer:String){
+  forgotten+=computer
+  sessions.values.filter{it.computer==computer}.forEach(::unlink)
  }
  fun renameOrPin(chat:ThreadData){
   val session=sessions[chat.id]?:return
@@ -71,11 +184,13 @@ internal class CollabSessions(private val vm:Pocket){
   session.publish(session.chat.copy(title=chat.title,pinned=chat.pinned))
  }
  fun forget(id:String){
+  if(!remoteChatId.matches(id))return
   sessions.remove(id)?.disconnect()
-  saved.remove(id)
-  prefs.edit().putStringSet("collab.ids",saved.toSet()).remove("$id.alias").remove("$id.pin")
-   .remove("$id.time").remove("draft.$id").remove("draftFiles.$id").apply()
+  queued.remove(id)?.cancel()
+  saved.remove(id);histories.remove(id);index()
+  prefs.edit().remove("$id.alias").remove("$id.pin").remove("$id.time").remove("draft.$id").remove("draftFiles.$id").apply()
   vm.scope.launch(io){
+   archive.delete(id)
    runCatching{vm.vault.write(id,"")}.onFailure{
     vm.scope.launch{vm.toast(bi("Не удалось удалить ключ","Could not delete the key"))}
    }
@@ -153,7 +268,20 @@ private class Receiver:WebSocketListener(){
 }
 
 internal class CollabSession(private val vm:Pocket,initial:ThreadData,
- private val socketFactory:WebSocket.Factory=guestClient){
+ private val socketFactory:WebSocket.Factory=guestClient,
+ private val hub:CollabSessions=vm.collab,private var expectedSession:String?=null){
+ var sessionId by mutableStateOf<String?>(null);private set
+ var computer by mutableStateOf<String?>(null)
+ var lastContact by mutableLongStateOf(initial.time);private set
+ var history by mutableStateOf(false)
+ var savedLink by mutableStateOf(false)
+ internal var admitted=false
+ internal var loading=false
+ internal var readHistory=false
+ internal var cacheError=false
+ internal var restore:Job?=null
+ val hasLink get()=savedLink||link!=null
+ val archived get()=phase==RemotePhase.Ended&&!hasLink
  var chat by mutableStateOf(initial);private set
  var phase by mutableStateOf(RemotePhase.Offline)
  private var access by mutableStateOf(false)
@@ -166,7 +294,7 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
  var submitting by mutableStateOf(false)
  var generation=0L;private set
  private var attempt:Job?=null
- private var link:CollabLink?=null
+ private var link by mutableStateOf<CollabLink?>(null)
  private var socket:WebSocket?=null
  private val guestName="Bivak "+uuid().take(8)
  private val outgoing=mutableStateListOf<UnconfirmedPrompt>()
@@ -183,11 +311,36 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
  fun publish(next:ThreadData){
   chat=next
   if(vm.active.id==chat.id)vm.active=chat
-  // The host owns history. Keep a stable pointer in the drawer; don't write
-  // remote paths, credentials, requests or live transcripts to the local archive.
+  if(!admitted&&vm.active.id!=chat.id)return
   val i=vm.chats.indexOfFirst{it.id==chat.id}
   if(i<0)vm.chats=listOf(chat)+vm.chats
   else vm.chats=vm.chats.toMutableList().apply{set(i,chat)}
+ }
+ internal fun restoreHeader(info:RemoteHeader){
+  sessionId=info.sessionId
+  lastContact=info.time
+  computer=info.computer
+  if(computer!=null)expectedSession=info.sessionId
+  model=info.model
+  val title=vm.prefs.getString("${chat.id}.alias",null)?:info.title.ifBlank{chat.title}
+  publish(chat.copy(title=title,time=info.time))
+ }
+ internal fun takeIdentity(previous:CollabSession){
+  val id=previous.chat.id
+  val title=vm.prefs.getString("$id.alias",null)?:chat.title
+  chat=chat.copy(id=id,title=title,pinned=previous.chat.pinned)
+  previous.outgoing.forEach{item->
+   outgoing+=UnconfirmedPrompt(item.text,item.files,-1L).apply{uncertain=true}
+  }
+  previous.outgoing.clear()
+ }
+ fun archive(){
+  disconnect()
+  link=null
+  phase=RemotePhase.Ended
+  notice=""
+  if(chat.running)publish(chat.copy(running=false))
+  hub.archived(this)
  }
  fun disconnect(){
   markUncertain()
@@ -226,7 +379,12 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
       }
       if(generation!=epoch)return@launch
       val t=frame.optString("t")
-      if(t=="bye")throw Terminal(frame.optString("reason").take(260))
+      if(t=="bye"){
+       archive()
+       return@launch
+      }
+      if(t=="welcome"&&expectedSession!=null&&replica.sessionId!=expectedSession)
+       throw Terminal(bi("Компьютер открыл другой диалог","The computer opened a different chat"))
       if(t=="entry"&&phase==RemotePhase.Live)confirm(frame.optJSONObject("entry"))
       if(t=="error"){
        markUncertain()
@@ -241,13 +399,17 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
       }
       tries=0
       access=replica.writable
+      sessionId=replica.sessionId
+      lastContact=System.currentTimeMillis()
+      readHistory=false
       phase=RemotePhase.Live
       notice=replica.notice
       model=replica.model
       agents=replica.agents
       pending=replica.pending?.takeUnless{it.optInt("reqId")==responded}
       val title=vm.prefs.getString("${chat.id}.alias",null)?:replica.title.ifBlank{chat.title}
-      publish(chat.copy(title=title,lines=replica.rows(),running=replica.running))
+      publish(chat.copy(title=title,lines=replica.rows(),running=replica.running,time=lastContact))
+      if(t=="welcome"||t=="snapshot-chunk"||t=="entry"||t=="event"||t=="state")hub.checkpoint(this@CollabSession)
      }
     }catch(end:Terminal){fail(end.explanation);return@launch}
     catch(c:CancellationException){throw c}

@@ -149,6 +149,11 @@ internal fun PocketRuntime.inventory(projects:List<Project>,chats:List<ThreadDat
   }
  }
  val history=mutableMapOf<String,Long>()
+ File(ctx.noBackupFilesDir,"collab").regularFiles{file,n,_->
+  val id=file.name.substringBefore('.')
+  history[id]=(history[id]?:0L)+n
+  add(StorageGroup.Chats,n)
+ }
  File(ctx.filesDir,"messages").regularFiles{file,n,_->
   val id=file.name.substringBefore('.')
   history[id]=(history[id]?:0L)+n

@@ -88,6 +88,7 @@ internal class CollabReplica(private val canWrite:Boolean){
  private val dialogs=linkedMapOf<Int,JSONObject>()
  private var snapshotBytes=0L
  var live=false;private set
+ var sessionId:String?=null;private set
  var running=false;private set
  var writable=false;private set
  var title="";private set
@@ -119,7 +120,9 @@ internal class CollabReplica(private val canWrite:Boolean){
    rows.clear();changed=true;partial=null;early.clear();toolOwners.clear();tools.clear()
    details.clear();dialogs.clear();notice=""
    writable=canWrite&&!f.optBoolean("readOnly")
-   header=f.getJSONObject("header").optString("title").take(80)
+   val info=f.getJSONObject("header")
+   sessionId=(info.opt("id") as? String)?.takeIf{it.isNotBlank()&&it.length<=256&&it.none(Char::isISOControl)}
+   header=info.optString("title").take(80)
    updateState(f.getJSONObject("state"))
    updateAgents(f)
    live=expected==0

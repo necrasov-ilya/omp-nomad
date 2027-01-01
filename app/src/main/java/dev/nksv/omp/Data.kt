@@ -145,23 +145,34 @@ class Vault(ctx:Context){
       .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
   }.generateKey()
  }
+ @Synchronized internal fun seal(id:String,plain:ByteArray)=vaultSeal(key(),id,plain)
+ @Synchronized internal fun open(id:String,raw:ByteArray)=vaultOpen(key(),id,raw)
  @Synchronized fun write(id:String,secret:String){
   if(secret.isBlank()){check(sp.edit().remove(id).commit());return}
-  val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-  cipher.init(Cipher.ENCRYPT_MODE,key())
-  cipher.updateAAD(id.toByteArray())
-  val payload=cipher.iv+cipher.doFinal(secret.toByteArray())
+  val payload=seal(id,secret.toByteArray())
   check(sp.edit().putString(id,Base64.encodeToString(payload,Base64.NO_WRAP)).commit())
  }
  @Synchronized fun read(id:String):String{
   val blob=sp.getString(id,null)?:return ""
-  val raw=Base64.decode(blob,Base64.NO_WRAP)
-  val cipher=Cipher.getInstance("AES/GCM/NoPadding")
-  cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,raw,0,12))
-  cipher.updateAAD(id.toByteArray())
-  return String(cipher.doFinal(raw,12,raw.size-12),Charsets.UTF_8)
+  return String(open(id,Base64.decode(blob,Base64.NO_WRAP)),Charsets.UTF_8)
  }
  fun has(id:String)=sp.contains(id)
+}
+
+internal fun vaultSeal(key:SecretKey,id:String,plain:ByteArray):ByteArray{
+ val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+ cipher.init(Cipher.ENCRYPT_MODE,key)
+ check(cipher.iv.size==12)
+ cipher.updateAAD(id.toByteArray())
+ return cipher.iv+cipher.doFinal(plain)
+}
+
+internal fun vaultOpen(key:SecretKey,id:String,raw:ByteArray):ByteArray{
+ require(raw.size>=28)
+ val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+ cipher.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,raw,0,12))
+ cipher.updateAAD(id.toByteArray())
+ return cipher.doFinal(raw,12,raw.size-12)
 }
 
 data class PlanTask(val text:String,val status:String)
