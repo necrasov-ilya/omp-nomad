@@ -256,7 +256,7 @@ class Pocket(val ctx:Context){
   if(setupJob?.isActive==true||busy||engine.updates.busy||engine.packagesBusy||oauth.busy)return
   if(force)runtime.drop()
   prefs.edit().remove("runtime.postponed").apply()
-  setup=Setup(bi("Подготовка среды","Preparing environment"))
+  setup=Setup(step=UiText("Подготовка среды","Preparing environment"))
   setupJob=scope.launch{
    var part=InstallPart.Environment
    try{
@@ -268,7 +268,7 @@ class Pocket(val ctx:Context){
     }
    }catch(e:CancellationException){throw e}
    catch(e:Exception){
-    setup=Setup(bi("Установка приостановлена","Installation paused"),error=installError(e,part),part=part)
+    setup=Setup(issue=installMessage(e,part),part=part)
    }
   }
  }

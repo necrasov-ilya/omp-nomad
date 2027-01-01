@@ -24,21 +24,23 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
  internal var version by mutableStateOf<String?>(null);private set
  internal var offer by mutableStateOf<OmpRelease?>(null);private set
  internal var percent by mutableIntStateOf(-1);private set
- internal var message by mutableStateOf("");private set
- internal var error by mutableStateOf("");private set
+ private var notice by mutableStateOf<UiText?>(null)
+ private var issue by mutableStateOf<UiText?>(null)
+ internal val message get()=notice?.text.orEmpty()
+ internal val error get()=issue?.text.orEmpty()
 
  internal fun reset(installed:String){
   version=installed
   offer=null
-  message=""
-  error=""
+  notice=null
+  issue=null
  }
 
  internal fun start(vm:Pocket,release:OmpRelease?=null){
   if(busy || vm.busy || vm.engine.packagesBusy || vm.oauth.busy || !vm.setup.ready || (release!=null && release!==offer))return
   busy=true
-  error=""
-  message=""
+  issue=null
+  notice=null
   if(release==null)offer=null
   percent=if(release==null)-1 else 0
   vm.scope.launch{
@@ -47,20 +49,20 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
      val latest=withContext(Dispatchers.IO){OmpRelease.latest(vm.engine.arch)}
      val current=vm.engine.ompVersion
      if(latest.newerThan(current))offer=latest
-     else message=bi("Для OMP $current нет обновлений.","OMP $current is up to date.")
+     else notice=UiText("Для OMP $current нет обновлений.","OMP $current is up to date.")
     }else{
      vm.runtime.drop()
      withContext(Dispatchers.IO){install(release){percent=it}}
      reset(release.version)
-     message=bi("OMP обновлён до версии $version.","OMP updated to $version.")
+     notice=UiText("OMP обновлён до версии $version.","OMP updated to $version.")
     }
    }catch(e:CancellationException){throw e}
-   catch(e:IllegalStateException){error=e.message?:bi("Не удалось проверить сборку OMP.","Could not verify this OMP build.")}
-   catch(_:JSONException){error=bi("Не удалось прочитать данные релиза. Повторите проверку позже.","Could not read release information. Check again later.")}
-   catch(_:URISyntaxException){error=bi("GitHub вернул некорректный адрес загрузки.","GitHub returned an invalid URL.")}
-   catch(_:SSLException){error=bi("Не удалось установить защищённое соединение с GitHub.","Could not establish a secure connection to GitHub.")}
-   catch(_:SocketTimeoutException){error=bi("GitHub не ответил вовремя. Повторите попытку.","GitHub timed out. Try again.")}
-   catch(_:IOException){error=if(release==null)bi("Не удалось связаться с GitHub. Проверьте подключение.","Could not reach GitHub. Check your connection.") else bi("Не удалось установить OMP. Проверьте подключение и свободное место.","Could not install OMP. Check your connection and free space.")}
+   catch(e:IllegalStateException){issue=installMessage(e,InstallPart.Omp)}
+   catch(_:JSONException){issue=UiText("Не удалось прочитать данные релиза. Повторите проверку позже.","Could not read release information. Check again later.")}
+   catch(_:URISyntaxException){issue=UiText("GitHub вернул некорректный адрес загрузки.","GitHub returned an invalid URL.")}
+   catch(_:SSLException){issue=UiText("Не удалось установить защищённое соединение с GitHub.","Could not establish a secure connection to GitHub.")}
+   catch(_:SocketTimeoutException){issue=UiText("GitHub не ответил вовремя. Повторите попытку.","GitHub timed out. Try again.")}
+   catch(_:IOException){issue=if(release==null)UiText("Не удалось связаться с GitHub. Проверьте подключение.","Could not reach GitHub. Check your connection.") else UiText("Не удалось установить OMP. Проверьте подключение и свободное место.","Could not install OMP. Check your connection and free space.")}
    finally{busy=false}
   }
  }

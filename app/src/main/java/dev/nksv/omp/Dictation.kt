@@ -92,7 +92,7 @@ internal class Dictation(private val vm:Pocket,private val scope:CoroutineScope,
    }catch(e:CancellationException){throw e}
    catch(e:Exception){
     if(isActive&&job===session&&owner==vm.active.id)vm.toast(when{
-     e is TinyAsrError->vm.ctx.getString(e.messageId,e.status)
+     e is TinyAsrError->Language.localized(vm.ctx).getString(e.messageId,e.status)
      phase==VoicePhase.Recording->Language.localized(vm.ctx).getString(R.string.voice_unavailable)
      else->Language.localized(vm.ctx).getString(R.string.voice_failed)
     })

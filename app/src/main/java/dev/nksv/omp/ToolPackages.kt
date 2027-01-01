@@ -36,13 +36,13 @@ internal fun Pocket.changeTools(selection:Set<ToolSet>,add:Boolean){
  val changes=if(add)selection-engine.installedTools else selection.intersect(engine.installedTools)
  if(changes.isEmpty())return
  runtime.drop()
- engine.packageError=""
+ engine.packageIssue=null
  engine.packagesBusy=true
  scope.launch{
   try{
    withContext(Dispatchers.IO){engine.modifyTools(changes,add)}
   }catch(e:CancellationException){throw e}
-  catch(e:Exception){engine.packageError=installError(e,InstallPart.Packages)}
+  catch(e:Exception){engine.packageIssue=installMessage(e,InstallPart.Packages)}
   finally{engine.packagesBusy=false}
  }
 }

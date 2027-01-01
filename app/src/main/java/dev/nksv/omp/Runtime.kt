@@ -19,8 +19,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 
-data class Setup(val label:String="",val percent:Int=0,val error:String="",val ready:Boolean=false,val part:InstallPart=InstallPart.Environment){
- val active get()=label.isNotBlank()&&!ready&&error.isBlank()
+data class Setup(
+ private val name:String="",val percent:Int=0,val issue:UiText?=null,val ready:Boolean=false,
+ val part:InstallPart=InstallPart.Environment,val bytesDone:Long=0,val bytesTotal:Long=0,val bytesPerSecond:Long=0,
+ val step:UiText?=null
+){
+ val error get()=issue?.text.orEmpty()
+ val label get()=when{
+  issue!=null->bi("Установка приостановлена","Installation paused")
+  ready->bi("Готово","Ready")
+  step!=null->step.text
+  part==InstallPart.Omp&&percent>=86->bi("Проверка OMP","Checking OMP")
+  else->name
+ }
+ val active get()=!ready&&issue==null&&(step!=null||name.isNotBlank())
 }
 
 fun erase(dir:File){
@@ -37,7 +49,8 @@ class PocketRuntime(val ctx:Context){
  internal val toolCaches=File(ctx.noBackupFilesDir,"tools-cache")
  internal var packagesBusy by mutableStateOf(false)
  internal var installedTools by mutableStateOf<Set<ToolSet>>(emptySet())
- internal var packageError by mutableStateOf("")
+ internal var packageIssue by mutableStateOf<UiText?>(null)
+ internal val packageError get()=packageIssue?.text.orEmpty()
  internal fun canResume()=installed()||File(parent,"previous/.installed").isFile||File(parent,"installing").isFile
  private fun bumpRevision(){File(parent,"revision").writeText(uuid())}
  private val temp=File(ctx.cacheDir,"proot").apply{mkdirs()}
@@ -69,7 +82,7 @@ class PocketRuntime(val ctx:Context){
    updates.reset(OmpBinary(root).recover())
    installedTools=installedToolsIn(root)
    File(parent,"installing").delete()
-   show(Setup(bi("Готово","Ready"),100,ready=true))
+   show(Setup(percent=100,ready=true))
    return
   }
   File(parent,"installing").writeText(version)
@@ -77,17 +90,17 @@ class PocketRuntime(val ctx:Context){
   check(stage.mkdirs()){bi("Не удалось подготовить каталог Linux","Could not prepare the Linux folder")}
   try {
    downloadBase(stage,show){
-    apk(stage,basePackages,true){label,progress->show(Setup(label,5+progress,part=InstallPart.Packages))}
+    apk(stage,basePackages,true){label,progress->show(Setup(step=label,percent=5+progress,part=InstallPart.Packages))}
     File(stage,".base-packages").writeText(packageSizes(stage).keys.joinToString("\n"))
    }
-   packageError=""
+   packageIssue=null
    val extras=toolProfile(ctx.getSharedPreferences("prefs",Context.MODE_PRIVATE).getString("tool.profile",null).orEmpty())
    if(extras.isNotEmpty()){
-    show(Setup(bi("Дополнительные пакеты","Optional packages"),94,part=InstallPart.Packages))
-    try{apk(stage,extras.flatMap{it.names},true){label,progress->show(Setup(label,94+progress/2,part=InstallPart.Packages))}}
-    catch(e:Exception){packageError=installError(e,InstallPart.Packages)}
+    show(Setup(step=UiText("Дополнительные пакеты","Optional packages"),percent=94,part=InstallPart.Packages))
+    try{apk(stage,extras.flatMap{it.names},true){label,progress->show(Setup(step=label,percent=94+progress/2,part=InstallPart.Packages))}}
+    catch(e:Exception){packageIssue=installMessage(e,InstallPart.Packages)}
    }
-   show(Setup(bi("Проверка OMP и Git","Checking OMP and Git"),97,part=InstallPart.Check))
+   show(Setup(step=UiText("Проверка OMP и Git","Checking OMP and Git"),percent=97,part=InstallPart.Check))
    writeDNS(stage)
    val proc=launch(stage,user,listOf("/bin/sh","-ec","printf 'ok' > /tmp/health && test -r /tmp/health && git --version && omp --version"),emptyMap(),true)
    val log=StringBuffer()
@@ -106,10 +119,10 @@ class PocketRuntime(val ctx:Context){
    erase(downloads)
    erase(old)
    parent.listFiles()?.filter{it.name.startsWith("linux-")&&it.name!=root.name}?.forEach(::erase)
-   show(Setup(bi("Готово","Ready"),100,ready=true))
+   show(Setup(percent=100,ready=true))
   } catch(e:Exception){erase(stage);throw e}
  }
- private fun apk(where:File,names:List<String>,add:Boolean,show:(String,Int)->Unit={_,_->}){
+ private fun apk(where:File,names:List<String>,add:Boolean,show:(UiText,Int)->Unit={_,_->}){
   pkgScratch{scratch->
    val home=File(scratch,"home").also{check(it.mkdir())}
    val args=listOf("/usr/bin/env","-u","LD_LIBRARY_PATH","-u","PROOT_LOADER","-u","PROOT_TMP_DIR",

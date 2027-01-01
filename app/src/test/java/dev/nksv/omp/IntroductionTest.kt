@@ -115,8 +115,9 @@ class IntroductionTest {
   check(Introduction(vm.prefs).transcript==stored.transcript)
  }
  @Test fun setupFailureOffersRetryAndAnExitWithoutExposingDiagnostics(){
-  val message=installError(UnknownHostException("github.com no address"),InstallPart.Omp)
-  ready(Setup("Failed",error=message))
+  val issue=installMessage(UnknownHostException("github.com no address"),InstallPart.Omp)
+  val message=issue.text
+  ready(Setup(issue=issue,part=InstallPart.Omp))
   vm.intro.move(Stage.Voice,"✓  На телефоне")
   start()
   ui.onNodeWithText("github.com",substring=true).assertDoesNotExist()
@@ -178,6 +179,20 @@ class IntroductionTest {
   }
   ui.runOnIdle{check(!Language.english);vm.sheet=PocketSheet.None}
   ui.onNodeWithText("Хранилище").assertIsDisplayed()
+ }
+ @Test fun changingLanguageRetranslatesAnExistingFailure(){
+  vm.intro.move(Stage.Finished)
+  vm.tab=Tabs.Settings
+  val issue=installMessage(java.io.EOFException(),InstallPart.Omp)
+  ready(Setup(issue=issue,part=InstallPart.Omp))
+  check(vm.setup.error==issue.ru)
+  start()
+  ui.onNodeWithText("Язык").performClick()
+  ui.onNodeWithText("English").performClick()
+  ui.runOnIdle{check(vm.setup.error==issue.en);vm.sheet=PocketSheet.Runtime}
+  ui.onNodeWithText(issue.en).assertIsDisplayed()
+  save("RuntimeEN",dialog=true)
+  ui.onNodeWithText(issue.ru).assertDoesNotExist()
  }
  @Test fun storageAndCollabAreAccessibleWithoutInstallingAlpine(){
   vm.intro.move(Stage.Finished)

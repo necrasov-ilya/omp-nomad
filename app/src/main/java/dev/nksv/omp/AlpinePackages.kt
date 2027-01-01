@@ -152,7 +152,7 @@ internal fun transactionPlan(log:String):List<AlpineFile>{
 }
 
 internal fun installPackages(root:File,scratch:File,arch:GuestArch,names:List<String>,add:Boolean,
- show:(String,Int)->Unit,download:((AlpineFile)->Unit)?=null,apk:(List<String>)->String){
+ show:(UiText,Int)->Unit,download:((AlpineFile)->Unit)?=null,apk:(List<String>)->String){
  val repos=File(scratch,"repositories")
  if(!add){
   // Removal needs no repository, not even a cached index.
@@ -162,7 +162,7 @@ internal fun installPackages(root:File,scratch:File,arch:GuestArch,names:List<St
  }
  repos.writeText(channels.joinToString("\n",postfix="\n"){"v2 /work/$it"})
  val fetch=download?:AlpineMirror(scratch,arch)::download
- show(bi("Загружаю списки пакетов Alpine","Downloading Alpine package lists"),0)
+ show(UiText("Загружаю списки пакетов Alpine","Downloading Alpine package lists"),0)
  channels.forEach{fetch(AlpineFile(INDEX,it))}
  val command=listOf("add")+names
  val plan=try{
@@ -180,9 +180,9 @@ internal fun installPackages(root:File,scratch:File,arch:GuestArch,names:List<St
   tasks.forEachIndexed{i,task->
    task.await()
    val count="${i+1}/$total"
-   show(bi("Пакеты Alpine · $count","Alpine packages · $count"),1+3*i/total)
+   show(UiText("Пакеты Alpine · $count","Alpine packages · $count"),1+3*i/total)
   }
  }
- show(bi("Устанавливаю пакеты Alpine","Installing Alpine packages"),4)
+ show(UiText("Устанавливаю пакеты Alpine","Installing Alpine packages"),4)
  apk(command)
 }
