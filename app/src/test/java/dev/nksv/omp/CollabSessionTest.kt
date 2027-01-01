@@ -86,8 +86,11 @@ class CollabSessionTest{
   val session=vm.collab.create(url,relay)!!
   try{
    relay.welcome();drain{session.writable}
-   val original=vm.active.id
-   vm.prefs.edit().putString("draft."+session.chat.id,"unrelated").apply()
+   val source=vm.active
+   val original=source.id
+   vm.open(session.chat)
+   vm.updateDraft("unrelated")
+   vm.open(source)
    val epoch=session.generation
    vm.updateDraft("local")
    check(!vm.collab.forward(original,"outdated",session,epoch))
@@ -135,6 +138,34 @@ class CollabSessionTest{
    check(saved.text=="uncertain")
    session.dismiss(saved)
    check(session.recoverable==null&&vm.draft.isEmpty()&&relay.frames.size==3)
+  }finally{session.disconnect()}
+ }
+
+ @Test fun remoteTextPhotosAndLateDictationStayInTheirOwnInMemoryDraft(){
+  val vm=Pocket(RuntimeEnvironment.getApplication())
+  val relay=Relay()
+  val session=vm.collab.create(url,relay)!!
+  try{
+   relay.welcome();drain{session.writable}
+   vm.collab.finishJoin(session,url,false,false,null,null)
+   val local=vm.active
+   val id=session.chat.id
+   vm.updateDraft("local")
+   vm.open(session.chat)
+   vm.updateDraft("private")
+   val image=Attachment("private.jpeg",true)
+   vm.attachments=listOf(image)
+   vm.open(local)
+   check(vm.draft=="local"&&vm.attachments.isEmpty())
+   check(vm.appendDictation(id,"voice"))
+   check(vm.prefs.getString("draft."+local.id,null)=="local")
+   check(!vm.prefs.contains("draft.$id")&&!vm.prefs.contains("draftFiles.$id"))
+   vm.open(session.chat)
+   check("private" in vm.draft&&"voice" in vm.draft&&vm.attachments==listOf(image))
+   vm.open(local)
+   vm.remove(session.chat)
+   vm.open(session.chat)
+   check(vm.draft.isEmpty()&&vm.attachments.isEmpty())
   }finally{session.disconnect()}
  }
 }

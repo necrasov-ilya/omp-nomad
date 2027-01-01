@@ -97,6 +97,18 @@ class CollabArchiveTest {
   check(CollabSessions(vm,archive).all.isEmpty())
   hub.all.forEach{it.disconnect()}
  }
+ @Test fun temporaryOrDifferentComputerCannotReplaceSavedHistory(){
+  val hub=CollabSessions(vm,archive)
+  val old=join(hub,"shared",pc="desk")
+  old.archive()
+  val id=old.chat.id
+  check(join(hub,"shared",old=id,pc="desk",history=false).chat.id!=id)
+  check(join(hub,"shared",old=id,pc="laptop").chat.id!=id)
+  check(join(hub,"shared",old=id).chat.id!=id)
+  check(old.history&&old.archived&&hub.all.contains(old))
+  check(join(hub,"shared",old=id,pc="desk").chat.id==id)
+  hub.all.forEach{it.disconnect()}
+ }
  @Test fun bridgeChecksHeaderBeforePublishingOrAcceptingCommands(){
   val hub=CollabSessions(vm,archive)
   val relay=Relay()

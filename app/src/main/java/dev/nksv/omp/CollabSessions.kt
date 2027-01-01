@@ -62,7 +62,11 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
  fun finishJoin(session:CollabSession,raw:String,persist:Boolean,history:Boolean,replaces:String?,computer:String?):CollabSession{
   val temporary=session.chat.id
   if(sessions[temporary]!==session||session.phase!=RemotePhase.Live||session.admitted)return session
-  val old=replaces?.let{sessions[it]}?.takeIf{it!==session&&it.admitted&&it.sessionId!=null&&it.sessionId==session.sessionId}
+  // A temporary connection must never erase a previous on-device copy.
+  val old=replaces?.let{sessions[it]}?.takeIf{
+   it!==session&&it.admitted&&it.sessionId!=null&&it.sessionId==session.sessionId&&
+    it.computer==computer&&(!it.history||history)
+  }
   if(old!=null){
    val id=old.chat.id
    old.disconnect()
@@ -133,9 +137,9 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
   }
  }
  fun flushHistory(){queued.keys.toList().forEach{id->sessions[id]?.let{checkpoint(it,true)}}}
- fun ensure(id:String){
+ fun ensure(id:String,retry:Boolean=false){
   val s=sessions[id]?:return
-  val resume=s.phase==RemotePhase.Offline
+  val resume=s.phase==RemotePhase.Offline||(retry&&s.phase==RemotePhase.Ended&&s.savedLink)
   if(resume&&s.reconnect())return
   if(!resume&&!s.readHistory||s.loading)return
   s.loading=true
@@ -185,6 +189,7 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
  }
  fun forget(id:String){
   if(!remoteChatId.matches(id))return
+  vm.forgetRemoteDraft(id)
   sessions.remove(id)?.disconnect()
   queued.remove(id)?.cancel()
   saved.remove(id);histories.remove(id);index()

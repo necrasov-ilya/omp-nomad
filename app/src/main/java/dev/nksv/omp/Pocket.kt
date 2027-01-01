@@ -58,6 +58,8 @@ class Pocket(val ctx:Context){
  internal var feedback by mutableIntStateOf(prefs.getInt("answerTouch",1))
  val features=AgentFeatures(ctx)
  val vault=Vault(ctx)
+ internal val computers by lazy { BridgeDevices(this) }
+ internal var reconnectFrom:String?=null
  internal val collab by lazy { CollabSessions(this) }
  internal var search by mutableStateOf(SearchChoice.read(prefs.getString("webSearch",null)))
   private set
@@ -179,6 +181,17 @@ class Pocket(val ctx:Context){
  var active by mutableStateOf(ThreadData())
  var draft by mutableStateOf("");private set
  private var draftJob:Job?=null
+ // Only the live process knows a guest's unsent text and attachment selection.
+ // Neither belongs in the confirmed transcript or the local draft preferences.
+ private data class RemoteDraft(val text:String,val files:List<Attachment>)
+ private val remoteDrafts=mutableMapOf<String,RemoteDraft>()
+ internal fun forgetRemoteDraft(id:String){
+  remoteDrafts.remove(id)
+  if(active.remote&&active.id==id){
+   draftJob?.cancel();draftJob=null
+   draft="";draftFiles=emptyList()
+  }
+ }
  private var draftFiles by mutableStateOf<List<Attachment>>(emptyList())
  var attachments:List<Attachment>
   get()=draftFiles
@@ -397,7 +410,7 @@ class Pocket(val ctx:Context){
   picked=v;sheet=PocketSheet.Connection
  }
  fun pickModels(source:String="",efforts:Boolean=false){
-  if(accounts.isEmpty()&&!(collab.showInChat&&collab.all.isNotEmpty())){if(!leaveProject())return;panel=PocketPanel.None;sheet=PocketSheet.None;tab=Tabs.Providers;return}
+  if(accounts.isEmpty()){if(!leaveProject())return;panel=PocketPanel.None;sheet=PocketSheet.None;tab=Tabs.Providers;return}
   pickerEfforts=efforts;pickerSource=source;sheet=PocketSheet.Models
  }
  fun updateDraft(text:String){
@@ -409,11 +422,22 @@ class Pocket(val ctx:Context){
  private fun readDraft(){
   fastFor=null
   draftExpanded=false;orchestration=false
-  draft=prefs.getString("draft."+active.id,"").orEmpty()
-  draftFiles=prefs.draftAttachments(active.id)
+  if(active.remote){
+   val saved=remoteDrafts[active.id]
+   draft=saved?.text.orEmpty()
+   draftFiles=saved?.files.orEmpty()
+  }else{
+   draft=prefs.getString("draft."+active.id,"").orEmpty()
+   draftFiles=prefs.draftAttachments(active.id)
+  }
  }
  private fun saveDraft(){
   draftJob?.cancel();draftJob=null
+  if(active.remote){
+   if(draft.isEmpty()&&draftFiles.isEmpty())remoteDrafts.remove(active.id)
+   else remoteDrafts[active.id]=RemoteDraft(draft,draftFiles.toList())
+   return
+  }
   prefs.edit().putString("last",active.id).putString("lastProject",active.projectId)
    .storeDraft(active.id,draft,draftFiles).apply()
  }
@@ -481,7 +505,12 @@ class Pocket(val ctx:Context){
    toast(Language.localized(ctx).getString(R.string.draft_voice_missing))
    return false
   }
-  val before=if(here)draft else prefs.getString("draft.$chatId","").orEmpty()
+  val remote=chatId.startsWith("collab-")
+  val before=when{
+   here->draft
+   remote->remoteDrafts[chatId]?.text.orEmpty()
+   else->prefs.getString("draft.$chatId","").orEmpty()
+  }
   val merged=before+(if(before.isEmpty()||before.last().isWhitespace())"" else " ")+phrase
   if(merged.length>DraftLimit){
    toast(Language.localized(ctx).getString(R.string.draft_voice_full))
@@ -489,7 +518,8 @@ class Pocket(val ctx:Context){
   }
   if(here){updateDraft(merged);flushDraft()}
   else {
-   prefs.edit().putString("draft.$chatId",merged).apply()
+   if(remote)remoteDrafts[chatId]=RemoteDraft(merged,remoteDrafts[chatId]?.files.orEmpty())
+   else prefs.edit().putString("draft.$chatId",merged).apply()
    toast(Language.localized(ctx).getString(R.string.draft_voice_restored))
   }
   return true
@@ -507,7 +537,7 @@ class Pocket(val ctx:Context){
  }
  internal fun background(){
   visible=false
-  if(readyUi)runtime.visibility()
+  if(readyUi){runtime.visibility();collab.flushHistory()}
   flushDraft()
   for(run in runs.values)if(!run.runtimeOwned)checkpoint(run)
  }
@@ -520,7 +550,7 @@ class Pocket(val ctx:Context){
  }
  private fun archiveDraft(){
   flushDraft()
-  if(active.lines.isEmpty()&&(draft.isNotBlank()||attachments.isNotEmpty()))
+  if(!active.remote&&active.lines.isEmpty()&&(draft.isNotBlank()||attachments.isNotEmpty()))
    replace(active.copy(title=active.title.ifEmpty{bi("Черновик","Draft")},model=chosen,level=effort))
  }
  fun open(t:ThreadData){
@@ -687,7 +717,8 @@ class Pocket(val ctx:Context){
   fastFor=null
   draftExpanded=false;orchestration=false
   draftJob?.cancel();draftJob=null
-  prefs.edit().storeDraft(active.id,"",emptyList()).apply()
+  if(active.remote)remoteDrafts.remove(active.id)
+  else prefs.edit().storeDraft(active.id,"",emptyList()).apply()
   draft="";draftFiles=emptyList()
   filtering=false;filter=""
   active=ThreadData(projectId=projectId)
@@ -1093,6 +1124,8 @@ class Pocket(val ctx:Context){
  internal fun restoreFailedDraft(id:String,text:String,files:List<Attachment>){
   if(active.id==id){
    if(draft.isBlank()&&attachments.isEmpty()){draft=text;draftFiles=files;saveDraft()}
+  }else if(id.startsWith("collab-")){
+   if(id !in remoteDrafts&&chats.any{it.id==id})remoteDrafts[id]=RemoteDraft(text,files.toList())
   }else if(prefs.getString("draft.$id","").isNullOrBlank()&&prefs.draftAttachments(id).isEmpty()){
    prefs.edit().storeDraft(id,text,files).apply()
   }
