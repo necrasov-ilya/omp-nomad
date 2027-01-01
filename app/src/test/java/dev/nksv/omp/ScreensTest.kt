@@ -858,7 +858,7 @@ class ScreensTest {
   ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
   ui.onNode(hasTextExactly("Атлас") and hasClickAction()).assertDoesNotExist()
-  ui.onNodeWithText("Здесь появятся ваши чаты").assertDoesNotExist()
+  ui.onNodeWithText("Здесь появятся ваши чаты").assertIsDisplayed()
  }
  @Test fun dictationAndFilesStayAvailableWithAnUnsentMessage(){
   val vm=Pocket(ui.activity)

@@ -229,7 +229,12 @@ internal fun groupedAction(name:String,count:Int)=when(name){
    Glyph(R.drawable.ic_chevron_right,Quiet,12,mod=Modifier.align(Alignment.CenterVertically))
   }
   if(plan.isNotEmpty())Column(Modifier.padding(start=24.dp,bottom=4.dp)){
-   plan.flatMap{it.tasks}.forEach{item->Text((if(item.status=="completed")"✓ " else "· ")+item.text,fontSize=12.sp,lineHeight=16.sp,color=Muted)}
+   plan.flatMap{it.tasks}.forEach{item->
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+     if(item.status=="completed")Glyph(R.drawable.ic_check,Mint,12) else Dot(Quiet,4)
+     Text(item.text,fontSize=12.sp,lineHeight=16.sp,color=Muted)
+    }
+   }
   }
  }
 }

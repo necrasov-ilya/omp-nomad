@@ -55,7 +55,7 @@ private enum class ActivityType{Agents,Plan}
       if(remote!=null){
        agents.forEach{a->
         Column(Modifier.fillMaxWidth().padding(vertical=4.dp)){
-         Text(a.name+" · "+a.status,color=Ink,fontSize=13.sp,fontWeight=Medium)
+         Text(a.name+" · "+a.statusLabel,color=Ink,fontSize=13.sp,fontWeight=Medium)
          if(a.detail.isNotBlank())Text(a.detail,color=Muted,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
        }

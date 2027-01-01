@@ -29,13 +29,13 @@ import kotlinx.coroutines.delay
   Box(Modifier.weight(1f).padding(end=4.dp),contentAlignment=Alignment.Center){
    if(vm.busy){
     val label=run?.label?:if(waiting)bi("Нужен ответ","Input needed") else bi("Задачи","Tasks")
-    Row(Modifier.widthIn(max=218.dp).pane(Surface2,24)
+    Row(Modifier.widthIn(max=218.dp).fillMaxWidth().pane(Surface2,24)
      .clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runs})
      .semantics{contentDescription=bi("Активные задачи","Active tasks");stateDescription="$label, ${vm.runs.size}"}
      .heightIn(min=48.dp).padding(horizontal=10.dp),
      verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
      if(waiting)Dot(Alarm,7)
-     Text(label,Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=13.sp,fontWeight=Medium)
+     Text(label,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=13.sp,fontWeight=Medium)
      if(vm.runs.size>1)Text(vm.runs.size.toString(),color=Muted,fontSize=12.sp,maxLines=1)
      Glyph(R.drawable.ic_chevron_down,Muted,14)
     }
