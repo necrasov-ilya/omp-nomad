@@ -65,8 +65,11 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
   }
  } }
  var installed by remember { mutableStateOf(false) }
+ var partial by remember { mutableStateOf(false) }
  suspend fun refreshPack() {
-  installed = withContext(Dispatchers.IO) { engine.installed() }
+  val state = withContext(Dispatchers.IO) { engine.installed() to engine.hasPartial() }
+  installed = state.first
+  partial = state.second
  }
  var stage by remember { mutableStateOf(VoiceStage.Checking) }
  var job by remember { mutableStateOf<Job?>(null) }
@@ -91,8 +94,8 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
     throw e
    } catch (e: Exception) {
     error = when {
+     stage == VoiceStage.Downloading -> installError(e, InstallPart.Voice)
      e is TinyAsrError -> context.getString(e.messageId, e.status)
-     stage == VoiceStage.Downloading -> context.getString(R.string.voice_download_error)
      else -> context.getString(R.string.voice_failed)
     }
    } finally {
@@ -120,7 +123,7 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
      if (installed) Text(stringResource(R.string.voice_installed), color=Mint, fontSize=13.sp)
      else Text(stringResource(R.string.voice_description), color=Muted, fontSize=12.5.sp)
     }
-    if(!inChat&&installed&&stage==VoiceStage.Ready){
+    if(!inChat&&(installed||partial)&&stage==VoiceStage.Ready){
      Round(R.drawable.ic_trash_2,stringResource(R.string.voice_delete),androidx.compose.ui.graphics.Color.Transparent,Alarm,36,17){confirmRemove=true}
     }
    }
@@ -136,7 +139,9 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
       }) { Text(stringResource(R.string.voice_settings), color=Sky) }
      }
      if (!installed) {
-      Primary(stringResource(R.string.voice_size, TinyAsr.downloadMb), icon=R.drawable.ic_download) {
+      val button = if (partial) bi("Продолжить загрузку", "Resume download")
+       else stringResource(R.string.voice_size, TinyAsr.downloadMb)
+      Primary(button, icon=R.drawable.ic_download) {
        progress = 0
        operate(VoiceStage.Downloading) {
         engine.install { progress = it }

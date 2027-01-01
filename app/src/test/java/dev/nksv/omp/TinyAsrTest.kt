@@ -11,7 +11,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.zip.GZIPOutputStream
 
@@ -23,16 +25,32 @@ class TinyAsrTest {
         GZIPOutputStream(this).use { it.write(data) }
     }.toByteArray()
     private val file = TinyAsrFile("asr", compressed.size, data.size,
-        MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) })
-    private val vad = file.copy(name = "vad")
+        MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) },
+        "https://huggingface.co/example/model/resolve/rev/asr.gz")
+    private val vad = file.copy(name = "vad", url = file.url.replace("asr.gz", "vad.gz"))
+
+    private inner class Reply(
+        url:URL, private val code:Int = 200, private val body:ByteArray = compressed,
+        private val headers:Map<String,String> = emptyMap()
+    ):HttpURLConnection(url) {
+        override fun connect() {}
+        override fun disconnect() {}
+        override fun usingProxy() = false
+        override fun getResponseCode() = code
+        override fun getContentLengthLong() = headers["Content-Length"]?.toLong() ?: body.size.toLong()
+        override fun getHeaderField(name:String) = headers[name]
+        override fun getInputStream() = body.inputStream()
+    }
+
+    private val source = TinyAsrDownload { Reply(it) }
 
     @Test fun oneDownloadForConcurrentRequestsAndNoAudioWithoutAPack() {
         var requests = 0
-        val engine = TinyAsr(dir, listOf(file, vad)) { _, read ->
+        val engine = TinyAsr(dir, listOf(file, vad), TinyAsrDownload {
             assertFalse(dir.exists())
             requests++
-            read(compressed.inputStream())
-        }
+            Reply(it)
+        })
         val progress = mutableListOf<Int>()
         assertFalse(engine.installed())
         assertThrows(IllegalStateException::class.java) {
@@ -57,7 +75,7 @@ class TinyAsrTest {
 
     @Test fun badSecondFileDoesNotExposeFirstOrLeaveTempFiles() {
         for (invalid in listOf(vad.copy(bytes = data.size - 1), vad.copy(sha256 = "0".repeat(64)))) {
-            val engine = TinyAsr(dir, listOf(file, invalid)) { _, read -> read(compressed.inputStream()) }
+            val engine = TinyAsr(dir, listOf(file, invalid), source)
             assertThrows(IllegalStateException::class.java) { runBlocking { engine.install() } }
             assertFalse(engine.installed())
             assertTrue(folder.root.list()!!.isEmpty())
@@ -65,7 +83,7 @@ class TinyAsrTest {
     }
 
     @Test fun cancellationPropagatesAndCleanRetryWorks() {
-        val engine = TinyAsr(dir, listOf(file, vad)) { _, read -> read(compressed.inputStream()) }
+        val engine = TinyAsr(dir, listOf(file, vad), source)
         assertThrows(CancellationException::class.java) {
             runBlocking { engine.install { if (it > 0) throw CancellationException() } }
         }
@@ -87,7 +105,7 @@ class TinyAsrTest {
         val legacy = File(dir.apply { mkdirs() }, "en-ru-uk.tzf").also { it.writeBytes(data) }
         File(dir, vad.name).writeBytes(data)
         val models = listOf(file.copy(name = next.getString("name")), vad)
-        val engine = TinyAsr(dir, models) { _, read -> read(compressed.inputStream()) }
+        val engine = TinyAsr(dir, models, source)
         assertFalse(engine.installed())
         assertThrows(CancellationException::class.java) {
             runBlocking { engine.install { if (it > 0) throw CancellationException() } }
@@ -95,6 +113,99 @@ class TinyAsrTest {
         assertArrayEquals(data, legacy.readBytes())
         runBlocking { engine.install() }
         assertTrue(engine.installed())
+    }
+
+    @Test fun partialRangeIsResumedAcrossRedirectsAndAppRestarts() {
+        var requests = 0
+        val offline = TinyAsrDownload(pause = {}) { url ->
+            requests++
+            when (requests) {
+                1 -> Reply(url) // Fully cached speech file must survive VAD failure.
+                2 -> Reply(url, body = compressed.copyOf(5), headers = mapOf("Content-Length" to "${compressed.size}"))
+                else -> throw UnknownHostException()
+            }
+        }
+        val models = listOf(file, vad)
+        assertThrows(UnknownHostException::class.java) { runBlocking { TinyAsr(dir, models, offline).install() } }
+        assertFalse(dir.exists())
+        assertEquals(4, requests)
+        assertTrue(TinyAsr(dir, models, offline).hasPartial())
+
+        val connections = mutableListOf<Reply>()
+        val online = TinyAsrDownload(pause = {}) { url ->
+            val cdn = "cas-bridge.xethub.hf.co"
+            if (url.host == cdn) {
+                Reply(url, 206, compressed.copyOfRange(5, compressed.size), mapOf(
+                    "Content-Range" to "bytes 5-${compressed.lastIndex}/${compressed.size}"))
+            } else {
+                assertEquals(vad.url, url.toString())
+                Reply(url, 302, headers = mapOf("Location" to "https://$cdn/file"))
+            }.also { connections.add(it) }
+        }
+        val engine = TinyAsr(dir, models, online)
+        runBlocking { engine.install() }
+        assertTrue(engine.installed())
+        assertFalse(engine.hasPartial())
+        assertEquals(2, connections.size)
+        connections.forEach {
+            assertEquals("bytes=5-", it.getRequestProperty("Range"))
+            assertEquals("identity", it.getRequestProperty("Accept-Encoding"))
+            assertFalse(it.instanceFollowRedirects)
+        }
+        assertEquals(listOf(dir.name), folder.root.list()!!.toList())
+        runBlocking { TinyAsr(dir, models, offline).install() }
+        assertEquals(4, requests)
+    }
+
+    @Test fun serverMayRestartTransferOrRejectStaleRange() = runBlocking {
+        for (reject in listOf(false, true)) {
+            val part = folder.newFile()
+            part.writeBytes(compressed.copyOf(4))
+            val calls = mutableListOf<Reply>()
+            val downloader = TinyAsrDownload(pause = {}) { url ->
+                Reply(url, if (calls.isEmpty() && reject) 416 else 200).also { calls.add(it) }
+            }
+            downloader.fetch(file, part) {}
+            assertEquals("bytes=4-", calls.first().getRequestProperty("Range"))
+            if (reject) assertNull(calls.last().getRequestProperty("Range"))
+            assertArrayEquals(compressed, part.readBytes())
+        }
+    }
+
+    @Test fun invalidRangeAndRedirectAreRejectedBeforeWriting() {
+        val part = folder.newFile()
+        part.writeBytes(compressed.copyOf(4))
+        val badRange = TinyAsrDownload { url ->
+            Reply(url, 206, headers = mapOf("Content-Range" to "bytes 0-${compressed.lastIndex}/${compressed.size}"))
+        }
+        val error = assertThrows(TinyAsrError::class.java) { runBlocking { badRange.fetch(file, part) {} } }
+        assertEquals(R.string.asr_invalid, error.messageId)
+        assertFalse(part.exists())
+        val insecure = TinyAsrDownload { url ->
+            assertEquals(file.url, url.toString())
+            Reply(url, 307, headers = mapOf("Location" to "http://cdn.hf.co/file"))
+        }
+        val hostError = assertThrows(TinyAsrError::class.java) { runBlocking { insecure.fetch(file, part) {} } }
+        assertEquals(R.string.asr_host, hostError.messageId)
+    }
+
+    @Test fun transientFailuresRetryOnlyPinnedSourceAndReportTerminalStatus() {
+        val calls = mutableListOf<URL>()
+        val downloader = TinyAsrDownload(pause = {}) { url ->
+            calls.add(url)
+            when (calls.size) {
+                1 -> throw UnknownHostException()
+                2 -> Reply(url, 503)
+                else -> Reply(url, 429)
+            }
+        }
+        val error = assertThrows(TinyAsrError::class.java) {
+            runBlocking { downloader.fetch(file, folder.newFile()) {} }
+        }
+        assertEquals(429, error.status)
+        assertEquals(3, calls.size)
+        assertEquals("download=true", calls.last().query)
+        calls.forEach { assertEquals(file.url, it.toString().substringBefore('?')) }
     }
 
     @Test fun onlyHttpsHuggingFaceRedirects() {
