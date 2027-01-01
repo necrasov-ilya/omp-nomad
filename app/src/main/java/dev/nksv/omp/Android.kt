@@ -34,6 +34,8 @@ class MainActivity:ComponentActivity(){
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
   enableEdgeToEdge()
+  // We supply a continuous dock background with the icon contrast set in PocketTheme.
+  window.isNavigationBarContrastEnforced=false
   vm.boot()
   receive(intent)
   setContent{

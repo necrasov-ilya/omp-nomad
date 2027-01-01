@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.*
   SearchService.Brave->R.drawable.logo_brave to Color(0xFFFF815C)
   SearchService.Tavily->R.drawable.logo_tavily to Color(0xFF8FC5FF)
   SearchService.Kagi->R.drawable.logo_kagi to Color(0xFFF9CC67)
-  SearchService.Auto->R.drawable.ic_sparkles to Blue
+  SearchService.Auto->R.drawable.ic_sparkles to Sky
   else->R.drawable.ic_cloud_off to Muted
  }
  val color=if(Panel.luminance()>.5f&&(service.keyless||service.env!=null))Color.Black.copy(.42f).compositeOver(tint) else tint
@@ -147,7 +147,7 @@ import androidx.compose.ui.unit.*
  }
  Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=6.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
   Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled=!saving,onClick=touch(back)),verticalAlignment=Alignment.CenterVertically){
-   Glyph(R.drawable.ic_arrow_left,Blue,19);Spacer(Modifier.width(9.dp));Text("Все сервисы",fontSize=15.sp,color=Blue)
+   Glyph(R.drawable.ic_arrow_left,Sky,19);Spacer(Modifier.width(9.dp));Text("Все сервисы",fontSize=15.sp,color=Sky)
    Spacer(Modifier.weight(1f));SearchLogo(service)
   }
   if(service.keyless)ChoiceBar(listOf("Без ключа","Ключ API"),if(keyed)1 else 0){

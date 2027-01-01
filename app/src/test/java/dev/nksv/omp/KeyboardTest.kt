@@ -32,7 +32,8 @@ class KeyboardTest {
  private fun cycle(){
   val vm=Pocket(ui.activity)
   vm.updateDraft("Тест с клавиатурой")
-  vm.appearance.update{copy(motion=Motion.FULL)}
+  // This checks the flat base layer. AmbientTest covers the illuminated dock.
+  vm.appearance.update{copy(motion=Motion.FULL,ambient=false)}
   ui.runOnUiThread{WindowCompat.setDecorFitsSystemWindows(ui.activity.window,false)}
   lateinit var root:View
   ui.setContent{PocketTheme(vm.appearance){

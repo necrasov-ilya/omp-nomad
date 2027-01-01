@@ -39,8 +39,10 @@ val Quiet:Color @Composable get()=MaterialTheme.colorScheme.outline
 val Panel:Color @Composable get()=MaterialTheme.colorScheme.surface
 val Surface2:Color @Composable get()=MaterialTheme.colorScheme.surfaceVariant
 val LineColor:Color @Composable get()=MaterialTheme.colorScheme.outlineVariant
-val Blue:Color @Composable get()=MaterialTheme.colorScheme.primary
-val OnBlue:Color @Composable get()=MaterialTheme.colorScheme.onPrimary
+// Solid controls keep the exact brand dye. Material also uses primary as
+// text and selection ink, so that role must remain legible on dark surfaces.
+val Blue:Color @Composable get()=if(LocalLook.current.graphiteAccent)Color(GraphiteAccent) else MaterialTheme.colorScheme.primary
+val OnBlue:Color @Composable get()=if(LocalLook.current.graphiteAccent)Color.White else MaterialTheme.colorScheme.onPrimary
 val Bubble:Color @Composable get()=MaterialTheme.colorScheme.primaryContainer
 val Sky:Color @Composable get()=LocalLink.current
 val Mint:Color @Composable get()=MaterialTheme.colorScheme.tertiary
@@ -89,7 +91,7 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
   Finish.SOFT->accent.copy(alpha=.105f*amount).compositeOver(base)
  }
  val ground=if(look.black)Color.Black else tone(pack.ground,.62f)
- val surface=tone(if(look.black&&look.pack==ThemePack.GRAPHITE)Color(0xFF19191C) else pack.panel,1f)
+ val surface=tone(pack.panel,1f)
  val raised=tone(pack.surface,1.08f)
  fun limiting(a:Color,b:Color)=if((a.luminance()>b.luminance())==dark)a else b
  val baseTone=limiting(ground,limiting(surface,raised))
@@ -99,9 +101,9 @@ internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
   Finish.SOFT,Finish.GLASS->if(dark).05f else 0f
  }
  val backdrop=if(lift==0f)baseTone else edge.copy(alpha=lift).compositeOver(baseTone)
- val primary=accent.readableOn(backdrop,dark)
+ val primary=(if(dark&&look.graphiteAccent)Color(0xFFFF8FB5) else accent).readableOn(backdrop,dark)
  val onAccent=if(dark)Color.Black else Color.White
- val bubble=primary.copy(alpha=if(dark).24f else .14f).compositeOver(surface)
+ val bubble=(if(look.graphiteAccent)accent else primary).copy(alpha=if(dark).24f else .14f).compositeOver(surface)
  val ink=if(contrast)edge else pack.ink.readableOn(limiting(bubble,backdrop),dark)
  val base=if(dark)darkColorScheme() else lightColorScheme()
  fun label(opacity:Float)=ink.copy(alpha=opacity).compositeOver(surface).readableOn(backdrop,dark)
@@ -140,7 +142,7 @@ private fun typography(family:FontFamily):Typography{
   else->true
  }
  val pack=look.pack.swatch(dark)
- val colors=remember(dark,look.theme,pack,look.accent,look.finish,look.contrast){palette(pack,dark,look)}
+ val colors=remember(dark,look.theme,look.pack,pack,look.accent,look.finish,look.contrast){palette(pack,dark,look)}
  val link=remember(colors){colors.onSurface.copy(alpha=.13f).compositeOver(colors.primary)}
  val type=remember(look.font){typography(look.font.family)}
  val radius=look.corners.factor
@@ -177,7 +179,7 @@ private fun typography(family:FontFamily):Typography{
  Icon(painterResource(icon),label,mod.size(size.dp),tint=tint)
 }
 internal val HeaderHeight=60.dp
-internal val HeaderTone:Color @Composable get()=Ground
+internal val HeaderTone:Color @Composable get()=if(LocalLook.current.black)Ground else Panel
 internal val HeaderGap:Dp @Composable get()=when{
  LocalConfiguration.current.screenHeightDp<480->8.dp
  else->15.dp+RowGap*.5f
@@ -207,7 +209,7 @@ private val LocalHeader=compositionLocalOf{false}
  HeaderRow(Modifier.padding(bottom=HeaderGap).background(HeaderTone),content)
 
 @Composable internal fun HeaderRow(modifier:Modifier,content:@Composable RowScope.()->Unit){
- CompositionLocalProvider(LocalHeader provides true){
+ CompositionLocalProvider(LocalHeader provides true,LocalFrost provides null){
   Row(modifier.fillMaxWidth().padding(horizontal=13.dp).heightIn(min=HeaderHeight),
    verticalAlignment=Alignment.CenterVertically,content=content)
  }
@@ -323,8 +325,9 @@ private val LocalHeader=compositionLocalOf{false}
 }
 // The outer clip rounds only the exposed ends, even when search leaves a single row.
 private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
-@Composable internal fun SettingGroup(bg:Color=Panel,items:@Composable ColumnScope.()->Unit){
- CompositionLocalProvider(LocalTile provides bg){
+private val LocalSymbols=staticCompositionLocalOf{false}
+@Composable internal fun SettingGroup(bg:Color=Color.Unspecified,symbols:Boolean=bg==Color.Unspecified,items:@Composable ColumnScope.()->Unit){
+ CompositionLocalProvider(LocalTile provides (if(bg.isSpecified)bg else Panel),LocalSymbols provides symbols){
   Column(Modifier.fillMaxWidth().clip(rounded(17)),content=items)
  }
 }
@@ -352,6 +355,24 @@ private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
   drawCircle(lerp(Color.White,thumb,f),r-2.dp.toPx(),Offset(x,r))
  }
 }
+@Composable internal fun SettingSymbol(icon:Int,tint:Color,size:Int){
+ val look=LocalLook.current
+ if(!LocalSymbols.current||!look.colorIcons){
+  Glyph(icon,tint,size)
+  return
+ }
+ val dark=Panel.luminance()<.5f
+ val color=if(tint!=Ink)tint else if(look.highContrast||look.accent==Accent.MONO)Sky else when(icon){
+  R.drawable.ic_terminal,R.drawable.ic_vibrate,R.drawable.ic_shield_check,R.drawable.ic_activity->Violet
+  R.drawable.ic_clock,R.drawable.ic_list_tree,R.drawable.ic_book_open->if(dark)Color(0xFFFFC371) else Color(0xFF954B09)
+  R.drawable.ic_globe,R.drawable.ic_layers,R.drawable.ic_info->if(dark)Color(0xFF81C2FF) else Color(0xFF165AB2)
+  R.drawable.ic_brain,R.drawable.ic_sparkles->if(dark)Color(0xFFC7A6FF) else Color(0xFF6D33A6)
+  else->Sky
+ }
+ val shape=rounded(10)
+ Box(Modifier.size(29.dp).background(color.copy(.13f),shape).border(1.dp,color.copy(.09f),shape),
+  contentAlignment=Alignment.Center){Glyph(icon,color,size)}
+}
 @Composable fun Item(icon:Int,title:String,detail:String="",tint:Color=Ink,extra:String="",arrow:Boolean=true,toggle:Boolean?=null,action:()->Unit){
  val pulse=rememberPulse()
  val compact=LocalCompactUi.current
@@ -362,7 +383,7 @@ private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
  val padding=if(compact)maxOf(4.dp,8.dp+RowGap) else (if(toggle==null)13.dp else 5.dp)+RowGap
  Row(Modifier.fillMaxWidth().settingTile().then(hit).heightIn(min=height).padding(horizontal=if(compact)14.dp else 15.dp,vertical=padding),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(compact)11.dp else 13.dp)){
-  Glyph(icon,tint,if(compact)18 else 21)
+  SettingSymbol(icon,tint,if(compact)18 else 21)
   Column(Modifier.weight(1f)){
    Text(title,color=tint,fontSize=if(compact)14.5.sp else 15.5.sp,lineHeight=20.sp,overflow=TextOverflow.Ellipsis)
    if(detail.isNotBlank())Text(detail,fontSize=if(compact)12.5.sp else 13.sp,lineHeight=if(compact)17.sp else 18.sp,color=Muted,modifier=Modifier.padding(top=if(compact)1.dp else 3.dp))
@@ -390,7 +411,7 @@ private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
   else if(value.isNotEmpty())Round(R.drawable.ic_x,"Очистить",Color.Transparent,Muted,40,17){onChange("")}
  }
 }
-@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},content:@Composable ColumnScope.()->Unit){
+@Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},handleBack:Boolean=true,content:@Composable ColumnScope.()->Unit){
  val state=rememberModalBottomSheetState(skipPartiallyExpanded=true)
  val floating=LocalCompactUi.current
  val corner=((if(floating)26 else 30)*LocalRadius.current).dp
@@ -400,6 +421,7 @@ private val LocalTile=staticCompositionLocalOf{Color.Unspecified}
  val bounds=Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)).padding(top=gap)
  ModalBottomSheet(onDismissRequest=close,modifier=bounds,sheetState=state,containerColor=if(floating)Color.Transparent else Panel,contentColor=Ink,
   scrimColor=Color.Black.copy(if(floating).50f else .58f),shape=shape,dragHandle=null,
+  properties=ModalBottomSheetProperties(shouldDismissOnBackPress=handleBack),
   contentWindowInsets={WindowInsets(0,0,0,0)}){
   CompositionLocalProvider(LocalFrost provides null){
    val insets=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom)
@@ -442,6 +464,39 @@ private val wordmarkRows=arrayOf(
  "011110 1101011 110000 00000",
  "000000 0000000 110000 11111",
  "000000 0000000 110000 00000")
+// The same seven-row logotype as About and the chat sample, with a second
+// pixel plane for depth. It stays clear of the input on short windows.
+@Composable internal fun PocketEmblem(){
+ val look=LocalLook.current
+ val base=Sky
+ val edge=Blue
+ val partner=if(look.accent==Accent.MONO||look.highContrast)base else Violet
+ val ink=Ink
+ Spacer(Modifier.size(148.dp,44.dp).drawWithCache{
+  val unit=(size.width/38f).roundToInt().coerceAtLeast(1).toFloat()
+  val origin=Offset(round(size.width*.5f-13.5f*unit),round(size.height*.5f-3.5f*unit))
+  val tile=Size(unit,unit)
+  val letters=Brush.horizontalGradient(listOf(base,lerp(base,ink,.38f),partner),
+   startX=origin.x,endX=origin.x+23f*unit)
+  onDrawBehind{
+   for(depth in 1 downTo 0)wordmarkRows.forEachIndexed{row,lettersAtRow->
+    lettersAtRow.forEachIndexed{column,ch->if(ch=='1'){
+     val at=origin+Offset(column*unit,(row+depth*.55f)*unit)
+     if(depth==1)drawRect(edge,at,tile,alpha=.72f) else drawRect(letters,at,tile)
+    }}
+   }
+   fun gleam(x:Float,y:Float,color:Color){
+    val p=origin+Offset(x*unit,y*unit)
+    drawRect(color,p-Offset(unit,0f),Size(3*unit,unit))
+    drawRect(color,p-Offset(0f,unit),Size(unit,3*unit))
+   }
+   gleam(-3f,4f,partner)
+   gleam(28f,0f,base)
+   drawRect(base,origin+Offset(-unit,-unit),tile,alpha=.58f)
+   drawRect(partner,origin+Offset(unit*30,unit*4),tile,alpha=.7f)
+  }
+ })
+}
 @Composable fun Wordmark(mod:Modifier=Modifier){
  val color=Sky
  Canvas(mod.semantics{contentDescription="OMP Pocket"}.aspectRatio(27f/7f)){

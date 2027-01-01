@@ -92,7 +92,7 @@ class ProjectComposerTest{
 
  @Test fun oledScrollsUnderTheToolbarWithoutASecondCanvasEdge(){
   val vm=Pocket(ui.activity)
-  vm.appearance.update{copy(theme=ThemeMode.OLED,motion=Motion.OFF)}
+  vm.appearance.update{copy(theme=ThemeMode.OLED,motion=Motion.OFF,ambient=false)}
   val message="Начало длинного сообщения без обрезки"+"\n".repeat(50)+"Конец"
   vm.active=ThreadData(lines=listOf(Line("user",message)))
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
@@ -130,20 +130,29 @@ class ProjectComposerTest{
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(theme=ThemeMode.DARK,motion=Motion.FULL)}
   var ground=0
-  ui.setContent{PocketTheme(vm.appearance){ground=Ground.toArgb();Root(vm)}}
+  var panel=0
+  ui.setContent{PocketTheme(vm.appearance){ground=Ground.toArgb();panel=Panel.toArgb();Root(vm)}}
   val header=ui.onNodeWithContentDescription("Меню").fetchSemanticsNode().boundsInWindow.center.y.toInt()
-  fun colors()=ui.runOnIdle{
+  fun colors(corner:Boolean=false)=ui.runOnIdle{
    val v=ui.activity.window.decorView
    val frame=Bitmap.createBitmap(v.width,v.height,Bitmap.Config.ARGB_8888)
    v.draw(Canvas(frame))
-   frame.getPixel(v.width/2,header) to frame.getPixel(v.width/2,v.height/4)
+   val offset=(v.resources.displayMetrics.density*3).toInt()
+   val sample=if(corner)frame.getPixel(offset,header*2+offset) else frame.getPixel(v.width/2,v.height/4)
+   (frame.getPixel(v.width/2,header) to sample).also{frame.recycle()}
   }
+  val (graphiteHeader,graphiteChat)=colors()
+  check(graphiteHeader==panel&&graphiteChat==ground&&panel!=ground)
+  // Switching palettes preserves the header, canvas and rounded cutout roles.
+  ui.runOnIdle{vm.appearance.update{copy(pack=ThemePack.NORD)}}
+  ui.mainClock.advanceTimeBy(600)
   val (top,chat)=colors()
-  check(top==ground&&top!=android.graphics.Color.BLACK&&chat!=top)
+  check(top==panel&&chat==ground&&panel!=ground)
+  check(colors(corner=true).second==panel)
   val dock=ui.onNodeWithContentDescription("Чат")
   dock.performTouchInput{down(center);moveTo(center.copy(x=center.x+width*2f))}
   ui.mainClock.advanceTimeBy(600)
-  check(colors().second==ground)
+  check(colors(corner=true).second==ground)
   dock.performTouchInput{up()}
   ui.onNodeWithContentDescription("Провайдеры").assertIsSelected()
  }

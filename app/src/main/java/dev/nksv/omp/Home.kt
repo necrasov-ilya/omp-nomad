@@ -101,6 +101,7 @@ import kotlin.math.*
    // content and dock icons are inset from the bottom in PocketScaffold.
    val bounds=WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Top)
    val pageSemantics=if(drawer.isOpen)Modifier.clearAndSetSemantics{} else Modifier
+   CompositionLocalProvider(LocalHistoryOpen provides (drawer.isOpen||drawer.targetValue==DrawerValue.Open)){
    EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
@@ -119,6 +120,7 @@ import kotlin.math.*
      }
     }
     }
+   }
    }
   }
  }
@@ -164,7 +166,7 @@ import kotlin.math.*
  val s=vm.setup
  val status=when{
   s.error.isNotBlank()->Alarm
-  !s.ready||vm.busy||vm.engine.updates.busy->Blue
+  !s.ready||vm.busy||vm.engine.updates.busy->Sky
   else->Mint
  }
  val label=when{
@@ -176,7 +178,7 @@ import kotlin.math.*
  Row(Modifier.fillMaxWidth().settingTile().clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runtime})
   .padding(horizontal=14.dp,vertical=10.dp),
   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-  Glyph(R.drawable.ic_terminal,Ink,18)
+  SettingSymbol(R.drawable.ic_terminal,Ink,18)
   Dot(status,8)
   Column(Modifier.weight(1f)){
    Text("Среда OMP",fontSize=14.5.sp,lineHeight=20.sp,fontWeight=Medium,color=Ink)
@@ -221,7 +223,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     if(vm.busy)Setting("Активные задачи"){Item(R.drawable.ic_activity,"Активные задачи",extra="${vm.runs.size}/$RunLimit"){vm.sheet=PocketSheet.Runs}} else null
    ),
    listOf(
-    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение"){
+    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация цветные значки иконки статусы эффекты выбор модели список OpenAI"){
      Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel=PocketPanel.Appearance}
     },
     Setting("Уведомления оповещения разрешения Android"){NotificationSetting(vm)},
@@ -371,7 +373,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
       Text(v.name+"  ·  "+m.detail,fontSize=12.sp,lineHeight=16.sp,color=Muted)
      }
      val action=if(favorite)R.string.nav_unfavorite else R.string.nav_favorite
-     Round(R.drawable.ic_star,stringResource(action,m.name),if(favorite)Bubble else Color.Transparent,if(favorite)Blue else Quiet,40,18){vm.favorite(m)}
+     Round(if(favorite)R.drawable.ic_pin_off else R.drawable.ic_pin,stringResource(action,m.name),if(favorite)Bubble else Color.Transparent,if(favorite)Sky else Quiet,40,18){vm.favorite(m)}
     }
    }
   }

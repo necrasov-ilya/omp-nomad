@@ -31,9 +31,10 @@ private fun tones(ground:Long,panel:Long,surface:Long,ink:Long,accent:Long,partn
 )
 private class PackTones(val day:PackColors,val night:PackColors)
 
+internal const val GraphiteAccent=0xFFAC2954L
 private val graphite=PackTones(
- tones(0xFFF3F4F7,0xFFFFFFFF,0xFFE5E7ED,0xFF111217,0xFF1554CD,0xFF924313),
- tones(0xFF101114,0xFF202125,0xFF2D2E33,0xFFF7F7FA,0xFF71A7FF,0xFFFFBD86)
+ tones(0xFFF6F4F6,0xFFFFFFFF,0xFFECE8ED,0xFF1E1920,GraphiteAccent,0xFF006C68),
+ tones(0xFF08080B,0xFF19181E,0xFF2C2932,0xFFFAF8FB,GraphiteAccent,0xFF75E8D8)
 )
 
 private val packs=ThemePack.entries.map{pack->

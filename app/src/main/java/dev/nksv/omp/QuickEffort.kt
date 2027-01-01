@@ -75,7 +75,7 @@ import kotlin.math.*
     horizontalAlignment=Alignment.CenterHorizontally){
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
      if(model.supportsFast)Round(R.drawable.ic_zap,if(fast)"Выключить Fast" else "Включить Fast",
-      if(fast)Blue.copy(.16f) else Color.Transparent,if(fast)Blue else Ink,48,20){
+      if(fast)Blue.copy(.16f) else Color.Transparent,if(fast)Sky else Ink,48,20){
       if(fast)vm.fastFor=null else confirmFast=true
      }
      val label=stringResource(R.string.choose_model)

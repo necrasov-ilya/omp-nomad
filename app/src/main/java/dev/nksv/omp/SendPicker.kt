@@ -128,10 +128,8 @@ internal val LocalSendPicker=staticCompositionLocalOf<SendPicker>{error("No chat
  var down by remember{mutableStateOf(false)}
  val scale=pressScale(down)
  val label=stringResource(R.string.send_message)
- val look=LocalLook.current
- val classic=look.pack==ThemePack.GRAPHITE&&look.accent==Accent.AUTO&&!look.highContrast
- val circle=if(classic)Color(0xFF387AF1) else Blue
- val arrow=if(classic)Color.White else OnBlue
+ val circle=Blue
+ val arrow=OnBlue
  // The pointer stays captured by the button; a cancelled gesture must neither
  // submit nor change the saved effort. Only a completed release commits it.
  val gesture=Modifier.pointerInput(run,picker,options,pulse,rtl){
