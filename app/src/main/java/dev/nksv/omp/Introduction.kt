@@ -58,6 +58,8 @@ internal class Introduction(private val prefs:SharedPreferences){
    val pulse=rememberPulse()
    var launching by remember{mutableStateOf(false)}
    val done=intro.stage==Stage.Finished
+   val ripple=if(launching&&motion&&Build.VERSION.SDK_INT>=33&&LocalView.current.isHardwareAccelerated)
+    remember{runCatching{LaunchRipple()}.getOrNull()} else null
    LaunchedEffect(launching){
     if(!launching)return@LaunchedEffect
     vm.tab=Tabs.Chat
@@ -76,6 +78,9 @@ internal class Introduction(private val prefs:SharedPreferences){
      alpha=p
      val scale=if(motion)1f+.09f*(1-p)*cos(p*7f) else 1f
      scaleX=scale;scaleY=scale
+     val ms=elapsed.value*3000f
+     renderEffect=if(!done&&ms in 2200f..2700f&&Build.VERSION.SDK_INT>=33)
+      ripple?.effect(size,(ms-2200f)/500f) else null
     }){Root(vm)}
     if(!done){
      val dark=MaterialTheme.colorScheme.copy(background=Color.Black,onBackground=Color.White,
@@ -135,7 +140,7 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  val later=bi("Позже","Later")
  val next=bi("Дальше","Continue")
  val scenes=linkedMapOf(
-  Stage.Device to Scene(bi(", я Bivak.\n\nДавайте настроим ваше рабочее окружение. Где будем работать?",", I’m Bivak.\n\nLet’s set up your workspace. Where should we work?"), listOf(
+  Stage.Device to Scene(bi(", я Bivak ${BuildConfig.VERSION_NAME}.\n\nДавайте настроим ваше рабочее окружение. Где будем работать?",", I’m Bivak ${BuildConfig.VERSION_NAME}.\n\nLet’s set up your workspace. Where should we work?"), listOf(
    Choice(if(vm.setup.ready)bi("На телефоне","On this phone") else bi("Скачать среду · 190–400 МБ","Download runtime · 190–400 MB")){
     if(!vm.setup.ready)vm.prepare()
     advance(Stage.Tools,bi("На телефоне","On this phone"),false)
@@ -194,7 +199,11 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
    when(modal){
     "remote"->CollabPanel(vm,done={close();advance(Stage.Voice,"Collab",true)})
     "providers"->Providers(vm,{close();advance(Stage.Search,vm.accounts.joinToString{vendor(it).name})},true)
-    "search"->Column{TextButton(onClick={close();advance(Stage.Agent,vm.searchSummary)}){Text(next)}}
+    "search"->Column(Modifier.padding(24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+     Text(bi("Поиск в интернете","Web search"),fontSize=22.sp,fontWeight=Medium)
+     TextButton(onClick={vm.sheet=PocketSheet.Search}){Text(vm.searchSummary)}
+     TextButton(onClick={close();advance(Stage.Agent,vm.searchSummary)}){Text(next)}
+    }
    }
    when(vm.sheet){
     PocketSheet.Connection->ConnectionSheet(vm)
@@ -231,10 +240,13 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
     }
     if(!flow.remote&&step!=Stage.Device&&!vm.setup.ready){
      Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-      Icon(painterResource(R.drawable.pocket_logo),null,Modifier.size(24.dp),tint=Sky)
+      PreparationMark(vm.setup.active&&motion)
       Text(vm.setup.error.ifEmpty{vm.setup.label+" · "+vm.setup.percent+"%"},Modifier.weight(1f).padding(10.dp),color=Muted,fontSize=13.sp,maxLines=3)
       if(!vm.setup.active)TextButton(onClick={vm.prepare()}){Text(bi("Повторить","Retry"))}
      }
+    }
+    if(!flow.remote&&vm.setup.error.isNotEmpty()){
+     TextButton(onClick={modal="remote"}){Text(bi("Подключить компьютер","Connect a computer"))}
     }
     if(!flow.remote&&vm.engine.packagesBusy)Text(bi("Устанавливаю инструменты…","Installing tools…"),color=Muted)
     if(!flow.remote&&vm.engine.packageError.isNotBlank()){
@@ -346,5 +358,45 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
   }
   if(ms in 150f..2150f)Text(text.take((text.length*phase(150,550)).toInt()),Modifier.offset(y=(-72).dp)
    .alpha(1-phase(1940,210)),color=lerp(Color(0xFFB098FF),Color.White,phase(150,600)),fontSize=22.sp,fontWeight=Medium)
+ }
+}
+
+@Composable private fun PreparationMark(active:Boolean){
+ val signal=if(active)rememberInfiniteTransition(label="star")
+  .animateFloat(0f,1f,infiniteRepeatable(tween(740),RepeatMode.Reverse),label="shine") else remember{mutableFloatStateOf(0f)}
+ Box(Modifier.size(30.dp)){
+  Icon(painterResource(R.drawable.pocket_logo),null,Modifier.matchParentSize(),tint=Sky)
+  if(active)Canvas(Modifier.matchParentSize()){
+   val k=signal.value
+   val c=Offset(size.width*(104f/256f),size.height*(83f/256f))
+   val r=size.width*(.09f+.23f*k)
+   drawCircle(Brush.radialGradient(listOf(Color.White.copy(.24f+.76f*k),Color.Transparent),c,r),r,c,blendMode=BlendMode.Plus)
+  }
+ }
+}
+
+// The wave samples the actual chat layer. Canvas still draws the light on older devices.
+@androidx.annotation.RequiresApi(33)
+private class LaunchRipple {
+ private val shader=android.graphics.RuntimeShader("""
+  uniform shader screen;
+  uniform float2 bounds;
+  uniform float phase;
+  half4 main(float2 p) {
+   float2 delta = p - 0.5 * bounds;
+   float d = length(delta);
+   float span = length(bounds);
+   float band = (d / max(span, 1.0) - 0.64 * phase) * 11.0;
+   float amp = exp(-band * band) * (1.0 - phase);
+   float2 stepPx = delta / max(1.0, d) * amp * span;
+   float2 q = p - stepPx * (0.045 * sin(band * 2.4));
+   half4 center = screen.eval(q);
+   return half4(screen.eval(q + 0.004 * stepPx).r, center.g, screen.eval(q - 0.004 * stepPx).b, center.a);
+  }
+ """)
+ fun effect(size:Size,phase:Float):RenderEffect {
+  shader.setFloatUniform("bounds",size.width,size.height)
+  shader.setFloatUniform("phase",phase)
+  return android.graphics.RenderEffect.createRuntimeShaderEffect(shader,"screen").asComposeRenderEffect()
  }
 }

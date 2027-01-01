@@ -126,9 +126,10 @@ import kotlin.math.*
     val s=vm.setup
     Row(Modifier.padding(horizontal=17.dp).fillMaxWidth().pane(Panel,18).clickable{vm.sheet=PocketSheet.Runtime}.heightIn(min=48.dp).padding(9.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
      if(s.error.isNotEmpty())Glyph(R.drawable.ic_circle_alert,Alarm,17)
+     else if(!s.active)Glyph(R.drawable.ic_hard_drive,Sky,17)
      else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
      Spacer(Modifier.width(9.dp))
-     Text(s.label,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     Text(s.label.ifBlank{bi("Скачать среду OMP","Download OMP runtime")},Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
      Glyph(R.drawable.ic_chevron_right,Quiet,15)
     }
