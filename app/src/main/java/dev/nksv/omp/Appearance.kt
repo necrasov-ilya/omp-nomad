@@ -226,13 +226,20 @@ private val tileShape=RoundedCornerShape(14.dp)
    rotate(-23f){leaf(.16f,swatch.surface);leaf(.41f,swatch.accent);leaf(.68f,swatch.partner)}
   }
  }
+ var picking by remember{mutableStateOf(false)}
+ if(picking)AccentPicker(a){picking=false}
  Label("Акцент"){Text(look.accent.title,fontSize=14.sp,color=Muted)}
  val own=look.pack.swatch(dark).accent
  Grid(Accent.entries,5,48.dp,0.dp){accent->
   val chosen=accent==look.accent
-  val c=accent.color(dark,own)
+  val c=if(accent==Accent.CUSTOM)Color(look.custom) else accent.color(dark,own)
   SelectableCell(chosen,Modifier.fillMaxWidth().height(48.dp).semantics{contentDescription=accent.title},
-   Modifier.size(34.dp),CircleShape,c,onClick={a.update{copy(accent=accent)}}){
+   Modifier.size(34.dp),CircleShape,c,onClick={if(accent==Accent.CUSTOM)picking=true else a.update{copy(accent=accent)}}){
+    if(accent==Accent.CUSTOM){
+     Box(Modifier.matchParentSize().background(Brush.sweepGradient(hueWheel),CircleShape),contentAlignment=Alignment.Center){
+      Box(Modifier.size(24.dp).background(c,CircleShape))
+     }
+    }
     if(accent==Accent.AUTO){
      val partner=LocalPartner.current
      Canvas(Modifier.matchParentSize()){drawArc(partner,-45f,180f,true)}
@@ -322,6 +329,7 @@ private val tileShape=RoundedCornerShape(14.dp)
  val look=a.look
  val dark=Ground.luminance()<.5f
  if(look.backdrop!=Backdrop.NONE)Options("Насыщенность",Strength.entries,look.strength,{it.title}){a.update{copy(strength=it)}}
+ if(look.backdrop!=Backdrop.NONE)Options("Скорость",Speed.entries,look.speed,{it.title}){a.update{copy(speed=it)}}
  Gallery("Рисунок",Backdrop.entries,look.backdrop,{it.title},{a.update{copy(backdrop=it)}},98.dp){item->
   Box(Modifier.matchParentSize().background(Ground),contentAlignment=Alignment.Center){
    if(item==Backdrop.NONE)Glyph(R.drawable.ic_x,Quiet,24)

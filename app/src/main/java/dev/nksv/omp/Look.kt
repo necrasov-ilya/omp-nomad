@@ -3,7 +3,7 @@ package dev.nksv.omp
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.*
 
 internal enum class ThemeMode(val title:String){
  SYSTEM("Авто"),LIGHT("Светлая"),DARK("Тёмная"),OLED("OLED"),SAVER("Эко")
@@ -15,7 +15,7 @@ internal enum class Accent(val title:String,private val day:Long=0,private val n
  BERRY("Малиновый",0xFFB31160,0xFFFF83B8),
  ORANGE("Апельсин",0xFFAD4000,0xFFFF9656),
  GOLD("Золотой",0xFF7C5900,0xFFFFD35A),
- MINT("Мятный",0xFF006958,0xFF52DEBB),
+ CUSTOM("Свой цвет"),
  TEAL("Бирюзовый",0xFF006571,0xFF54D5EE),
  SILVER("Серебро",0xFF545B6A,0xFFBCC5D8),
  MONO("Монохром",0xFF202127,0xFFF7F7FA);
@@ -30,9 +30,17 @@ internal enum class Finish(val title:String,val corners:Corners,val spacing:Spac
 }
 internal enum class Glass(val title:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
 internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
+internal enum class Speed(val title:String,val factor:Float){SLOW("Медленно",.5f),NORMAL("Обычно",1f),FAST("Быстро",2f)}
 internal enum class Motion(val title:String){FULL("Полное"),CALM("Спокойное"),OFF("Без анимации")}
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun cormorant()=FontFamily(listOf(400,500,600,700).flatMap{weight->
+ val w=FontWeight(weight)
+ val settings=FontVariation.Settings(FontVariation.weight(weight))
+ listOf(Font(R.font.cormorant,w,variationSettings=settings),
+  Font(R.font.cormorant_italic,w,FontStyle.Italic,variationSettings=settings))
+})
 internal enum class Lettering(val title:String,val family:FontFamily){
- SYSTEM("Системный",FontFamily.Default),SERIF("С засечками",FontFamily.Serif),MONO("Моно",FontFamily.Monospace)
+ SYSTEM("Системный",FontFamily.Default),SERIF("С засечками",cormorant()),MONO("Моно",FontFamily.Monospace)
 }
 internal const val minScale=90
 internal const val maxScale=130
@@ -40,6 +48,7 @@ internal const val scaleStep=5
 
 internal data class Look(
  val theme:ThemeMode=ThemeMode.DARK,val pack:ThemePack=ThemePack.GRAPHITE,val accent:Accent=Accent.AUTO,
+ val custom:Int=0xFFAC2954.toInt(),val recentColors:List<Int> = emptyList(),val speed:Speed=Speed.NORMAL,
  val finish:Finish=Finish.SOLID,val glass:Glass=Glass.GLOSSY,
  val corners:Corners=finish.corners,val spacing:Spacing=finish.spacing,
  val backdrop:Backdrop=Backdrop.NONE,val strength:Strength=Strength.NORMAL,
@@ -66,12 +75,11 @@ private inline fun <reified T:Enum<T>> SharedPreferences.option(key:String,fallb
  return enumValues<T>().find{it.name==name}?:fallback
 }
 private fun SharedPreferences.readLook():Look{
- val finish=when(getString("appearance.finish",null)){
-  "TONAL"->Finish.SOFT
-  else->option("finish",Finish.SOLID)
- }
- val motion=if(getBoolean("appearance.reduceMotion",false))Motion.OFF else Motion.FULL
+ val finish=option("finish",Finish.SOLID)
+ val motion=Motion.FULL
  return Look(
+  custom=getInt("appearance.custom",DefaultLook.custom),speed=option("speed",Speed.NORMAL),
+  recentColors=getString("appearance.colors","").orEmpty().split(",").mapNotNull{it.toIntOrNull()}.take(6),
   theme=option("theme",DefaultLook.theme),pack=option("pack",DefaultLook.pack),accent=option("accent",DefaultLook.accent),
   finish=finish,glass=option("glass",DefaultLook.glass),corners=option("corners",finish.corners),spacing=option("spacing",finish.spacing),
   backdrop=option("backdrop",DefaultLook.backdrop),strength=option("strength",DefaultLook.strength),
@@ -86,17 +94,19 @@ private fun SharedPreferences.readLook():Look{
 @Stable class Appearance(private val prefs:SharedPreferences){
  internal var look by mutableStateOf(prefs.readLook())
   private set
+ internal fun preview(value:Look){look=value}
  internal fun update(change:Look.()->Look){
   val next=look.change()
   if(next==look)return
   look=next
   with(next){
    prefs.edit().putString("appearance.theme",theme.name).putString("appearance.pack",pack.name).putString("appearance.accent",accent.name)
+    .putInt("appearance.custom",custom).putString("appearance.speed",speed.name).putString("appearance.colors",recentColors.joinToString(","))
     .putString("appearance.finish",finish.name).putString("appearance.glass",glass.name)
     .putString("appearance.corners",corners.name).putString("appearance.spacing",spacing.name)
     .putString("appearance.backdrop",backdrop.name).putString("appearance.strength",strength.name)
     .putString("appearance.font",font.name).putInt("appearance.scale",scale)
-    .putBoolean("appearance.contrast",contrast).putString("appearance.motion",motion.name).remove("appearance.reduceMotion")
+    .putBoolean("appearance.contrast",contrast).putString("appearance.motion",motion.name)
     .putBoolean("appearance.colorSteps",colorSteps).putBoolean("appearance.openAiPicker",openAiPicker)
     .apply{
      if(ambient==DefaultLook.ambient)remove("appearance.ambient") else putBoolean("appearance.ambient",ambient)

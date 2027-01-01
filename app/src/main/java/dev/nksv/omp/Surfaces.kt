@@ -1,6 +1,8 @@
 package dev.nksv.omp
 
 import android.os.Build
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +32,11 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
   SideEffect{image.renderEffect=effect}
   image
  }else null
- Box(Modifier.fillMaxSize().background(ground)){
+ val touch=remember{mutableStateOf(Offset.Unspecified)}
+ val responds=look.motion==Motion.FULL&&look.backdrop in listOf(Backdrop.STREAMS,Backdrop.ORBIT)
+ Box(Modifier.fillMaxSize().background(ground).then(if(!responds)Modifier else Modifier.pointerInput(Unit){
+  awaitPointerEventScope{while(true)touch.value=awaitPointerEvent(PointerEventPass.Initial).changes.first().position}
+ })){
   if(look.backdrop!=Backdrop.NONE){
    val wallpaper=if(frost==null)Modifier else {
     val source=rememberGraphicsLayer()
@@ -44,7 +50,7 @@ internal val LocalFrost=staticCompositionLocalOf<GraphicsLayer?>{null}
    }
    BackdropArt(look.backdrop,Blue,LocalPartner.current,ground.luminance()<.5f,
     look.strength.factor*(if(look.highContrast).55f else 1f),look.motion==Motion.FULL,
-    Modifier.matchParentSize().then(wallpaper))
+    Modifier.matchParentSize().then(wallpaper),touch)
   }
   // Use the very same inset as the page, including a tall cutout or caption bar.
   // This strip stays in place even during a horizontal page transition.

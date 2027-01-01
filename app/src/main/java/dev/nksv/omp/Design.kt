@@ -81,7 +81,7 @@ private fun Color.readableOn(bg:Color,dark:Boolean):Color{
 }
 
 internal fun palette(pack:PackColors,dark:Boolean,look:Look):ColorScheme{
- val accent=look.accent.color(dark,pack.accent)
+ val accent=if(look.accent==Accent.CUSTOM)Color(look.custom) else look.accent.color(dark,pack.accent)
  val contrast=look.highContrast
  fun shade(day:Long,night:Long)=Color(if(dark)night else day)
  val edge=if(dark)Color.White else Color.Black
@@ -142,7 +142,7 @@ private fun typography(family:FontFamily):Typography{
   else->true
  }
  val pack=look.pack.swatch(dark)
- val colors=remember(dark,look.theme,look.pack,pack,look.accent,look.finish,look.contrast){palette(pack,dark,look)}
+ val colors=remember(dark,look.theme,look.pack,pack,look.custom,look.accent,look.finish,look.contrast){palette(pack,dark,look)}
  val link=remember(colors){colors.onSurface.copy(alpha=.13f).compositeOver(colors.primary)}
  val type=remember(look.font){typography(look.font.family)}
  val radius=look.corners.factor
@@ -151,8 +151,9 @@ private fun typography(family:FontFamily):Typography{
   Shapes(extraSmall=corner(5),small=corner(10),medium=corner(14),large=corner(20),extraLarge=corner(28))
  }
  val system=LocalDensity.current
- val density=remember(system,look.scale){
-  if(look.scale==100)system else Density(system.density,system.fontScale*look.scale/100f)
+ val density=remember(system,look.scale,look.font){
+  val scale=look.scale/100f*(if(look.font==Lettering.SERIF)1.06f else 1f)
+  if(scale==1f)system else Density(system.density,system.fontScale*scale)
  }
  LocalActivity.current?.window?.let{window->
   SideEffect{

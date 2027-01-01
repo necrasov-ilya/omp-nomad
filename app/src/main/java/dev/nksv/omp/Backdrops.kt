@@ -15,30 +15,31 @@ import kotlin.random.Random
 internal enum class Backdrop(val title:String){
  NONE("Без фона"),AURORA("Сияние"),TOPO("Рельеф"),SILK("Шёлк"),STARS("Созвездия"),MESH("Переливы"),
  AURORA_IMAGE("Север"),DOT_RIPPLE("Рябь"),FLOW_THREADS("Нити"),GLOW_SPILL("Зарево"),
- LIGHT_RAYS("Лучи"),LIQUID_BLOBS("Капли"),MATRIX_RAIN("Матрица"),OSCILLOSCOPE("Сигнал"),
- RADAR("Радар"),CAUSTICS("Блики"),BOKEH("Боке"),ECLIPSE("Затмение"),TIDES("Прибой"),
+ LIGHT_RAYS("Лучи"),LIQUID_BLOBS("Капли"),MATRIX_RAIN("Матрица"),ASCII("ASCII"),TERRAIN("ASCII Terrain"),
+ STREAMS("Потоки"),PLASMA("Плазма"),ORBIT("Орбиты"),CAUSTICS("Блики"),BOKEH("Боке"),ECLIPSE("Затмение"),TIDES("Прибой"),
  CURRENT("Течение"),DUSK("Сумерки")
 }
 
 @Composable internal fun BackdropArt(look:Backdrop,accent:Color,partner:Color,dark:Boolean,
- strength:Float,animate:Boolean,modifier:Modifier=Modifier){
+ strength:Float,animate:Boolean,modifier:Modifier=Modifier,touch:State<Offset>?=null){
  if(look==Backdrop.NONE){Spacer(modifier);return}
  val phase=remember{mutableFloatStateOf(0f)}
- if(animate)LaunchedEffect(Unit){
+ val speed=LocalLook.current.speed.factor
+ if(animate&&androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused)LaunchedEffect(speed){
   var last=withFrameNanos{it}
   while(true){
    val now=withInfiniteAnimationFrameNanos{it}
    if(now-last<30_000_000L)continue
    val dt=min((now-last)*1e-9f,.06f)
    last=now
-   phase.floatValue=(phase.floatValue+dt/26f)%1f
+   phase.floatValue=(phase.floatValue+dt*speed/26f)%1f
   }
  }
  Spacer(modifier.fillMaxSize().drawWithCache{
   if(size.isEmpty())return@drawWithCache onDrawBehind{}
   val art=BackdropDrawing(size,density,accent,partner,strength*(if(dark).91f else 1f),look)
   // Read time only in the draw pass: neither the composition nor the paths change per frame.
-  onDrawBehind{clipRect{art.draw(this,phase.floatValue)}}
+  onDrawBehind{clipRect{art.draw(this,phase.floatValue,touch?.value?:Offset.Unspecified)}}
  })
 }
 
@@ -80,8 +81,10 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
    Backdrop.LIGHT_RAYS->rays()
    Backdrop.LIQUID_BLOBS->droplets()
    Backdrop.MATRIX_RAIN->rain()
-   Backdrop.OSCILLOSCOPE->signal()
-   Backdrop.RADAR->radar()
+   Backdrop.ASCII,Backdrop.TERRAIN->ascii(look==Backdrop.TERRAIN)
+   Backdrop.STREAMS->streams()
+   Backdrop.PLASMA->plasma()
+   Backdrop.ORBIT->orbit()
    Backdrop.CAUSTICS->water()
    Backdrop.BOKEH->bokeh()
    Backdrop.ECLIPSE->eclipse()
@@ -91,7 +94,9 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
   }
  }
 
- fun draw(scope:DrawScope,time:Float){
+ private var pointer=Offset.Zero
+ fun draw(scope:DrawScope,time:Float,point:Offset){
+  pointer=if(point.isSpecified)point else Offset(w*.5f,h*.5f)
   phase=time
   dx=sin(time*TURN)*w*.028f
   dy=sin(time*TURN*2)*h*.018f
@@ -282,39 +287,76 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
   }
  }
 
- private fun signal(){
-  val ticks=Path()
-  for(i in 0..40){
-   val len=if(i%5==0).024f else .008f
-   ticks.moveTo(i*w/40f,h*(.5f-len));ticks.lineTo(i*w/40f,h*(.5f+len))
+ private fun ascii(terrain:Boolean){
+  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+   typeface=android.graphics.Typeface.MONOSPACE;color=a.toArgb()
+   textSize=w/31f
   }
-  layer{drawPath(ticks,ink(b,.12f),style=pen)}
-  repeat(3){i->
-   val trace=Path()
-   for(j in -16..336){
-    val x=j/320f
-    val envelope=.035f+.26f*exp(-((x-.37f)*6).pow(2))+.12f*exp(-((x-.78f)*8).pow(2))
-    val y=.5f+envelope*sin(54f*x+i*.65f)*(.95f-i*.22f)
-    if(j==-16)trace.moveTo(x*w,y*h) else trace.lineTo(x*w,y*h)
-   }
-   layer{translate(dx*(1f-i*.7f),0f){drawPath(trace,ink(if(i==0)a else b,.25f-.07f*i),style=pen)}}
-  }
- }
-
- private fun radar(){
-  val p=at(.56f,.44f)
-  val r=d*.59f
-  val sweep=Brush.sweepGradient(0f to ink(a,0f),.79f to ink(a,0f),1f to ink(a,.21f),center=p)
-  val contacts=listOf(p+Offset(-.38f*r,-.34f*r),p+Offset(.29f*r,-.23f*r),p+Offset(.18f*r,.63f*r))
+  val glyphs="·:-=+*#%@"
+  val row=CharArray(48)
+  val rows=(h/paint.textSize).toInt().coerceIn(1,92)
+  val depth=FloatArray(rows+1){(it+.5f)/(rows+1)}
   layer{
-   for(i in 1..4)drawCircle(ink(b,.15f),i*r/4,p,style=pen)
-   drawLine(ink(b,.11f),Offset(0f,p.y),Offset(w,p.y),hair)
-   drawLine(ink(b,.11f),Offset(p.x,0f),Offset(p.x,h),hair)
-   rotate(phase*360f-22f,p){drawCircle(sweep,r,p);drawLine(ink(a,.23f),p,p+Offset(r,0f),hair)}
-   drawPoints(contacts,PointMode.Points,ink(a,.36f),hair*4.5f,StrokeCap.Round)
+   val t=TURN*phase
+   val canvas=drawContext.canvas.nativeCanvas
+   for(j in depth.indices){
+    val z=depth[j]
+    val y=if(terrain)h*(.23f+.82f*z*z) else h*z
+    val frequency=if(terrain)1f/(.22f+z) else 1f
+    for(i in row.indices){
+     val x=i*.18f
+     val level=sin(x*frequency+t*2+z*6)+cos(x*.63f-z*13+t*3)+sin(x*.45f+z*8-t)
+     row[i]=glyphs[((level+3f)*1.48f).toInt().coerceIn(glyphs.indices)]
+    }
+    paint.alpha=(255*strength*(if(terrain).13f*z else .095f)).toInt().coerceIn(0,255)
+    val wave=sin(z*12+t*2)
+    if(terrain){
+     for(i in row.indices)canvas.drawText(row,i,1,i*w/47,y+w*.038f*wave*sin(i*.2f+z*6+t),paint)
+    }else canvas.drawText(row,0,row.size,0f,y,paint)
+   }
   }
  }
-
+ private fun streams(){
+  val line=Path()
+  layer{
+   val t=phase*TURN
+   repeat(21){i->
+    line.rewind()
+    line.moveTo(-w*.1f,h*(.18f+i*.022f)+dy)
+    line.cubicTo(pointer.x*.8f,pointer.y+h*.19f*sin(t+i*.09f),w*.74f,h*(.12f+.55f*cos(t*2+i*.057f)),w*1.1f,h*(.52f+i*.018f))
+    drawPath(line,ink(lerp(a,b,i/20f),.14f),style=pen)
+   }
+  }
+ }
+ private fun plasma(){
+  repeat(8){i->
+   val color=if(i%2==0)a else b
+   val radius=w*(.46f+.06f*(i%3))
+   val wash=Brush.radialGradient(listOf(ink(color,.19f),ink(color,0f)),Offset.Zero,radius)
+   layer{
+    val t=TURN*phase
+    translate(w*(.5f+.54f*cos(t*(i%2+1)+i*2)),h*(.5f+.54f*sin(t*(i%3+1)+i))){
+     drawCircle(wash,radius,Offset.Zero)
+    }
+   }
+  }
+ }
+ private fun orbit(){
+  val rnd=Random(72)
+  val points=Array(44){at(rnd.nextFloat(),rnd.nextFloat())}
+  val live=points.copyOf()
+  layer{
+   for(i in points.indices){
+    val t=phase*TURN*(1+i%3)+i
+    live[i]=points[i]+Offset(d*.075f*cos(t),d*.075f*sin(t))+(pointer-center)*(.025f*(i%4))
+    drawCircle(ink(if(i%2==0)a else b,.32f),hair*(1f+i%3*.45f),live[i])
+    for(j in 0 until i){
+     val ratio=(live[i]-live[j]).getDistance()/(d*.32f)
+     if(ratio<1f)drawLine(ink(a,.22f*(1-ratio)),live[j],live[i],hair)
+    }
+   }
+  }
+ }
  private fun water(){
   wash(.81f,.22f,.75f,.48f,b,.15f)
   val cell=max(w,h)/6f
