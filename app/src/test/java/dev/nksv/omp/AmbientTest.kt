@@ -56,7 +56,7 @@ class AmbientTest {
   lateinit var root:View
   ui.mainClock.autoAdvance=false
   ui.setContent{PocketTheme{
-   CompositionLocalProvider(LocalWindowInfo provides focused,LocalLook provides DefaultLook.copy(motion=Motion.FULL)){
+   CompositionLocalProvider(LocalWindowInfo provides focused,LocalLook provides DefaultLook.copy(ambient=true,motion=Motion.FULL)){
     root=LocalView.current
     SideEffect{compositions++}
     Box(probe){
@@ -131,25 +131,32 @@ class AmbientTest {
  @Test fun defaultsAndExplicitChoicesSurviveRestartAndPowerSaving(){
   val vm=Pocket(ui.activity)
   val initial=vm.appearance.look
-  check(initial.ambientEnabled&&initial.colorIcons&&!initial.openAiPicker)
-  check(ThemePack.entries.all{initial.copy(pack=it).ambientEnabled})
-  check(!initial.copy(theme=ThemeMode.SAVER).effective(true).ambientEnabled)
-  check(initial.effective(false).let{it.motion==Motion.OFF&&it.ambientEnabled})
+  check(!initial.ambientEnabled&&initial.colorIcons&&!initial.openAiPicker)
+  check(ThemePack.entries.none{initial.copy(pack=it).ambientEnabled})
+  check(!initial.effective(false).ambientEnabled)
   vm.tab=Tabs.Settings
   vm.panel=PocketPanel.Appearance
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   ui.onNodeWithText("Фон").performClick()
   ui.onNodeWithText("Ambient").assertDoesNotExist()
   ui.onNodeWithText("Стиль").performClick()
-  ui.onNodeWithText("Ambient").assertIsOn().performClick().assertIsOff()
+  val toggle=ui.onNodeWithText("Ambient")
+  toggle.assertIsOff().performClick().assertIsOn()
+  ui.runOnIdle{
+   val enabled=Appearance(vm.prefs).look
+   check(enabled==initial.copy(ambient=true))
+   check(enabled.effective(false).let{it.motion==Motion.OFF&&it.ambientEnabled})
+  }
+  toggle.performClick().assertIsOff()
+  ui.runOnIdle{check(Appearance(vm.prefs).look==initial)}
+  toggle.performClick().assertIsOn()
   ui.onNodeWithText("Цветные значки").assertIsOn().performClick().assertIsOff()
   ui.onNodeWithText("Список").assertIsSelected()
   ui.onNodeWithText("OpenAI").performScrollTo().performClick().assertIsSelected()
   ui.runOnIdle{
    val saved=Appearance(vm.prefs).look
-   check(!saved.ambientEnabled&&saved.openAiPicker)
-   check(saved==initial.copy(ambient=false,colorIcons=false,openAiPicker=true))
-   vm.appearance.update{copy(ambient=true,colorIcons=true,pack=ThemePack.PAPER,theme=ThemeMode.SAVER)}
+   check(saved==initial.copy(ambient=true,colorIcons=false,openAiPicker=true))
+   vm.appearance.update{copy(colorIcons=true,pack=ThemePack.PAPER,theme=ThemeMode.SAVER)}
    val eco=Appearance(vm.prefs).look
    check(eco.ambient&&eco.colorIcons)
    check(eco.effective(true).let{!it.ambientEnabled&&!it.colorIcons})
@@ -157,6 +164,15 @@ class AmbientTest {
    vm.appearance.update{DefaultLook}
    check(Appearance(vm.prefs).look==DefaultLook&&!vm.prefs.contains("appearance.ambient")&&!vm.prefs.contains("appearance.colorIcons"))
   }
+ }
+
+ @Test fun upgradingWithoutAmbientPreferenceKeepsTheLightOff(){
+  val prefs=ui.activity.getSharedPreferences("preAmbient",0)
+  prefs.edit().putString("appearance.pack","OCEAN").putBoolean("appearance.colorSteps",true).apply()
+  val appearance=Appearance(prefs)
+  check(!appearance.look.ambientEnabled&&appearance.look.colorSteps)
+  appearance.update{copy(theme=ThemeMode.OLED)}
+  check(!Appearance(prefs).look.ambientEnabled)
  }
 
  @Test fun previewExtendsUnderBothRoundedCornersOfTheTabSheet(){
@@ -235,7 +251,7 @@ class AmbientTest {
 
  @Test fun wallpaperStopsAtHeaderButAmbientCrossesGestureInset(){
   val vm=Pocket(ui.activity)
-  vm.appearance.update{copy(motion=Motion.CALM,backdrop=Backdrop.MESH)}
+  vm.appearance.update{copy(ambient=true,motion=Motion.CALM,backdrop=Backdrop.MESH)}
   ui.runOnUiThread{WindowCompat.setDecorFitsSystemWindows(ui.activity.window,false)}
   lateinit var root:View
   var top=0

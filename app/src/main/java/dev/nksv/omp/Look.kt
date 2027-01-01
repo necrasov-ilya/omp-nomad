@@ -45,7 +45,7 @@ internal data class Look(
  val backdrop:Backdrop=Backdrop.NONE,val strength:Strength=Strength.NORMAL,
  val font:Lettering=Lettering.SYSTEM,val scale:Int=100,val contrast:Boolean=false,
  val motion:Motion=Motion.FULL,val colorSteps:Boolean=false,
- val ambient:Boolean=true,val openAiPicker:Boolean=false,val colorIcons:Boolean=true
+ val ambient:Boolean=false,val openAiPicker:Boolean=false,val colorIcons:Boolean=true
 ){
  fun styled(style:Finish)=copy(finish=style,corners=style.corners,spacing=style.spacing)
  val black get()=theme==ThemeMode.OLED||theme==ThemeMode.SAVER
