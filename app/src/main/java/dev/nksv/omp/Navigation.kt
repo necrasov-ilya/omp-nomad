@@ -172,10 +172,10 @@ private fun projectTransition(forward:Boolean,direction:Int):ContentTransform{
    else->null
   })
   val bottomBar=bars.only(WindowInsetsSides.Bottom)
-  if(shown){
+  if(LocalLook.current.ambientEnabled){
    val position=if(tracking)scrub.position else if(recent)chatSlot.toFloat() else slot.toFloat()
    DockAmbient(vm,Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{alpha=dockFraction},
-    dockSpace,bottomBar,(position+.5f)/destinations.size,tracking)
+    dockHeight+dockMargin*2,bottomBar,(position+.5f)/destinations.size,tracking,shown)
   }
   val safeBottom=WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
   val dockInsets=bottomBar.add(WindowInsets(bottom=dockHeight+dockMargin*2)).union(safeBottom)

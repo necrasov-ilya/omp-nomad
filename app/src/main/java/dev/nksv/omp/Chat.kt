@@ -108,10 +108,10 @@ import kotlin.math.*
   val canvas=if(header&&!floating)Modifier.clip(RoundedCornerShape(topStart=radius,topEnd=radius)) else Modifier
   Conversation(vm,Modifier.weight(1f).then(canvas),turn,topBar={
    if(floating)actions()
-   if(header)Spacer(Modifier.height(HeaderGap))
+   if(header&&vm.project==null)Spacer(Modifier.height(HeaderGap))
    if(header)vm.project?.let{project->
     Row(Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(onClick=touch{vm.openProject(project.id,focusInput=false)})
-     .heightIn(min=48.dp).padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+     .heightIn(min=48.dp).padding(start=14.dp,end=14.dp,top=4.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
      ProjectBadge(project,small=true)
      Text(project.name,color=Sky,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
      Glyph(R.drawable.ic_chevron_right,Muted,15)

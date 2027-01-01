@@ -196,7 +196,7 @@ data class Line(val who:String,val body:String="",val steps:List<Step> = emptyLi
  }
 }
 data class Project(
- val name:String,val id:String=uuid(),val pinned:Boolean=true,
+ val name:String,val id:String=uuid(),val pinned:Boolean=false,
  val icon:String="folder",val color:String="neutral",val created:Long=System.currentTimeMillis()
 ){
  fun asJson()=json("name" to name,"id" to id,"pinned" to pinned,"icon" to icon,"color" to color,"created" to created)

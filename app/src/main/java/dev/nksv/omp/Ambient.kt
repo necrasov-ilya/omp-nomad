@@ -49,7 +49,7 @@ internal fun Pocket.ambientActivity():AmbientActivity=when(tab){
 internal val LocalAmbient=staticCompositionLocalOf<AmbientBinding?>{null}
 
 @Composable internal fun DockAmbient(vm:Pocket,modifier:Modifier,dock:Dp,bars:WindowInsets,
- focus:Float,tracking:Boolean){
+ focus:Float,tracking:Boolean,shown:Boolean=true){
  if(!LocalLook.current.ambientEnabled)return
  val binding=LocalAmbient.current!!
  val voice=binding.voice
@@ -65,10 +65,13 @@ internal val LocalAmbient=staticCompositionLocalOf<AmbientBinding?>{null}
  }}
  // The pulse follows changes in this section only. Its energy decays independently
  // of the content's recompositions, including long answers with frequent updates.
+ // Changing tabs moves the light, but is not itself an event inside a tab.
+ var lastTab by remember{mutableStateOf(vm.tab)}
  LaunchedEffect(vm.tab,event,activity,vm.sheet){
-  if(vm.sheet==PocketSheet.None)binding.pulse++
+  if(vm.tab==lastTab&&vm.sheet==PocketSheet.None)binding.pulse++
+  lastTab=vm.tab
  }
- val animated=!LocalHistoryOpen.current&&vm.sheet==PocketSheet.None
+ val animated=shown&&!LocalHistoryOpen.current&&vm.sheet==PocketSheet.None
  LightField(modifier,dock+112.dp,focus,activity,tracking,
   voice,binding,animated,inside=false,bars=bars)
 }

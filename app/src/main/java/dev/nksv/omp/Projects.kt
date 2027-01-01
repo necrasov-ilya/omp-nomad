@@ -28,10 +28,72 @@ import java.util.Locale
 
 // Store stable keys rather than resource IDs, which change between builds.
 private data class Mark(val key:String,val name:String,val icon:Int)
+private val markGroups get()=listOf(bi("Основные","Basics"),bi("Разработка","Dev"),bi("Работа","Work"),bi("Творчество","Studio"),bi("Исследования","Research"),bi("Личное","Personal"))
+private val ranges=listOf(0..5,6..17,18..29,30..41,42..53,54..65)
 private val marks=listOf(
  Mark("folder","Папка",R.drawable.ic_folder),Mark("book","Книга",R.drawable.ic_book_open),
  Mark("code","Код",R.drawable.ic_code_2),Mark("tasks","Задачи",R.drawable.ic_list_checks),
- Mark("globe","Мир",R.drawable.ic_globe),Mark("star","Звезда",R.drawable.ic_star)
+ Mark("globe","Мир",R.drawable.ic_globe),Mark("star","Звезда",R.drawable.ic_star),
+ Mark("code_xml","Разметка",R.drawable.ic_code_xml),
+ Mark("braces","Скрипт",R.drawable.ic_braces),
+ Mark("file_code_2","Исходники",R.drawable.ic_file_code_2),
+ Mark("folder_git_2","Репозиторий",R.drawable.ic_folder_git_2),
+ Mark("git_branch","Ветка",R.drawable.ic_git_branch),
+ Mark("terminal","Терминал",R.drawable.ic_terminal),
+ Mark("cpu","Процессор",R.drawable.ic_cpu),
+ Mark("database","База",R.drawable.ic_database),
+ Mark("server","Сервер",R.drawable.ic_server),
+ Mark("network","Сеть",R.drawable.ic_network),
+ Mark("cloud","Облако",R.drawable.ic_cloud),
+ Mark("plug","Интеграции",R.drawable.ic_plug),
+ Mark("archive","Архив",R.drawable.ic_archive),
+ Mark("files","Файлы",R.drawable.ic_files),
+ Mark("file_text","Документы",R.drawable.ic_file_text),
+ Mark("inbox","Входящие",R.drawable.ic_inbox),
+ Mark("paperclip","Вложения",R.drawable.ic_paperclip),
+ Mark("pencil","Карандаш",R.drawable.ic_pencil),
+ Mark("square_pen","Заметки",R.drawable.ic_square_pen),
+ Mark("save","Сохранение",R.drawable.ic_save),
+ Mark("clock","Сроки",R.drawable.ic_clock),
+ Mark("history","История",R.drawable.ic_history),
+ Mark("pin","Важное",R.drawable.ic_pin),
+ Mark("list_tree","План",R.drawable.ic_list_tree),
+ Mark("camera","Камера",R.drawable.ic_camera),
+ Mark("image","Фото",R.drawable.ic_image),
+ Mark("audio_lines","Аудио",R.drawable.ic_audio_lines),
+ Mark("mic","Запись",R.drawable.ic_mic),
+ Mark("volume_2","Звук",R.drawable.ic_volume_2),
+ Mark("type","Шрифт",R.drawable.ic_type),
+ Mark("layers","Слои",R.drawable.ic_layers),
+ Mark("layout_grid","Макет",R.drawable.ic_layout_grid),
+ Mark("panels_top_left","Интерфейс",R.drawable.ic_panels_top_left),
+ Mark("sparkles","Идеи",R.drawable.ic_sparkles),
+ Mark("eye","Просмотр",R.drawable.ic_eye),
+ Mark("scan_text","Сканирование",R.drawable.ic_scan_text),
+ Mark("brain","Мозг",R.drawable.ic_brain),
+ Mark("book_marked","Справочник",R.drawable.ic_book_marked),
+ Mark("activity","Анализ",R.drawable.ic_activity),
+ Mark("search","Поиск",R.drawable.ic_search),
+ Mark("filter","Фильтр",R.drawable.ic_filter),
+ Mark("circle_help","Вопросы",R.drawable.ic_circle_help),
+ Mark("monitor_smartphone","Устройства",R.drawable.ic_monitor_smartphone),
+ Mark("hard_drive","Диск",R.drawable.ic_hard_drive),
+ Mark("settings","Настройки",R.drawable.ic_settings),
+ Mark("wrench","Инструменты",R.drawable.ic_wrench),
+ Mark("zap","Энергия",R.drawable.ic_zap),
+ Mark("box","Объект",R.drawable.ic_box),
+ Mark("house","Дом",R.drawable.ic_house),
+ Mark("user_round","Профиль",R.drawable.ic_user_round),
+ Mark("messages_square","Общение",R.drawable.ic_messages_square),
+ Mark("share_2","Обмен",R.drawable.ic_share_2),
+ Mark("key_round","Ключ",R.drawable.ic_key_round),
+ Mark("lock","Приватное",R.drawable.ic_lock),
+ Mark("shield_check","Защита",R.drawable.ic_shield_check),
+ Mark("battery_medium","Батарея",R.drawable.ic_battery_medium),
+ Mark("plug_zap","Питание",R.drawable.ic_plug_zap),
+ Mark("send","Отправка",R.drawable.ic_send),
+ Mark("download","Загрузки",R.drawable.ic_download),
+ Mark("keyboard","Клавиатура",R.drawable.ic_keyboard)
 )
 private data class Tint(val key:String,val name:String,val dark:Color,val light:Color)
 private val tints=listOf(
@@ -75,10 +137,18 @@ private fun Pocket.editProject(p:Project?){
    Field(name,"Название проекта"){name=it.take(80)}
    if(duplicate)Text(stringResource(R.string.nav_duplicate_project),color=Alarm,fontSize=13.sp,lineHeight=18.sp,
     modifier=Modifier.padding(horizontal=6.dp))
-   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+   var category by rememberSaveable(old?.id){mutableIntStateOf(ranges.indexOfFirst{marks.indexOfFirst{m->m.key==icon} in it}.coerceAtLeast(0))}
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+    markGroups.forEachIndexed{i,label->
+     Text(label,Modifier.clip(CircleShape).background(if(category==i)Surface2 else Color.Transparent)
+      .clickable{category=i}.padding(10.dp,10.dp),color=if(category==i)Sky else Muted,fontSize=13.sp)
+    }
+   }
+   key(category){Column{
+   for(row in ranges[category].chunked(6))Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
     horizontalArrangement=Arrangement.SpaceEvenly){
     val ink=(tints.find{it.key==color}?:tints.first()).ink()
-    for(mark in marks){
+    for(mark in row.map(marks::get)){
      val selected=icon==mark.key
      SelectableCell(selected,Modifier.size(48.dp),Modifier.size(40.dp),rounded(13),
       if(selected)ink.copy(.15f) else Color.Transparent,onClick={icon=mark.key}){
@@ -86,6 +156,7 @@ private fun Pocket.editProject(p:Project?){
      }
     }
    }
+   }}
    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
     horizontalArrangement=Arrangement.SpaceEvenly){
     for(tint in tints){
@@ -183,12 +254,16 @@ private fun Pocket.editProject(p:Project?){
    return@Column
   }
   val dates=remember(vm.chats){vm.chats.groupBy{it.projectId}.mapValues{(_,rows)->rows.maxOf{it.time}}}
+  val hasPins=vm.projects.any{it.pinned}
+  LaunchedEffect(hasPins){if(!hasPins&&pinned){pinned=false;list.requestScrollToItem(0)}}
   val rows=remember(vm.projects,query,pinned,dates){
-   vm.projects.filter{(!pinned||it.pinned)&&it.name.contains(query.trim(),ignoreCase=true)}
+   vm.projects.filter{(!hasPins||!pinned||it.pinned)&&it.name.contains(query.trim(),ignoreCase=true)}
     .sortedWith(compareByDescending<Project>{it.pinned}.thenByDescending{dates[it.id]?:it.created})
   }
   val format=remember{SimpleDateFormat("d MMMM",Locale.forLanguageTag("ru"))}
-  TabsRow(listOf("Все","Закреплённые"),if(pinned)1 else 0){pinned=it==1;list.requestScrollToItem(0)}
+  androidx.compose.animation.AnimatedVisibility(hasPins){
+   TabsRow(listOf("Все","Закреплённые"),if(pinned)1 else 0){pinned=it==1;list.requestScrollToItem(0)}
+  }
   LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,contentPadding=PaddingValues(10.dp,10.dp)){
    if(rows.isEmpty())item{Message(if(query.isBlank())"Нет закреплённых проектов" else "Ничего не найдено")}
    items(rows,key={it.id}){p->
