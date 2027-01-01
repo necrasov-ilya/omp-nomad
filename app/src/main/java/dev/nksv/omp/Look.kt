@@ -5,10 +5,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.*
 
-internal enum class ThemeMode(val title:String){
+internal enum class ThemeMode(val labelRu:String){
  SYSTEM("Авто"),LIGHT("Светлая"),DARK("Тёмная"),OLED("OLED"),SAVER("Эко")
 }
-internal enum class Accent(val title:String,private val day:Long=0,private val night:Long=0){
+internal enum class Accent(val labelRu:String,private val day:Long=0,private val night:Long=0){
  AUTO("Из палитры"),
  BLUE("Синий",0xFF1554CD,0xFF71A7FF),
  IRIS("Ирис",0xFF6732C4,0xFFB098FF),
@@ -21,17 +21,17 @@ internal enum class Accent(val title:String,private val day:Long=0,private val n
  MONO("Монохром",0xFF202127,0xFFF7F7FA);
  fun color(dark:Boolean,own:Color)=if(this==AUTO)own else Color(if(dark)night else day)
 }
-internal enum class Corners(val title:String,val factor:Float){SMALL("Прямые",.16f),MEDIUM("Мягкие",.60f),ROUND("Круглые",1f)}
-internal enum class Spacing(val title:String,val delta:Int){TIGHT("Плотно",-4),NORMAL("Обычно",0),LOOSE("Свободно",4)}
-internal enum class Finish(val title:String,val corners:Corners,val spacing:Spacing){
+internal enum class Corners(val labelRu:String,val factor:Float){SMALL("Прямые",.16f),MEDIUM("Мягкие",.60f),ROUND("Круглые",1f)}
+internal enum class Spacing(val labelRu:String,val delta:Int){TIGHT("Плотно",-4),NORMAL("Обычно",0),LOOSE("Свободно",4)}
+internal enum class Finish(val labelRu:String,val corners:Corners,val spacing:Spacing){
  SOLID("Базовый",Corners.ROUND,Spacing.NORMAL),
  GLASS("Стекло",Corners.ROUND,Spacing.NORMAL),
  SOFT("Мягкий",Corners.ROUND,Spacing.LOOSE)
 }
-internal enum class Glass(val title:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
-internal enum class Strength(val title:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
-internal enum class Speed(val title:String,val factor:Float){SLOW("Медленно",.5f),NORMAL("Обычно",1f),FAST("Быстро",2f)}
-internal enum class Motion(val title:String){FULL("Полное"),CALM("Спокойное"),OFF("Без анимации")}
+internal enum class Glass(val labelRu:String){GLOSSY("Линза"),CLEAR("Прозрачное"),FROSTED("Матовое")}
+internal enum class Strength(val labelRu:String,val factor:Float){FAINT("Тихий",.6f),NORMAL("Обычный",1f),BOLD("Яркий",1.5f)}
+internal enum class Speed(val labelRu:String,val factor:Float){SLOW("Медленно",.5f),NORMAL("Обычно",1f),FAST("Быстро",2f)}
+internal enum class Motion(val labelRu:String){FULL("Полное"),CALM("Спокойное"),OFF("Без анимации")}
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun cormorant()=FontFamily(listOf(400,500,600,700).flatMap{weight->
  val w=FontWeight(weight)
@@ -39,7 +39,7 @@ private fun cormorant()=FontFamily(listOf(400,500,600,700).flatMap{weight->
  listOf(Font(R.font.cormorant,w,variationSettings=settings),
   Font(R.font.cormorant_italic,w,FontStyle.Italic,variationSettings=settings))
 })
-internal enum class Lettering(val title:String,val family:FontFamily){
+internal enum class Lettering(val labelRu:String,val family:FontFamily){
  SYSTEM("Системный",FontFamily.Default),SERIF("С засечками",cormorant()),MONO("Моно",FontFamily.Monospace)
 }
 internal const val minScale=90
@@ -115,3 +115,14 @@ private fun SharedPreferences.readLook():Look{
   }
  }
 }
+
+internal val ThemeMode.title get()=styleTitle(labelRu)
+internal val Accent.title get()=styleTitle(labelRu)
+internal val Corners.title get()=styleTitle(labelRu)
+internal val Spacing.title get()=styleTitle(labelRu)
+internal val Finish.title get()=styleTitle(labelRu)
+internal val Glass.title get()=styleTitle(labelRu)
+internal val Strength.title get()=styleTitle(labelRu)
+internal val Speed.title get()=styleTitle(labelRu)
+internal val Motion.title get()=styleTitle(labelRu)
+internal val Lettering.title get()=styleTitle(labelRu)

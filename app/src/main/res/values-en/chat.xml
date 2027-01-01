@@ -1,0 +1,23 @@
+<resources>
+    <string name="import_chat_changed">The chat changed. Choose the files in the right chat.</string>
+    <string name="import_wait">Wait for the files to finish importing</string>
+    <string name="import_busy">Wait for work in this folder to finish</string>
+    <string name="import_full">This message already has %1$d attachments. Remove one to add another.</string>
+    <string name="import_unavailable">No file picker installed on this device</string>
+    <string name="add_title">Add to message</string>
+    <string name="add_photo">Photos</string>
+    <string name="add_files">Files</string>
+    <string name="add_camera">Camera</string>
+    <string name="add_limit">%1$d of %2$d attachments · up to %3$d MB per file</string>
+    <string name="add_action">Add</string>
+    <string name="add_full_access">Add · full access</string>
+    <string name="choose_model">Choose model</string>
+    <string name="edit_effort">Change reasoning effort</string>
+    <string name="message_hint">Task for OMP</string>
+    <string name="message_files">What should I do with the files?</string>
+    <string name="message_next">Refine the task</string>
+    <string name="send_message">Send</string>
+    <string name="stop_task">Stop</string>
+    <string name="importing">Adding files</string>
+    <string name="share_error">Could not share the message. Check free space and available apps.</string>
+</resources>

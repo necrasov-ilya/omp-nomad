@@ -1,0 +1,11 @@
+<resources>
+    <string name="asr_storage">Could not create the dictation folder. Check free space.</string>
+    <string name="asr_remove">Could not remove dictation files. Try again.</string>
+    <string name="asr_language">Choose a dictation language.</string>
+    <string name="asr_missing">Download TinyASR first.</string>
+    <string name="asr_open">Could not open TinyASR. Remove the model and download it again in Voice input settings.</string>
+    <string name="asr_engine">This build does not include TinyASR.</string>
+    <string name="asr_invalid">Model file damaged. Download it again.</string>
+    <string name="asr_host">Could not verify the TinyASR download URL.</string>
+    <string name="asr_http">Hugging Face returned HTTP %1$d. Try again later.</string>
+</resources>

@@ -28,7 +28,7 @@ private const val ADDITIONAL=32
 class MainActivity:ComponentActivity(){
  private val vm get()=(application as PocketApp).vm
  private val notifications=registerForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-  if(!granted)vm.toast("Задача продолжится без уведомлений. Включить их можно в настройках.")
+  if(!granted)vm.toast(bi("Задача продолжится без уведомлений. Включить их можно в настройках.","The task will continue without notifications. Enable them in settings."))
   else {vm.notificationRevision++;vm.runtime.visibility()}
  }
  override fun onCreate(savedInstanceState:Bundle?){
@@ -61,6 +61,7 @@ class MainActivity:ComponentActivity(){
  override fun onResume(){
   super.onResume()
   vm.notificationRevision++
+  vm.runtime.visibility()
   vm.prefs.edit().remove("returnSettings").apply()
  }
  override fun onStart(){super.onStart();vm.visible=true;vm.runtime.visibility()}

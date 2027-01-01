@@ -1,0 +1,8 @@
+<resources>
+    <string name="server_tokens">Token limits</string>
+    <string name="server_context">Context window</string>
+    <string name="server_reply">Maximum reply</string>
+    <string name="server_limits_hint">These settings apply to all models on the server. The context includes history, prompt and reply.</string>
+    <string name="server_limits_invalid">Enter positive whole numbers. The reply limit must be smaller than the context window.</string>
+    <string name="server_limits_reset">Restore default limits</string>
+</resources>

@@ -1,0 +1,29 @@
+<resources>
+    <string name="voice_title">Voice input</string>
+    <string name="voice_mic">Dictate</string>
+    <string name="voice_local">TinyASR RU-IT</string>
+    <string name="voice_upgrade">Download RU-IT to replace the previous model</string>
+    <string name="voice_description">On-device dictation without saving audio</string>
+    <string name="voice_size">Download from Hugging Face · %1$d MB</string>
+    <string name="voice_downloading">Downloading model · %1$d %%</string>
+    <string name="voice_installed">On this device</string>
+    <string name="voice_language">Dictation language</string>
+    <string name="voice_recording">Recording · %1$s of %2$s</string>
+    <string name="voice_finish">Insert into draft</string>
+    <string name="voice_stop">Cancel recording</string>
+    <string name="voice_cancel">Cancel</string>
+    <string name="voice_processing">Transcribing on this device…</string>
+    <string name="voice_no_speech">No speech detected. Check the language and try again.</string>
+    <string name="voice_paused">Recording canceled when you left the app.</string>
+    <string name="voice_permission">Allow microphone access for dictation.</string>
+    <string name="voice_settings">Open app settings</string>
+    <string name="voice_unavailable">Microphone unavailable. Check whether another app is using it.</string>
+    <string name="voice_failed">Could not transcribe speech. Check the model and try again.</string>
+    <string name="voice_download_error">Could not download the model. Check your connection and free space.</string>
+    <string name="voice_system">Dictate with Android</string>
+    <string name="voice_system_hint">The system service may send audio over the network.</string>
+    <string name="voice_no_service">Android voice input is unavailable on this device.</string>
+    <string name="voice_delete">Delete model</string>
+    <string name="voice_delete_question">Remove TinyASR from this device?</string>
+    <string name="voice_delete_detail">Your drafts will be kept. Download the model again to use local dictation.</string>
+</resources>

@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.drawscope.*
 import kotlin.math.*
 import kotlin.random.Random
 
-internal enum class Backdrop(val title:String){
+internal enum class Backdrop(val labelRu:String){
  NONE("Без фона"),AURORA("Сияние"),TOPO("Рельеф"),SILK("Шёлк"),STARS("Созвездия"),MESH("Переливы"),
  AURORA_IMAGE("Север"),DOT_RIPPLE("Рябь"),FLOW_THREADS("Нити"),GLOW_SPILL("Зарево"),
  LIGHT_RAYS("Лучи"),LIQUID_BLOBS("Капли"),MATRIX_RAIN("Матрица"),ASCII("ASCII"),TERRAIN("ASCII Terrain"),
@@ -480,3 +480,5 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
   lens(.49f,.79f,.24f,a);lens(.59f,.89f,.16f,b);lens(.16f,.71f,.08f,b)
  }
 }
+
+internal val Backdrop.title get()=styleTitle(labelRu)

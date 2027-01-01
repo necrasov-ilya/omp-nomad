@@ -67,7 +67,7 @@ import kotlin.math.*
 @Composable fun Confirm(title:String,text:String,action:String,cancel:()->Unit,ok:()->Unit){
  val pulse=rememberPulse()
  AlertDialog(onDismissRequest=cancel,title={Text(title,fontSize=18.sp)},text={Text(text,fontSize=15.sp,color=Muted)},
-  confirmButton={TextButton({pulse(Pulse.Confirm);ok()}){Text(action,color=Alarm)}},dismissButton={TextButton({pulse(Pulse.Cancel);cancel()}){Text("Отмена")}},containerColor=Panel)
+  confirmButton={TextButton({pulse(Pulse.Confirm);ok()}){Text(action,color=Alarm)}},dismissButton={TextButton({pulse(Pulse.Cancel);cancel()}){Text(bi("Отмена","Cancel"))}},containerColor=Panel)
 }
 @Composable fun Root(vm:Pocket){
  val pick=rememberImport(vm)
@@ -137,7 +137,7 @@ import kotlin.math.*
   PocketSheet.Access->AccessSheet(vm)
   PocketSheet.Search->SearchSheet(vm)
   PocketSheet.Shortcuts->AgentShortcuts(vm)
-  PocketSheet.ForgetMemory->Confirm("Очистить память OMP?","Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","Очистить",{vm.sheet=PocketSheet.None}){vm.clearMemory()}
+  PocketSheet.ForgetMemory->Confirm(bi("Очистить память OMP?","Clear OMP memory?"),bi("Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","This removes Mnemopi entries for this folder. Existing messages and context stay intact."),bi("Очистить","Clear"),{vm.sheet=PocketSheet.None}){vm.clearMemory()}
   PocketSheet.Connection->CompositionLocalProvider(LocalCompactUi provides false){ConnectionSheet(vm)}
   PocketSheet.Storage->StorageSheet(vm)
   PocketSheet.Runtime->RuntimeSheet(vm)
@@ -153,11 +153,13 @@ import kotlin.math.*
  ForkDialog(vm)
  vm.pendingDelete?.let{d->
   val details=when{
-   d.projectId!=null->"Общие файлы проекта сохранятся."
-   vm.chats.any{it.id!=d.id&&it.workspaceId==d.workspaceId}->"Другие ветки и общие файлы сохранятся."
-   else->"История и локальные файлы будут удалены."
+   d.remote->bi("Ссылка и черновик удалятся с телефона. Работа на компьютере продолжится.","The link and draft will be removed from this phone. Work will continue on the computer.")
+   d.projectId!=null->bi("Общие файлы проекта сохранятся.","Shared project files will be kept.")
+   vm.chats.any{it.id!=d.id&&it.workspaceId==d.workspaceId}->bi("Другие ветки и общие файлы сохранятся.","Other branches and shared files will be kept.")
+   else->bi("История и локальные файлы будут удалены.","History and local files will be deleted.")
   }
-  Confirm("Удалить чат?","«${d.pretty}». $details","Удалить",{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
+  Confirm(if(d.remote)bi("Забыть сеанс?","Forget session?") else bi("Удалить чат?","Delete chat?"),
+   "«${d.pretty}». $details",if(d.remote)bi("Забыть","Forget") else bi("Удалить","Delete"),{vm.pendingDelete=null}){vm.pendingDelete=null;vm.remove(d)}
  }
  if(vm.tab==Tabs.Chat&&vm.panel==PocketPanel.None&&vm.sheet==PocketSheet.None&&!drawer.isOpen&&vm.activeRun?.deferred==false){
   vm.pending?.let{j->key(vm.active.id,j){RequestSheet(vm,j)}}
@@ -203,14 +205,14 @@ private class Setting(val keywords:String,val draw:@Composable ()->Unit)
  val manager=remember(vm){vm.ctx.getSystemService(android.app.NotificationManager::class.java)}
  val enabled=remember(manager,vm.notificationRevision){manager.areNotificationsEnabled()}
  val launch=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){vm.notificationRevision++}
- Item(R.drawable.ic_clock,"Уведомления",extra=if(enabled)"Включены" else "Выключены"){
+ Item(R.drawable.ic_clock,bi("Уведомления","Notifications"),extra=if(enabled)bi("Включены","On") else bi("Выключены","Off")){
   runCatching{
    vm.prefs.edit().putBoolean("returnSettings",true).apply()
    launch.launch(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,vm.ctx.packageName))
   }.recoverCatching{
    launch.launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",vm.ctx.packageName,null)))
-  }.onFailure{vm.prefs.edit().remove("returnSettings").apply();vm.toast(vm.ctx.getString(R.string.nav_notifications_hint))}
+  }.onFailure{vm.prefs.edit().remove("returnSettings").apply();vm.toast(Language.localized(vm.ctx).getString(R.string.nav_notifications_hint))}
  }
 }
 
@@ -226,42 +228,42 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
  var searching by androidx.compose.runtime.saveable.rememberSaveable{mutableStateOf(false)}
  val close={searching=false;query=""}
  BackHandler(searching){close()}
- val sections=remember(vm,vm.busy){
+ val sections=remember(vm,vm.busy,Language.english){
   listOf(
    listOfNotNull(
-    Setting("Среда OMP на телефоне обновление"){RuntimeStatus(vm)},
-    Setting("Хранилище кеш пакеты Storage cache"){Item(R.drawable.ic_hard_drive,bi("Хранилище","Storage")){vm.sheet=PocketSheet.Storage}},
+    Setting(bi("Среда OMP на телефоне обновление","OMP environment device update install")){RuntimeStatus(vm)},
+    Setting(bi("Хранилище кеш пакеты Storage cache","Storage cache packages")){Item(R.drawable.ic_hard_drive,bi("Хранилище","Storage")){vm.sheet=PocketSheet.Storage}},
     Setting("Collab компьютер удалённо remote"){Item(R.drawable.ic_monitor_smartphone,"Collab"){vm.panel=PocketPanel.Collab}},
     Setting("Активные задачи parallel tasks"){Item(R.drawable.ic_activity,bi("Параллельные задачи","Parallel tasks"),extra=vm.runs.size.toString()){vm.sheet=PocketSheet.Runs}}
    ),
    listOf(
-    Setting("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация цветные значки иконки статусы эффекты выбор модели список OpenAI"){
-     Item(R.drawable.ic_sliders_horizontal,"Оформление"){vm.panel=PocketPanel.Appearance}
+    Setting(bi("Оформление тема палитра акцент цвет шрифт стиль материал стекло фон анимации размер текста светлая тёмная OLED контраст движение Ambient эмбиент пиксели подсветка навигация цветные значки иконки статусы эффекты выбор модели список OpenAI","Appearance theme palette accent style color font glass animation size text light dark OLED contrast motion Ambient navigation icons effects model picker OpenAI")){
+     Item(R.drawable.ic_sliders_horizontal,bi("Оформление","Appearance")){vm.panel=PocketPanel.Appearance}
     },
     Setting("Язык Language English Русский"){Item(R.drawable.ic_globe,bi("Язык","Language"),extra=when(Language.choice){"en"->"English";"ru"->"Русский";else->bi("Системный","System")}){Language.cycle(vm)}},
-    Setting("Уведомления оповещения разрешения Android"){NotificationSetting(vm)},
-    Setting("Виброотклик вибрация тактильный"){Item(R.drawable.ic_vibrate,"Виброотклик",toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
+    Setting(bi("Уведомления оповещения разрешения Android","Notifications alerts Android permission")){NotificationSetting(vm)},
+    Setting(bi("Виброотклик вибрация тактильный","Haptics vibration feedback")){Item(R.drawable.ic_vibrate,bi("Виброотклик","Haptics"),toggle=vm.tactile){vm.toggle("touch",!vm.tactile)}}
    ),
    listOf(
-    Setting("Агент OMP память правила заметки Magic Words магические слова контекст повторы тетрадь субагенты JavaScript сжатие"){
-     Item(R.drawable.ic_sparkles,"Агент OMP"){vm.panel=PocketPanel.Agent}
+    Setting(bi("Агент OMP память правила заметки Magic Words магические слова контекст повторы тетрадь субагенты JavaScript сжатие","OMP agent memory rules notes magic words context retries notebook subagents JavaScript compaction")){
+     Item(R.drawable.ic_sparkles,bi("Агент OMP","OMP agent")){vm.panel=PocketPanel.Agent}
     },
-    Setting("Поиск в интернете веб search ChatGPT Codex "+SearchService.entries.joinToString(" "){it.title}){SearchItem(vm)},
-    Setting("Доступ к командам изменения чтение подтверждение вручную ручной авто полный разрешения"){
+    Setting(bi("Поиск в интернете веб search ChatGPT Codex ","Web search internet ChatGPT Codex ")+SearchService.entries.joinToString(" "){it.title}){SearchItem(vm)},
+    Setting(bi("Доступ к командам изменения чтение подтверждение вручную ручной авто полный разрешения","Command access permissions edit read approve manual auto full")){
      val full=vm.editing&&vm.approval==Approval.Full
-     Item(if(full)R.drawable.ic_alert_triangle else R.drawable.ic_shield_check,"Доступ к командам",
-      tint=if(full)Alarm else Ink,extra=if(vm.editing)vm.approval.label else "Чтение"){vm.sheet=PocketSheet.Access}
+     Item(if(full)R.drawable.ic_alert_triangle else R.drawable.ic_shield_check,bi("Доступ к командам","Command access"),
+      tint=if(full)Alarm else Ink,extra=if(vm.editing)vm.approval.label else bi("Чтение","Read only")){vm.sheet=PocketSheet.Access}
     }
    ),
    listOf(
-    Setting("Голосовой ввод диктовка микрофон распознавание речи звук TinyASR Telegram RU-IT Android"){
+    Setting(bi("Голосовой ввод диктовка микрофон распознавание речи звук TinyASR Telegram RU-IT Android","Voice input dictation microphone speech recognition audio TinyASR Telegram RU-IT Android")){
      Item(R.drawable.ic_mic,stringResource(R.string.voice_title)){vm.sheet=PocketSheet.Voice}
     },
-    Setting("Рассуждения пояснения модели"){
-     Item(R.drawable.ic_brain,"Рассуждения",toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
+    Setting(bi("Рассуждения пояснения модели","Reasoning model explanations")){
+     Item(R.drawable.ic_brain,bi("Рассуждения","Reasoning"),toggle=vm.showThinking){vm.toggle("thinking",!vm.showThinking)}
     },
-    Setting("Ход решения действия агента"){
-     Item(R.drawable.ic_list_tree,"Раскрывать ход решения",toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
+    Setting(bi("Ход решения действия агента","Activity steps tool calls")){
+     Item(R.drawable.ic_list_tree,bi("Раскрывать ход решения","Expand activity"),toggle=vm.showSteps){vm.toggle("steps",!vm.showSteps)}
     },
     Setting("Живые статусы live status"){Item(R.drawable.ic_sparkles,bi("Живые статусы","Live status"),toggle=vm.liveWords){
      vm.liveWords=!vm.liveWords
@@ -272,17 +274,17 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
      vm.feedback=(vm.feedback+1)%4
      vm.prefs.edit().putInt("answerTouch",vm.feedback).apply()
     }},
-    Setting("Расход токенов"){Item(R.drawable.ic_activity,"Расход токенов",toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}}
+    Setting(bi("Расход токенов","Token usage")){Item(R.drawable.ic_activity,bi("Расход токенов","Token usage"),toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}}
    ),
    listOf(
-    Setting("Провайдеры подключения ключ API сервер OAuth аккаунт подписка "+vendors.joinToString(" "){it.name}){
-     Item(R.drawable.ic_layers,"Провайдеры",extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_connect) else vm.accounts.size.toString()){vm.tab=Tabs.Providers}
+    Setting(bi("Провайдеры подключения ключ API сервер OAuth аккаунт подписка ","Providers connections API key server OAuth account plan ")+vendors.joinToString(" "){it.name}){
+     Item(R.drawable.ic_layers,bi("Провайдеры","Providers"),extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_connect) else vm.accounts.size.toString()){vm.tab=Tabs.Providers}
     },
-    Setting("Модель"){Item(R.drawable.ic_brain,"Модель",extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_disconnected) else vm.current?.name?:"Выбрать"){vm.pickModels()}},
-    Setting("Каталог моделей"){Item(R.drawable.ic_book_open,"Каталог моделей",extra=vm.models.size.toString()){vm.sheet=PocketSheet.Catalog}}
+    Setting(bi("Модель","Model")){Item(R.drawable.ic_brain,bi("Модель","Model"),extra=if(vm.accounts.isEmpty())stringResource(R.string.nav_disconnected) else vm.current?.name?:bi("Выбрать","Choose")){vm.pickModels()}},
+    Setting(bi("Каталог моделей","Model catalog")){Item(R.drawable.ic_book_open,bi("Каталог моделей","Model catalog"),extra=vm.models.size.toString()){vm.sheet=PocketSheet.Catalog}}
    ),
-   listOf(Setting("Знакомство первая настройка setup"){Item(R.drawable.ic_sparkles,bi("Повторить знакомство","Run setup again")){vm.intro.restart()}},
-    Setting("О приложении версия лицензии"){Item(R.drawable.ic_info,"О приложении",extra=BuildConfig.VERSION_NAME){vm.sheet=PocketSheet.About}})
+   listOf(Setting(bi("Знакомство первая настройка setup","Introduction first setup")){Item(R.drawable.ic_sparkles,bi("Повторить знакомство","Run setup again")){vm.intro.restart()}},
+    Setting(bi("О приложении версия лицензии","About version licenses")){Item(R.drawable.ic_info,bi("О приложении","About"),extra=BuildConfig.VERSION_NAME){vm.sheet=PocketSheet.About}})
   )
  }
  val filtered=remember(query,sections){
@@ -293,13 +295,13 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   if(searching){
    HeaderRow{
     val focus=remember{FocusRequester()}
-    Round(R.drawable.ic_arrow_left,"Закрыть поиск",onTap=close)
+    Round(R.drawable.ic_arrow_left,bi("Закрыть поиск","Close search"),onTap=close)
     Spacer(Modifier.width(10.dp))
-    Box(Modifier.weight(1f).focusRequester(focus)){Field(query,"Поиск в настройках"){query=it}}
+    Box(Modifier.weight(1f).focusRequester(focus)){Field(query,bi("Поиск в настройках","Search settings")){query=it}}
     LaunchedEffect(Unit){focus.requestFocus()}
    }
-  }else Head("Настройки",R.drawable.ic_panel_left,drawer){
-   Round(R.drawable.ic_search,"Поиск в настройках"){searching=true}
+  }else Head(bi("Настройки","Settings"),R.drawable.ic_panel_left,drawer){
+   Round(R.drawable.ic_search,bi("Поиск в настройках","Search settings")){searching=true}
   }
   val normal=rememberLazyListState()
   val results=rememberLazyListState()
@@ -307,7 +309,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   LazyColumn(Modifier.widthIn(max=640.dp).fillMaxWidth().dockFade(),state=if(searching)results else normal,
    contentPadding=PaddingValues(start=15.dp,end=15.dp,bottom=DockFadeHeight),
    verticalArrangement=Arrangement.spacedBy(13.dp+RowGap)){
-   if(filtered.isEmpty())item{Message("Ничего не найдено")}
+   if(filtered.isEmpty())item{Message(bi("Ничего не найдено","No results"))}
    items(filtered,key={it.first().keywords}){section->
     SettingGroup{
      section.forEachIndexed{i,setting->key(setting){
@@ -317,7 +319,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     }
    }
    if(query.isBlank())item{
-    Text("Облачная модель получает сообщения и результаты команд. Ключи хранятся на телефоне.",
+    Text(bi("Облачная модель получает сообщения и результаты команд. Ключи хранятся на телефоне.","Cloud models receive your messages and command results. Keys stay on this device."),
      fontSize=13.sp,color=Muted,lineHeight=18.sp,modifier=Modifier.padding(horizontal=5.dp,vertical=6.dp))
    }
   }
@@ -371,12 +373,12 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   Column(Modifier.verticalScroll(rememberScrollState())){
    Wordmark(Modifier.width(106.dp).padding(vertical=17.dp))
    Text("Android  ·  "+BuildConfig.VERSION_NAME,color=Muted,fontSize=14.sp)
-   Text("Независимый клиент Oh My Pi с локальным запуском агента. Поставщик модели выбирается отдельно.",color=Ink,fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(vertical=14.dp))
-   Section("Компоненты и лицензии")
+   Text(bi("Независимый клиент Oh My Pi с локальным запуском агента. Поставщик модели выбирается отдельно.","An independent Oh My Pi client for local and remote sessions. Connect a model provider separately."),color=Ink,fontSize=15.sp,lineHeight=21.sp,modifier=Modifier.padding(vertical=14.dp))
+   Section(bi("Компоненты и лицензии","Components and licenses"))
    val list=remember{vm.ctx.assets.list("notices").orEmpty()}
    if(content.isEmpty())list.forEach{n->Item(R.drawable.ic_file_text,n.substringBeforeLast(".")){content=n}}
    else{
-    TextButton({content=""}){Text("К списку")}
+    TextButton({content=""}){Text(bi("К списку","Back to list"))}
     SelectionContainer{Text(remember(content){vm.ctx.assets.open("notices/"+content).bufferedReader().use{it.readText()}},fontFamily=Mono,fontSize=12.sp,lineHeight=16.sp,color=Muted)}
    }
   }
@@ -386,8 +388,8 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
  var search by remember{mutableStateOf("")}
  val term=search.trim()
  val models=remember(term,vm.models){vm.models.filter{it.key.contains(term,true)||it.name.contains(term,true)||vendor(it.source).matchesProvider(term)}}
- Sheet(vm,"Каталог моделей"){
-  Field(search,"Название или ID",R.drawable.ic_search){search=it}
+ Sheet(vm,bi("Каталог моделей","Model catalog")){
+  Field(search,bi("Название или ID","Name or ID"),R.drawable.ic_search){search=it}
   Text(nameFor(models.size),color=Muted,fontSize=13.sp,modifier=Modifier.padding(vertical=13.dp))
   if(models.isEmpty())Message(stringResource(R.string.nav_no_models),stringResource(R.string.nav_model_hint))
   LazyColumn(Modifier.heightIn(max=(LocalConfiguration.current.screenHeightDp*.59).dp)){

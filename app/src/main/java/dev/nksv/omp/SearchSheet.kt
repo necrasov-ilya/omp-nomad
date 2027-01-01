@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.*
 }
 
 @Composable internal fun SearchItem(vm:Pocket){
- Item(R.drawable.ic_globe,"Поиск в интернете",extra=vm.searchSummary){vm.sheet=PocketSheet.Search}
+ Item(R.drawable.ic_globe,bi("Поиск в интернете","Web search"),extra=vm.searchSummary){vm.sheet=PocketSheet.Search}
 }
 
 @Composable private fun SearchLogo(service:SearchService){
@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.*
    fontSize=14.5.sp,lineHeight=20.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   if(hint.isNotEmpty())Text(hint,color=Muted,fontSize=13.sp,lineHeight=18.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   when{
-   active->Glyph(R.drawable.ic_check,Sky,19,"Выбрано")
+   active->Glyph(R.drawable.ic_check,Sky,19,bi("Выбрано","Selected"))
    opens->Glyph(R.drawable.ic_chevron_right,Quiet,17)
   }
  }
@@ -75,11 +75,11 @@ import androidx.compose.ui.unit.*
   }
   if(connect){
    if(accounts.isNotEmpty())Rule()
-   SearchRow("ChatGPT",false,opens=true,hint="Подключить",icon={Brand(chat,20)}){vm.connectSearchChatGPT()}
+   SearchRow("ChatGPT",false,opens=true,hint=bi("Подключить","Connect"),icon={Brand(chat,20)}){vm.connectSearchChatGPT()}
   }
  }
  confirm?.takeIf{it in accounts}?.let{account->
-  Confirm("Искать через ${account.title}?","Провайдер может списывать деньги за поиск во всех чатах.","Использовать",{confirm=null}){
+  Confirm(bi("Искать через ${account.title}?","Search with ${account.title}?"),bi("Провайдер может списывать деньги за поиск во всех чатах.","Your provider may charge for searches across all chats."),bi("Использовать","Use"),{confirm=null}){
    confirm=null
    vm.chooseSearch(SearchChoice(SearchService.ModelAccount,source=account.source))
   }
@@ -91,7 +91,7 @@ import androidx.compose.ui.unit.*
  var saving by remember{mutableStateOf(false)}
  val scroll=rememberScrollState()
  val service=editor
- Sheet(vm,service?.title?:"Поиск в интернете",close={if(!saving)vm.sheet=PocketSheet.None}){
+ Sheet(vm,service?.title?:bi("Поиск в интернете","Web search"),close={if(!saving)vm.sheet=PocketSheet.None}){
   if(service!=null){
    SearchEditor(vm,service,saving,{saving=it}){editor=null}
    return@Sheet
@@ -111,8 +111,8 @@ import androidx.compose.ui.unit.*
      if(i>0)Rule()
      val active=selected==engine
      val hint=when{
-      active&&vm.search.useKey->if(vm.search.full)"Сводки" else "API"
-      !engine.keyless->"Ключ API"
+      active&&vm.search.useKey->if(vm.search.full)bi("Сводки","Summaries") else "API"
+      !engine.keyless->bi("Ключ API","API key")
       else->""
      }
      SearchRow(engine.title,active,engine.env!=null,hint,{SearchLogo(engine)}){
@@ -147,26 +147,26 @@ import androidx.compose.ui.unit.*
  }
  Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=6.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
   Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled=!saving,onClick=touch(back)),verticalAlignment=Alignment.CenterVertically){
-   Glyph(R.drawable.ic_arrow_left,Sky,19);Spacer(Modifier.width(9.dp));Text("Все сервисы",fontSize=15.sp,color=Sky)
+   Glyph(R.drawable.ic_arrow_left,Sky,19);Spacer(Modifier.width(9.dp));Text(bi("Все сервисы","All services"),fontSize=15.sp,color=Sky)
    Spacer(Modifier.weight(1f));SearchLogo(service)
   }
-  if(service.keyless)ChoiceBar(listOf("Без ключа","Ключ API"),if(keyed)1 else 0){
+  if(service.keyless)ChoiceBar(listOf(bi("Без ключа","No key"),bi("Ключ API","API key")),if(keyed)1 else 0){
    if(!saving){focus.clearFocus();keyed=it==1;error=""}
   }
   if(keyed){
-   Field(secret,if(saved)"••••••••  Сохранён" else "Введите ключ ${service.title}",R.drawable.ic_key_round,true){secret=it;error=""}
+   Field(secret,if(saved)bi("••••••••  Сохранён","••••••••  Saved") else bi("Введите ключ ${service.title}","Enter your ${service.title} key"),R.drawable.ic_key_round,true){secret=it;error=""}
    if(service==SearchService.Exa){
-    ChoiceBar(listOf("Фрагменты","Сводки"),if(full)1 else 0){if(!saving)full=it==1}
+    ChoiceBar(listOf(bi("Фрагменты","Snippets"),bi("Сводки","Summaries")),if(full)1 else 0){if(!saving)full=it==1}
    }
    Text(when{
-    full->"Exa берёт дополнительную плату за каждую сводку."
-    else->"Поиск оплачивается по тарифу ${service.title}."
+    full->bi("Exa берёт дополнительную плату за каждую сводку.","Exa charges extra for each summary.")
+    else->bi("Поиск оплачивается по тарифу ${service.title}.","Your ${service.title} plan determines search costs.")
    },Modifier.padding(horizontal=5.dp),color=Muted,fontSize=13.sp,lineHeight=18.sp)
   }
   if(error.isNotEmpty())Text(error,color=Alarm,fontSize=14.sp)
-  if(vm.busy&&keyed)Text("Измените ключ после завершения задачи.",color=Muted,fontSize=14.sp)
-  Primary(if(saving)"Сохранение…" else "Использовать ${service.title}",!saving&&(!keyed||!vm.busy&&(saved||secret.isNotBlank()))){apply()}
-  if(saved&&keyed)TextButton({remove=true},Modifier.fillMaxWidth(),enabled=!saving&&!vm.busy){Text("Удалить ключ",color=Alarm)}
-  if(remove)Confirm("Удалить ключ ${service.title}?",if(previous?.useKey==true)"Поиск выключится во всех чатах." else "Ключ будет удалён с этого устройства.","Удалить",{remove=false}){remove=false;apply(true)}
+  if(vm.busy&&keyed)Text(bi("Измените ключ после завершения задачи.","Edit the key once the task finishes."),color=Muted,fontSize=14.sp)
+  Primary(if(saving)bi("Сохранение…","Saving…") else bi("Использовать ${service.title}","Use ${service.title}"),!saving&&(!keyed||!vm.busy&&(saved||secret.isNotBlank()))){apply()}
+  if(saved&&keyed)TextButton({remove=true},Modifier.fillMaxWidth(),enabled=!saving&&!vm.busy){Text(bi("Удалить ключ","Delete key"),color=Alarm)}
+  if(remove)Confirm(bi("Удалить ключ ${service.title}?","Delete your ${service.title} key?"),if(previous?.useKey==true)bi("Поиск выключится во всех чатах.","This will turn off search in every chat.") else bi("Ключ будет удалён с этого устройства.","This removes the key from this device."),bi("Удалить","Delete"),{remove=false}){remove=false;apply(true)}
  }
 }

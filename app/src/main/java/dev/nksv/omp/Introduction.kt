@@ -155,9 +155,9 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
    add(Choice(bi("Другой сервис","Other service")){vm.sheet=PocketSheet.Search;modal="search"})
    add(Choice(later){advance(Stage.Agent,later)})
   }),
-  Stage.Agent to Scene(bi("Могу выполнять JavaScript и подключать субагентов для параллельной работы. Это может увеличить расход токенов. Включим?",
-   "I can run JavaScript and delegate work to parallel agents. This can use more tokens. Enable both?"),listOf(
-   Choice(bi("Включить","Enable")){vm.toggle("advanced",true);advance(Stage.Voice,"JavaScript + "+bi("субагенты","subagents"))},
+  Stage.Agent to Scene(bi("С вашим подтверждением могу выполнять команды и JavaScript, подключать субагентов для параллельной работы. Это может увеличить расход токенов. Включим?",
+   "With your approval I can run commands and JavaScript and delegate work to parallel agents. This can use more tokens. Enable both?"),listOf(
+   Choice(bi("Включить","Enable")){vm.toggle("editing",true);vm.toggle("advanced",true);advance(Stage.Voice,"JavaScript + "+bi("субагенты","subagents"))},
    Choice(later){advance(Stage.Voice,later)})),
   Stage.Voice to Scene(bi("О, а ещё я могу расшифровывать ваш голос прямо на телефоне. Скачать голосовой пакет?",
    "I can also transcribe your voice on this phone. Download the voice pack?"),listOf(
@@ -236,7 +236,12 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
       if(!vm.setup.active)TextButton(onClick={vm.prepare()}){Text(bi("Повторить","Retry"))}
      }
     }
-    if(step==Stage.Launch&&(flow.remote||vm.setup.ready)&&shown==prompt.length)LaunchButton(enabled,launch)
+    if(!flow.remote&&vm.engine.packagesBusy)Text(bi("Устанавливаю инструменты…","Installing tools…"),color=Muted)
+    if(!flow.remote&&vm.engine.packageError.isNotBlank()){
+     Text(vm.engine.packageError,color=Alarm,maxLines=2)
+     TextButton(onClick={vm.selectToolProfile(vm.prefs.getString("tool.profile","basic")?:"basic")}){Text(bi("Повторить","Retry"))}
+    }
+    if(step==Stage.Launch&&(flow.remote||vm.setup.ready&&!vm.engine.packagesBusy)&&shown==prompt.length)LaunchButton(enabled,launch)
    }
   }
  }

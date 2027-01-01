@@ -217,7 +217,7 @@ private val LocalHeader=compositionLocalOf{false}
 }
 @Composable fun Head(title:String,leftIcon:Int=R.drawable.ic_arrow_left,onBack:()->Unit,right:@Composable ()->Unit={}){
  HeaderRow{
-  Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)"Назад" else "Меню",onTap=onBack)
+  Round(leftIcon,if(leftIcon==R.drawable.ic_arrow_left)bi("Назад","Back") else bi("Меню","Menu"),onTap=onBack)
   Text(title,Modifier.weight(1f).padding(horizontal=7.dp).semantics{heading()},color=Ink,fontSize=16.sp,lineHeight=22.sp,
    fontWeight=Medium,maxLines=2,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
   Box(Modifier.widthIn(min=48.dp),contentAlignment=Alignment.CenterEnd){right()}
@@ -409,7 +409,7 @@ private val LocalSymbols=staticCompositionLocalOf{false}
    visualTransformation=if(password&&!visible)PasswordVisualTransformation() else VisualTransformation.None,
    decorationBox={inner->Box{if(value.isEmpty())Text(hint,color=Quiet,fontSize=15.sp,lineHeight=21.sp,maxLines=lines,overflow=TextOverflow.Ellipsis);inner()}})
   if(password)Round(if(visible)R.drawable.ic_eye_off else R.drawable.ic_eye,stringResource(if(visible)R.string.nav_hide_key else R.string.nav_show_key),Color.Transparent,Muted,42,19){visible=!visible}
-  else if(value.isNotEmpty())Round(R.drawable.ic_x,"Очистить",Color.Transparent,Muted,40,17){onChange("")}
+  else if(value.isNotEmpty())Round(R.drawable.ic_x,bi("Очистить","Clear"),Color.Transparent,Muted,40,17){onChange("")}
  }
 }
 @Composable fun Sheet(vm:Pocket,title:String,close:()->Unit={vm.sheet=PocketSheet.None},handleBack:Boolean=true,content:@Composable ColumnScope.()->Unit){
@@ -444,7 +444,7 @@ private val LocalSymbols=staticCompositionLocalOf{false}
        textAlign=if(floating)TextAlign.Start else TextAlign.Center,
        modifier=Modifier.padding(start=if(floating)7.dp else 45.dp,end=45.dp,top=4.dp,bottom=4.dp).semantics{heading()},
        maxLines=if(compact)1 else 2,overflow=TextOverflow.Ellipsis)
-      Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,"Закрыть",Surface2,Ink,if(floating)32 else 40,if(floating)16 else 18,close)}
+      Box(Modifier.align(Alignment.CenterEnd)){Round(R.drawable.ic_x,bi("Закрыть","Close"),Surface2,Ink,if(floating)32 else 40,if(floating)16 else 18,close)}
      }
      Spacer(Modifier.height(if(compact||floating)4.dp else 9.dp))
      Column(Modifier.fillMaxWidth().then(overflow),content=content)
@@ -465,6 +465,7 @@ private val LocalSymbols=staticCompositionLocalOf{false}
 }
 fun shortModel(s:String):String=s.substringAfterLast(" / ").take(80)
 fun nameFor(count:Int):String{
+ if(Language.english)return "$count "+if(count==1)"model" else "models"
  val word=when{count%100 in 11..14->"моделей";count%10==1->"модель";count%10 in 2..4->"модели";else->"моделей"}
  return "$count $word"
 }
