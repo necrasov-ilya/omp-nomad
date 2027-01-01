@@ -13,6 +13,11 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -34,18 +39,24 @@ internal class NewTurn(val user:String,val reply:String,val first:Boolean,val mo
  val clock=Animatable(0f)
 }
 
+private data class TurnKey(val count:Int,val user:String?,val reply:String?)
+
 @Composable internal fun rememberNewTurn(vm:Pocket):NewTurn?{
- val chat=vm.active
- val initial=remember(chat.id){chat.lines.size}
+ val id=vm.activeId
+ val key=remember(vm){derivedStateOf{
+  val lines=vm.active.lines
+  TurnKey(lines.size,lines.getOrNull(lines.lastIndex-1)?.takeIf{it.who=="user"}?.id,
+   lines.lastOrNull()?.takeIf{it.who=="agent"}?.id)
+ }}.value
+ val replyId=key.reply
+ val initial=remember(id){key.count}
  val motion=LocalLook.current.motion
- val reply=chat.lines.lastOrNull()
  val run=vm.activeRun
- val projectSend=remember(chat.id,reply?.id){reply!=null&&run?.enteringReply==reply.id}
+ val projectSend=remember(id,replyId){replyId!=null&&run?.enteringReply==replyId}
  if(projectSend&&run?.enteringReply!=null)SideEffect{run.enteringReply=null}
- val turn=remember(chat.id,reply?.id){
-  val user=chat.lines.getOrNull(chat.lines.lastIndex-1)
-  if(motion!=Motion.OFF&&(chat.lines.size>initial||projectSend)&&run!=null&&user?.who=="user"&&reply?.who=="agent")
-   NewTurn(user.id,reply.id,chat.lines.size==2,motion)
+ val turn=remember(id,replyId){
+  if(motion!=Motion.OFF&&(key.count>initial||projectSend)&&run!=null&&key.user!=null&&replyId!=null)
+   NewTurn(key.user,replyId,key.count==2,motion)
   else null
  }?:return null
  var done by remember(turn){mutableStateOf(false)}
@@ -94,7 +105,7 @@ private enum class Reading{Follow,Paused,History}
 // reserves their space, so moving bubbles can pass behind the controls.
 @Composable internal fun Conversation(vm:Pocket,modifier:Modifier,turn:NewTurn?,
  topBar:@Composable ColumnScope.()->Unit={},input:@Composable ColumnScope.(Boolean)->Unit){
- val reading=remember(vm.active.id){mutableStateOf(if(vm.filter.isBlank())Reading.Follow else Reading.Paused)}
+ val reading=key(vm.activeId){rememberSaveable{mutableStateOf(if(vm.filter.isBlank())Reading.Follow else Reading.Paused)}}
  SubcomposeLayout(modifier.fillMaxWidth()){limits->
   val bar=subcompose("bar"){Column(Modifier.fillMaxWidth(),content=topBar)}.single().measure(limits.copy(minHeight=0))
   val top=bar.height.toDp()
@@ -105,8 +116,8 @@ private enum class Reading{Follow,Paused,History}
   val page=subcompose("page"){
    CompositionLocalProvider(LocalFiguresVisible provides !hidden){
     Box(Modifier.fillMaxSize().then(if(hidden)Modifier.clearAndSetSemantics{} else Modifier)){
-     if(vm.active.lines.isEmpty())Box(Modifier.padding(top=top,bottom=bottom)){Welcome(vm)}
-     else key(vm.active.id){MessageThread(vm,top,bottom,(limits.maxHeight-footer.height).toDp()-top,turn,reading)}
+     if(vm.activeEmpty)Box(Modifier.padding(top=top,bottom=bottom)){Welcome(vm)}
+     else key(vm.activeId){MessageThread(vm,top,bottom,(limits.maxHeight-footer.height).toDp()-top,turn,reading)}
      if(!hidden)ActivityPills(vm,Modifier.align(Alignment.BottomCenter).padding(start=16.dp,end=16.dp,top=top+4.dp,bottom=bottom+5.dp))
     }
    }
@@ -161,7 +172,28 @@ private fun Modifier.fadingEdge(top:Dp,bottom:Dp,fadeDepth:Dp)=graphicsLayer{com
  }
 }
 
-private class TailAnchor(var height:Dp,var request:Int,var filter:String)
+private class TailAnchor(var height:Dp,var filter:String,var lastId:String?){
+ var pressed=false
+ var growth by mutableIntStateOf(0)
+ private var pixels=0
+ fun measure(id:String,value:Int){
+  if(lastId!=id||pixels>0&&value>pixels)growth++
+  pixels=value
+  lastId=id
+ }
+}
+
+// Observe the down pass without taking a single event from links, selection or
+// vertical scrolling. A pending frame of tail motion must yield immediately.
+private fun Modifier.pauseFollowOnTouch(anchor:TailAnchor)=pointerInput(anchor){
+ awaitEachGesture{
+  awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+  anchor.pressed=true
+  try{
+   do{val event=awaitPointerEvent(PointerEventPass.Initial)}while(event.changes.any{it.pressed})
+  }finally{anchor.pressed=false}
+ }
+}
 
 @Composable private fun BoxScope.MessageThread(vm:Pocket,top:Dp,bottom:Dp,height:Dp,turn:NewTurn?,reading:MutableState<Reading>){
  // Read the same flag in the gesture and after every suspended scroll frame.
@@ -214,28 +246,30 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
  // This page is subcomposed before its list is measured. Pin the end in that
  // same measure pass as the keyboard/input resize, without a second easing curve.
  val request=vm.goBottom
- val anchor=remember{TailAnchor(height,request,term)}
+ var handled by rememberSaveable{mutableIntStateOf(request)}
+ val anchor=remember{TailAnchor(Dp.Unspecified,term,rows.lastOrNull()?.id)}
  SideEffect{
-  val jump=anchor.filter!=term||anchor.request!=request
+  val jump=anchor.filter!=term||handled!=request
   if(jump){
    mode=if(term.isEmpty())Reading.Follow else Reading.Paused
    list.requestScrollToItem(if(term.isEmpty())rows.size else 0)
-  }else if(anchor.height!=height&&height>0.dp&&mode==Reading.Follow&&term.isEmpty()&&!list.isScrollInProgress){
+  }else if(anchor.height!=height&&height>0.dp&&mode==Reading.Follow&&term.isEmpty()&&!anchor.pressed&&!list.isScrollInProgress){
    list.requestScrollToItem(rows.size)
   }
   anchor.height=height
-  anchor.request=request
+  handled=request
   anchor.filter=term
  }
- // Follow measured growth, not tokens. Never scroll back.
+ // A scroll position is never evidence of new content. Only a growing last
+ // message can request another follow pass, including the final action row.
  LaunchedEffect(list,mode==Reading.Follow,smooth){
   if(mode!=Reading.Follow)return@LaunchedEffect
-  snapshotFlow{list.canScrollForward&&!list.isScrollInProgress}.collect{behind->
-   if(!behind)return@collect
+  snapshotFlow{anchor.growth}.collect{growth->
+   if(growth==0||anchor.pressed)return@collect
    var previous=0L
-   while(mode==Reading.Follow&&list.canScrollForward&&!list.isScrollInProgress){
+   while(mode==Reading.Follow&&!anchor.pressed&&list.canScrollForward&&!list.isScrollInProgress){
     val frame=withFrameNanos{it}
-    if(mode!=Reading.Follow||list.isScrollInProgress)break
+    if(mode!=Reading.Follow||anchor.pressed||list.isScrollInProgress)break
     val layout=list.layoutInfo
     val last=layout.visibleItemsInfo.lastOrNull()?:break
     val extra=if(last.index==layout.totalItemsCount-1)0 else layout.mainAxisItemSpacing+1
@@ -252,19 +286,20 @@ private class TailAnchor(var height:Dp,var request:Int,var filter:String)
   }
  }
  val fadeDepth=if(vm.filtering||vm.project!=null)32.dp else 84.dp
- LazyColumn(Modifier.fillMaxSize().fadingEdge(top,bottom,fadeDepth).nestedScroll(gesture),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=top+10.dp,bottom=bottom+10.dp)){
+ LazyColumn(Modifier.fillMaxSize().fadingEdge(top,bottom,fadeDepth).nestedScroll(gesture).pauseFollowOnTouch(anchor),list,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=top+10.dp,bottom=bottom+10.dp)){
   itemsIndexed(rows,key={_,r->r.id}){index,r->
    val entry=when(r.id){
     turn?.user->Modifier.enterTurn(turn,rise,bubble=true)
     turn?.reply->Modifier.enterTurn(turn)
     else->Modifier
    }
-   Column(Modifier.fillMaxWidth().then(entry)){
+   val measure=if(index==rows.lastIndex)Modifier.onSizeChanged{anchor.measure(r.id,it.height)} else Modifier
+   Column(Modifier.fillMaxWidth().then(entry).then(measure)){
     if(index>0)Spacer(Modifier.height(14.dp+RowGap))
     if(term.isEmpty()&&index==0&&chat.inherited==0)BranchLink(vm,parents,parent=true)
     if(r.who=="user")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
      UserBubble(vm,r)
-    }else AgentMessage(vm,r,r.id==vm.active.lines.lastOrNull()?.id&&vm.activeBusy){
+    }else AgentMessage(vm,r,index==rows.lastIndex&&r.id==vm.lastLineId&&vm.activeBusy){
      // The user opened the journal to read from its header. Its growing
      // height is not a new token and must not pull the header offscreen.
      if(mode==Reading.Follow)mode=Reading.Paused
