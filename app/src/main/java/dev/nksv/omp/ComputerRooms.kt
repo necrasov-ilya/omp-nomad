@@ -26,6 +26,11 @@ import kotlinx.coroutines.*
 }
 
 internal fun bridgeError(code:String)=when(code){
+ "expired"->bi("Время вышло. Создайте новый QR-код на Mac.","This code expired. Create a new QR code on your Mac.")
+ "occupied"->bi("В открытом терминале выполните /collab, чтобы продолжить здесь.","Run /collab in the open terminal to continue here.")
+ "unavailable"->bi("Проверьте выбранную папку и доступ к диалогу в Bridge.","Check the selected folder and chat access in Bridge.")
+ "asleep"->bi("Можно продолжить с последнего сообщения.","Continue from your last message.")
+ "starting"->bi("OMP ещё запускается. Обновите список через несколько секунд.","OMP is starting. Refresh in a few seconds.")
  "retired"->bi("Создайте на компьютере новый QR-код с адресом relay.bivak.workers.dev.",
   "Generate a new QR code on your computer using relay.bivak.workers.dev.")
  "stale"->bi("Доступ изменился. Обновите список диалогов.","Sharing changed. Refresh the chat list.")
@@ -33,8 +38,8 @@ internal fun bridgeError(code:String)=when(code){
  "busy"->bi("Компьютер занят. Повторите чуть позже.","The computer is busy. Try again shortly.")
  "storage"->bi("Не удалось обновить ключ устройства.","Could not update the device key.")
  "invalid"->bi("Не удалось проверить ответ компьютера.","Could not verify the computer’s response.")
- else->bi("Проверьте интернет на обоих устройствах. На компьютере запустите Bivak Bridge и дождитесь сообщения «Bridge connected».",
-  "Check the connection on both devices. Start Bivak Bridge on your computer and wait for “Bridge connected”.")
+ else->bi("Проверьте сеть и убедитесь, что Mac не спит и Bivak Bridge запущен.",
+  "Check your network. Make sure your Mac is awake and Bivak Bridge is running.")
 }
 
 @Composable internal fun ConnectionCard(host:String,error:String,connected:Boolean=false,busy:Boolean=false,
@@ -44,7 +49,7 @@ internal fun bridgeError(code:String)=when(code){
  val tint=when{connected->Mint;waiting->Sky;else->Alarm}
  val title=when{
   busy->bi("Открываю диалог…","Opening chat…")
-  waiting->bi("Подключаюсь…","Connecting…")
+  waiting->bi("Ищу диалоги…","Finding chats…")
   connected->bi("На связи","Connected")
   retired->bi("Адрес устарел","Address changed")
   error=="denied"->bi("Доступ закрыт","Access denied")
@@ -76,43 +81,72 @@ internal fun bridgeError(code:String)=when(code){
 }
 
 @Composable internal fun ComputerRooms(vm:Pocket,pc:BridgePair,prior:CollabSession?,busy:Boolean,
- history:Boolean,toggle:()->Unit,close:()->Unit,pairAgain:()->Unit,choose:(BridgeRoom)->Unit){
+ history:Boolean,toggle:()->Unit,close:()->Unit,pairAgain:()->Unit,start:(String?)->Unit={},directory:BridgeDirectory=vm.collab.directory,choose:(BridgeRoom)->Unit){
  var revision by remember(pc.id){mutableIntStateOf(0)}
- var rooms by remember(pc.id,revision){mutableStateOf<List<BridgeRoom>?>(null)}
- var error by remember(pc.id,revision){mutableStateOf("")}
  var confirm by remember(pc.id){mutableStateOf(false)}
  var removing by remember(pc.id){mutableStateOf(false)}
+ var filter by remember(pc.id){mutableStateOf("")}
  val enabled=!busy&&!removing
- val list=rooms
+ val state=directory[pc]
+ val list=state.catalog
  LaunchedEffect(pc.id,revision){
-  try{rooms=BridgeClient.list(pc)}catch(e:BridgeFailure){error=e.code}
+  try{directory.refresh(pc,force=revision>0)}catch(_:BridgeFailure){}
  }
  Column(Modifier.fillMaxWidth()){
-  ConnectionCard(pc.host,error,list!=null,busy,enabled){if(error=="retired")pairAgain() else revision++}
+  val project=list?.project.orEmpty()
+  ConnectionCard(project.ifBlank{if(pc.retired)pc.host else bi("Bivak Bridge · Mac","Bivak Bridge · Mac")},
+   state.error,list!=null&&state.error.isEmpty(),busy,enabled&&!state.refreshing){if(state.error=="retired")pairAgain() else revision++}
   if(list!=null){
-   Section(bi("Открытые диалоги","Shared chats"))
-   if(list.isEmpty()||prior!=null&&list.none{it.sessionId==prior.sessionId}){
-    val hint=if(prior!=null)bi("Доступ к этому диалогу закрыт. Чтобы открыть его снова, выполните команду в OMP на компьютере.",
-     "This chat is no longer shared. Run a command in OMP on your computer to share it again.")
-    else bi("Чтобы открыть диалог на телефоне, выполните команду в OMP на компьютере.",
-     "To open a chat on your phone, run a command in OMP on your computer.")
-    Text(hint,Modifier.padding(start=5.dp,end=5.dp,bottom=10.dp),color=Muted,fontSize=14.sp,lineHeight=20.sp)
-    Group{
-     TerminalCommand("/collab",bi("Управление","Control"))
-     HorizontalDivider(Modifier.padding(horizontal=16.dp),color=LineColor)
-     TerminalCommand("/collab view",bi("Только чтение","Read only"))
-    }
-    if(list.isNotEmpty())Spacer(Modifier.height(12.dp))
+   val ready=enabled&&state.error.isEmpty()
+   val rows=list.rooms
+   val saved=list.history
+   if(list.canCreate){
+    Spacer(Modifier.height(12.dp))
+    Primary(bi("Новый диалог","New chat"),enabled=ready,icon=R.drawable.ic_square_pen){start(null)}
    }
-   if(list.isNotEmpty())SettingGroup{
-    list.sortedByDescending{it.sessionId==prior?.sessionId}.forEachIndexed{i,room->
-     if(i>0)Rule()
-     val title=room.title.ifBlank{room.project.ifBlank{"OMP"}}
-     val access=if(room.access=="control")bi("Управление","Control") else bi("Только чтение","Read only")
-     val detail=listOf(room.project.takeUnless{it==title}.orEmpty(),room.model,access,if(room.busy)bi("Работает","Working") else "").filter{it.isNotBlank()}.joinToString(" · ")
-     Item(if(room.sessionId==prior?.sessionId)R.drawable.ic_archive_restore else R.drawable.ic_terminal,
-      title,detail){if(enabled)choose(room)}
+   if(rows.size+saved.size>8){
+    Spacer(Modifier.height(12.dp))
+    Field(filter,bi("Поиск по диалогам","Search chats"),lines=1){filter=it}
+   }
+   val visible=rows.filter{it.title.contains(filter,true)||it.project.contains(filter,true)}
+   val past=saved.filter{it.title.contains(filter,true)||it.project.contains(filter,true)}
+   if(visible.isNotEmpty()){
+    Section(bi("Сейчас открыты","Live now"))
+    SettingGroup{
+     visible.sortedByDescending{it.sessionId==prior?.sessionId}.forEachIndexed{i,room->
+      if(i>0)Rule()
+      val title=room.title.ifBlank{room.project.ifBlank{bi("Новый диалог","New chat")}}
+      val detail=listOfNotNull(room.project.takeIf{it.isNotBlank()&&it!=title&&it!=project},room.model.ifBlank{null},
+       if(room.access=="view")bi("Только чтение","Read only") else null,
+       if(room.busy)bi("Работает","Working") else null).joinToString(" · ")
+      Item(if(room.busy)R.drawable.ic_sparkles else R.drawable.ic_terminal,title,detail){if(ready)choose(room)}
+     }
     }
+   }
+   if(past.isNotEmpty()){
+    Section(bi("Недавние на Mac","Recent on Mac"))
+    var count by remember(pc.id,filter){mutableIntStateOf(10)}
+    SettingGroup{
+     past.take(count).forEachIndexed{i,room->
+      if(i>0)Rule()
+      val detail=listOfNotNull(room.project.takeIf{it.isNotBlank()&&it!=project},room.model.ifBlank{null},
+       if(room.busy)bi("Открыт в терминале","Open in Terminal") else null).joinToString(" · ")
+      Item(R.drawable.ic_history,room.title.ifBlank{room.project.ifBlank{"OMP"}},detail){
+       if(ready){if(room.busy)vm.toast(bridgeError("occupied")) else start(room.sessionId)}
+      }
+     }
+     if(count<past.size){
+      Rule()
+      Item(R.drawable.ic_plus,bi("Показать ещё","Show more"),arrow=false){count+=10}
+     }
+    }
+   }
+   if(past.isEmpty()&&visible.isEmpty()){
+    Text(when{
+     filter.isNotBlank()->bi("Ничего не найдено","No matches")
+     list.canCreate->bi("Начните диалог здесь или откройте доступ из терминала командой /collab.","Start a chat here or share one from Terminal with /collab.")
+     else->bi("Для новых диалогов выберите папку и разрешите управление в Bivak Bridge на Mac. Для просмотра откройте доступ в OMP командой /collab view.","To start chats, choose a folder and allow control in Bivak Bridge on your Mac. To view a chat, run /collab view in OMP.")
+    },Modifier.padding(start=5.dp,end=5.dp,top=16.dp),color=Muted,fontSize=14.sp,lineHeight=20.sp)
    }
   }
   Section(bi("Устройство","Device"))
@@ -125,8 +159,8 @@ internal fun bridgeError(code:String)=when(code){
   }
  }
  if(confirm)Confirm(bi("Забыть компьютер?","Forget computer?"),
-  bi("Ключ удалится с телефона. Сохранённые диалоги останутся для чтения. Чтобы отозвать код, выполните bivak-bridge reset на компьютере.",
-   "The key will be removed from this phone. Saved chats stay readable. To revoke the code, run bivak-bridge reset on the computer."),
+  bi("Ключ удалится с телефона. Сохранённые диалоги останутся для чтения. Для полного отзыва доступа удалите телефон в Bivak Bridge на Mac.",
+   "The key will be removed from this phone. Saved chats stay readable. To revoke access, remove this phone in Bivak Bridge on your Mac."),
   bi("Забыть","Forget"),{confirm=false}){
    confirm=false;removing=true
    vm.scope.launch{

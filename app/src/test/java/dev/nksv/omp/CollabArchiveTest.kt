@@ -97,6 +97,53 @@ class CollabArchiveTest {
   check(CollabSessions(vm,archive).all.isEmpty())
   hub.all.forEach{it.disconnect()}
  }
+ @Test fun openingTheSavedChatResolvesTheCurrentRoomWithoutAnotherPicker(){
+  val pc=BridgePair.local("relay.bivak.workers.dev","MacBook",ByteArray(32))
+  val initial=CollabSessions(vm,archive)
+  val s=join(initial,"stable-id",pc=pc.id)
+  val id=s.chat.id
+  initial.renameOrPin(s.chat.copy(title="My history",pinned=true))
+  initial.checkpoint(s,true)
+  drain{runCatching{archive.header(id).computer==pc.id}.getOrDefault(false)}
+  s.disconnect()
+  val requests=mutableListOf<String>()
+  val connections=Relay()
+  val directory=BridgeDirectory{_,q->
+   val op=q.getString("op")
+   requests+=op
+   if(op=="list"){
+    val room=json("id" to "computer01","generation" to 19,"sessionId" to "stable-id","access" to "control",
+     "title" to "Renamed","project" to "Demo","model" to "OMP","busy" to false)
+    json("name" to "Computer","sessions" to org.json.JSONArray().put(room))
+   }else{
+    check(op=="link"&&q.getLong("generation")==19L)
+    json("url" to "https://my.omp.sh/#$url")
+   }
+  }
+  val restored=CollabSessions(vm,archive,directory,{if(it==pc.id)pc else null},connections)
+  restored.ensure(id)
+  restored.ensure(id)
+  drain{requests.size==2}
+  connections.welcome("stable-id")
+  drain{restored.all.single().writable}
+  restored.ensure(id)
+  check(requests==listOf("list","link"))
+  val active=restored.all.single()
+  check(active.chat.pinned&&active.chat.title=="My history"&&active.chat.id==id)
+  active.disconnect()
+ }
+ @Test fun reopeningFromTheComputerListReusesTheLocalChat(){
+  val hub=CollabSessions(vm,archive)
+  val old=join(hub,"stable",pc="desk")
+  val id=old.chat.id
+  hub.renameOrPin(old.chat.copy(title="Project",pinned=true))
+  old.disconnect()
+  val next=join(hub,"stable",pc="desk")
+  check(next.chat.id==id&&next.chat.pinned&&next.chat.title=="Project")
+  check(hub.all.size==1&&vm.chats.size==1)
+  check(join(hub,"stable",pc="different").chat.id!=id)
+  hub.all.forEach{it.disconnect()}
+ }
  @Test fun temporaryOrDifferentComputerCannotReplaceSavedHistory(){
   val hub=CollabSessions(vm,archive)
   val old=join(hub,"shared",pc="desk")

@@ -16,7 +16,9 @@ private val guestClient by lazy{
   .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 }
 
-internal class CollabSessions(private val vm:Pocket,private val archive:CollabArchive){
+internal class CollabSessions(private val vm:Pocket,private val archive:CollabArchive,internal val directory:BridgeDirectory=BridgeDirectory(),
+ private val device:(String)->BridgePair?={key->vm.computers.all.find{it.id==key}},
+ private val restoredSockets:WebSocket.Factory=guestClient){
  constructor(vm:Pocket):this(vm,CollabArchive(java.io.File(vm.ctx.noBackupFilesDir,"collab"),vm.vault::seal,vm.vault::open))
  private val prefs=vm.prefs
  private val sessions=mutableStateMapOf<String,CollabSession>()
@@ -34,7 +36,7 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
  init{
   (saved+histories).forEach{id->
    val s=CollabSession(vm,ThreadData(id=id,title=prefs.getString("$id.alias",null)?:"OMP Collab",
-    pinned=prefs.getBoolean("$id.pin",false),time=prefs.getLong("$id.time",0)),hub=this)
+    pinned=prefs.getBoolean("$id.pin",false),time=prefs.getLong("$id.time",0)),restoredSockets,hub=this)
    sessions[id]=s
    s.history=id in histories
    s.savedLink=id in saved
@@ -46,6 +48,7 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
     if(sessions[id]!==s||s.phase==RemotePhase.Live)return@launch
     s.restoreHeader(info)
     if(info.computer in forgotten)unlink(s)
+    else if(info.computer!=null&&device(info.computer)!=null&&info.sessionId!=null&&s.phase==RemotePhase.Ended)s.phase=RemotePhase.Offline
    }
   }
  }
@@ -57,13 +60,17 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
   session.connect(parsed)
   return session
  }
- // Reuse a local identity only after an explicit reconnect and a matching
- // OMP session header. Room ids, device names, cwd and titles are not identities.
+ // Only a verified session header on the same paired computer is an identity.
+ // A new room URL, generation, title or renamed device cannot fork that chat.
+ fun matching(pc:String,id:String,history:Boolean=true)=all.filter{it.admitted&&it.computer==pc&&it.sessionId==id}
+  .sortedByDescending{it.history==history}.firstOrNull()
+ suspend fun awaitHeaders(){all.mapNotNull{it.restore}.joinAll()}
  fun finishJoin(session:CollabSession,raw:String,persist:Boolean,history:Boolean,replaces:String?,computer:String?):CollabSession{
   val temporary=session.chat.id
   if(sessions[temporary]!==session||session.phase!=RemotePhase.Live||session.admitted)return session
   // A temporary connection must never erase a previous on-device copy.
-  val old=replaces?.let{sessions[it]}?.takeIf{
+  val known=computer?.let{pc->session.sessionId?.let{matching(pc,it,history)}}
+  val old=(known?:replaces?.let{sessions[it]})?.takeIf{
    it!==session&&it.admitted&&it.sessionId!=null&&it.sessionId==session.sessionId&&
     it.computer==computer&&(!it.history||history)
   }
@@ -78,6 +85,7 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
   }
   val id=session.chat.id
   session.computer=computer
+  if(computer!=null)session.expectIdentity()
   session.history=history
   session.admitted=true
   if(history)histories.add(id) else histories.remove(id)
@@ -90,6 +98,12 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
  }
  private fun index(){
   prefs.edit().putStringSet("collab.ids",saved.toSet()).putStringSet("collab.history",histories.toSet()).apply()
+ }
+ fun retain(session:CollabSession){
+  session.history=true
+  histories.add(session.chat.id)
+  index()
+  checkpoint(session,true)
  }
  fun remember(session:CollabSession,raw:String){
   val id=session.chat.id
@@ -137,20 +151,26 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
   }
  }
  fun flushHistory(){queued.keys.toList().forEach{id->sessions[id]?.let{checkpoint(it,true)}}}
- fun ensure(id:String,retry:Boolean=false){
+ fun ensure(id:String,retry:Boolean=false,allowResume:Boolean=false){
   val s=sessions[id]?:return
+  if(s.loading||s.phase in setOf(RemotePhase.Live,RemotePhase.Joining,RemotePhase.Retry))return
   val resume=s.phase==RemotePhase.Offline||(retry&&s.phase==RemotePhase.Ended&&s.savedLink)
-  if(resume&&s.reconnect())return
-  if(!resume&&!s.readHistory||s.loading)return
+  if(resume&&s.computer==null&&s.reconnect())return
+  if(!resume&&!s.readHistory&&s.computer==null&&s.restore?.isCompleted!=false)return
   s.loading=true
-  if(resume)s.phase=RemotePhase.Joining
-  vm.scope.launch{
+  val token=s.generation
+  fun active()=sessions[id]===s&&s.generation==token
+  val job=vm.scope.launch(start=CoroutineStart.LAZY){
    try{
     s.restore?.join()
-    if(sessions[id]!==s)return@launch
+    if(!active())return@launch
+    val computer=s.computer
+    val pc=computer?.let(device)
+    val sid=s.sessionId
+    if(pc!=null||resume)s.startLookup()
     if(s.readHistory){
      val rows=withContext(io){runCatching{archive.rows(id)}.getOrNull()}
-     if(sessions[id]!==s)return@launch
+     if(!active())return@launch
      if(s.readHistory){
       if(rows==null)vm.toast(bi("Не удалось открыть историю Collab","Could not open Collab history"))
       else{
@@ -159,12 +179,24 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
       }
      }
     }
+    if(computer!=null){
+     if(pc==null||sid==null){s.phase=RemotePhase.Ended;return@launch}
+     try{
+      val raw=directory.resolve(pc,sid,allowResume,retry)
+      if(!active()||pc.id!=s.computer||device(pc.id)==null)return@launch
+      val link=CollabLink.parse(raw)?:throw BridgeFailure("invalid")
+      s.connect(link)
+     }catch(e:BridgeFailure){if(active())s.unavailable(e.code)}
+     return@launch
+    }
     if(!resume||s.phase!=RemotePhase.Joining)return@launch
     val link=withContext(io){runCatching{CollabLink.parse(vm.vault.read(id))}.getOrNull()}
-    if(sessions[id]!==s||s.phase!=RemotePhase.Joining)return@launch
+    if(!active()||s.phase!=RemotePhase.Joining)return@launch
     if(link==null)s.fail(bi("Добавьте ссылку заново","Add the link again")) else s.connect(link)
-   }finally{s.loading=false}
+   }finally{if(s.lookup===coroutineContext[Job]){s.loading=false;s.lookup=null}}
   }
+  s.lookup=job
+  job.start()
  }
  internal fun archived(s:CollabSession){
   if(sessions[s.chat.id]!==s||!s.admitted)return
@@ -177,6 +209,7 @@ internal class CollabSessions(private val vm:Pocket,private val archive:CollabAr
   s.archive()
  }
  fun forgetComputer(computer:String){
+  directory.forget(computer)
   forgotten+=computer
   sessions.values.filter{it.computer==computer}.forEach(::unlink)
  }
@@ -282,6 +315,20 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
  var savedLink by mutableStateOf(false)
  internal var admitted=false
  internal var loading=false
+ internal var lookup:Job?=null
+ var problem by mutableStateOf("");private set
+ fun startLookup(){
+  phase=RemotePhase.Joining
+  problem=""
+  progress=""
+  notice=""
+ }
+ fun unavailable(code:String){
+  problem=code
+  notice=""
+  phase=RemotePhase.Offline
+  pending=null
+ }
  internal var readHistory=false
  internal var cacheError=false
  internal var restore:Job?=null
@@ -307,7 +354,13 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
  private var responded:Int?=null
  private var progress by mutableStateOf("")
  val label get()=when(phase){
-  RemotePhase.Offline->bi("Отключено","Offline")
+  RemotePhase.Offline->when(problem){
+   "asleep"->bi("Диалог сохранён на компьютере","Saved on computer")
+   "occupied"->bi("Открыт в терминале","Open in Terminal")
+   "denied"->bi("Нет доступа","Access denied")
+   "unavailable"->bi("Диалог недоступен","Chat unavailable")
+   else->bi("Нет связи","Offline")
+  }
   RemotePhase.Joining->bi("Подключение","Connecting")+progress
   RemotePhase.Live->if(!writable)bi("Только чтение","Read only") else if(running)bi("Работает","Working") else bi("Подключено","Connected")
   RemotePhase.Retry->bi("Восстановление связи…","Reconnecting…")
@@ -330,6 +383,7 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
   val title=vm.prefs.getString("${chat.id}.alias",null)?:info.title.ifBlank{chat.title}
   publish(chat.copy(title=title,time=info.time))
  }
+ internal fun expectIdentity(){expectedSession=sessionId}
  internal fun takeIdentity(previous:CollabSession){
   val id=previous.chat.id
   val title=vm.prefs.getString("$id.alias",null)?:chat.title
@@ -339,6 +393,10 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
   }
   previous.outgoing.clear()
  }
+ fun keepCopy(){
+  computer=null
+  archive()
+ }
  fun archive(){
   disconnect()
   link=null
@@ -346,8 +404,13 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
   notice=""
   if(chat.running)publish(chat.copy(running=false))
   hub.archived(this)
+  computer?.let{pc->
+   hub.directory.invalidate(pc)
+   if(vm.computers.all.any{it.id==pc})unavailable("unavailable")
+  }
  }
  fun disconnect(){
+  lookup?.cancel();lookup=null;loading=false
   markUncertain()
   generation++;attempt?.cancel();attempt=null
   socket?.cancel();socket=null
@@ -358,9 +421,22 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
   val target=link?:return false
   connect(target);return true
  }
+ private var refreshedAt=-60000L
+ private fun refreshRoom():Boolean{
+  val pc=computer?:return false
+  if(!admitted||sessionId==null||vm.computers.all.none{it.id==pc})return false
+  val now=android.os.SystemClock.elapsedRealtime()
+  unavailable("offline")
+  if(now-refreshedAt>=60000L&&vm.active.id==chat.id){
+   refreshedAt=now
+   hub.ensure(chat.id,retry=true)
+  }
+  return true
+ }
  fun connect(target:CollabLink){
   disconnect()
   link=target
+  problem=""
   phase=RemotePhase.Joining;progress="";notice=""
   attempt=vm.scope.launch{
    var tries=0
@@ -421,11 +497,12 @@ internal class CollabSession(private val vm:Pocket,initial:ThreadData,
     catch(e:Exception){
      if(generation!=epoch)return@launch
      if(e is Dropped&&e.code in setOf(4004,4009,4029)&&!replica.live&&tries==0){
-      fail(bi("Комната недоступна","Room unavailable"));return@launch
+      if(!refreshRoom())fail(bi("Комната недоступна","Room unavailable"))
+      return@launch
      }
      val now=android.os.SystemClock.elapsedRealtime()
      while(failures.isNotEmpty()&&now-failures.first()>=300000L)failures.removeFirst()
-     if(failures.size>=3){fail(bi("Не удалось восстановить связь","Could not reconnect"));return@launch}
+     if(failures.size>=3){if(!refreshRoom())fail(bi("Не удалось восстановить связь","Could not reconnect"));return@launch}
      failures.add(now)
      pending=null;phase=RemotePhase.Retry
     }finally{

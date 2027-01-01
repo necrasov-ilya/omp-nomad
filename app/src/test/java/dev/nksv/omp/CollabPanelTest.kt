@@ -68,6 +68,43 @@ class CollabPanelTest {
   ui.runOnIdle{check(scanned)}
  }
 
+ @Test fun computerShowsLiveAndRecentChatsAndLaunchesInPlace(){
+  val vm=Pocket(ui.activity)
+  vm.prefs.edit().putString("locale","ru").apply()
+  Language.load(ui.activity)
+  vm.appearance.update{copy(motion=Motion.OFF)}
+  val pc=BridgePair.local("relay.bivak.workers.dev","MacBook Pro",ByteArray(32))
+  val live=json("id" to "macbook37","generation" to 1,"sessionId" to "dev","title" to "Новый экран проекта",
+   "project" to "bivak","model" to "GPT-5","busy" to true,"access" to "control")
+  val recent=json("sessionId" to "3bd2780a-7acb-4c0c-9118-d2b3a5cc8d8a","title" to "Тесты сканера",
+   "project" to "bivak","model" to "Sonnet","busy" to false)
+  val directory=BridgeDirectory{_,_->json("name" to pc.name,"project" to "bivak","canCreate" to true,
+   "sessions" to org.json.JSONArray().put(live),"history" to org.json.JSONArray().put(recent))}
+  val actions=mutableListOf<String?>()
+  ui.setContent{
+   PocketTheme(vm.appearance){
+    Surface(Modifier.fillMaxSize(),color=Ground){
+     Column{
+      Head(pc.name,onBack={})
+      Column(Modifier.padding(horizontal=16.dp)){
+       ComputerRooms(vm,pc,null,false,true,{},{},{},{actions.add(it)},directory){actions.add(it.sessionId)}
+      }
+     }
+    }
+   }
+  }
+  ui.onNodeWithText("Новый диалог").assertIsDisplayed().performClick()
+  ui.onNodeWithText("Новый экран проекта").performClick()
+  ui.onNodeWithText("Тесты сканера").performClick()
+  ui.runOnIdle{
+   check(actions==listOf(null,"dev",recent.getString("sessionId")))
+   val view=ui.activity.window.decorView
+   val bitmap=Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888)
+   view.draw(Canvas(bitmap))
+   val dir=File("build/screens").also{it.mkdirs()}
+   File(dir,"ComputerChats.png").outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,95,it)}
+  }
+ }
  @Test fun scannerIsPrimaryAndManualLinksNeedConfirmation(){
   val vm=Pocket(ui.activity)
   vm.prefs.edit().putString("locale","ru").apply()
@@ -98,12 +135,13 @@ class CollabPanelTest {
   ui.onNode(hasSetTextAction()).assertDoesNotExist()
   ui.onNodeWithText("Показывать в чатах").assertDoesNotExist()
   ui.onNodeWithText("Ввести ссылку или код").performClick()
-  val code=json("v" to 1,"url" to "https://bridge.example","name" to "Office","key" to "A".repeat(43))
-  ui.onNode(hasSetTextAction()).performTextInput("bivak://pair/v1#"+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(code.toString().toByteArray()))
-  ui.onNodeWithText("Office  ·  bridge.example").performScrollTo().assertIsDisplayed()
+  val code=json("v" to 2,"url" to "https://relay.bivak.workers.dev","name" to "Office","key" to "A".repeat(43),
+   "expires" to System.currentTimeMillis()/1000+120,"public" to "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU")
+  ui.onNode(hasSetTextAction()).performTextInput("bivak://pair/v2#"+encoded(code.toString().toByteArray()))
+  ui.onNodeWithText("Office  ·  relay.bivak.workers.dev").performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Привязать").performScrollTo().assertIsEnabled()
   ui.onNode(hasSetTextAction()).performTextReplacement(retiredCode())
-  ui.onNodeWithText("Привязать заново").performScrollTo().assertIsDisplayed()
+  ui.onNodeWithText("Создайте новый код в Bivak Bridge на Mac").performScrollTo().assertIsDisplayed()
   ui.onNodeWithText("Привязать").assertDoesNotExist()
   ui.runOnIdle{
    check(vm.computers.all.isEmpty()&&vm.collab.all.isEmpty())

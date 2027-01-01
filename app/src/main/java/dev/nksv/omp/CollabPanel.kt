@@ -111,7 +111,7 @@ private data class CollabPage(
    }
    if(session.history&&!session.archived)DropdownMenuItem(
     text={Text(bi("Оставить в истории","Keep in history"))},
-    leadingIcon={Glyph(R.drawable.ic_archive,Muted,18)},onClick={expanded=false;session.archive()})
+    leadingIcon={Glyph(R.drawable.ic_archive,Muted,18)},onClick={expanded=false;session.keepCopy()})
    DropdownMenuItem(text={Text(bi("Забыть","Forget"),color=Alarm)},
     leadingIcon={Glyph(R.drawable.ic_trash_2,Alarm,18)},onClick={expanded=false;forget()})
   }
@@ -126,7 +126,7 @@ private data class CollabPage(
  val devices=vm.computers
  val scope=rememberCoroutineScope()
  val prior=remember{hub.all.find{it.chat.id==vm.reconnectFrom}}
- val origin=if(computers)CollabInput.Computers else CollabInput.Scan
+ val origin=remember{if(computers||prior==null&&devices.all.isNotEmpty())CollabInput.Computers else CollabInput.Scan}
  var selected by remember{mutableStateOf(devices.all.find{it.id==prior?.computer})}
  var input by remember{mutableStateOf(if(selected!=null)CollabInput.Rooms else origin)}
  var link by remember{mutableStateOf("")}
@@ -140,12 +140,13 @@ private data class CollabPage(
  var failure by remember{mutableStateOf("")}
  var pairing by remember{mutableStateOf(false)}
  val valid=remember(link){CollabLink.parse(link)}
- val pair=remember(link){BridgePair.parse(link)}
+ val pair=remember(link){BridgeInvite.parse(link)}
+ var checkPin by remember{mutableStateOf("")}
  val pending=joining
  val previous=hub.all.filter{it.admitted&&!it.archived}
  val back=LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
  fun cancelJoin(){
-  requesting?.cancel();requesting=null
+  requesting?.cancel();requesting=null;checkPin=""
   joining?.let{hub.forget(it.chat.id)}
   joining=null
  }
@@ -183,6 +184,40 @@ private data class CollabPage(
   }
   requesting?.start()
  }
+ fun enroll(invite:BridgeInvite){
+  request{
+   val claim=withContext(Dispatchers.Default){invite.start(android.os.Build.MODEL?:"Android")}
+   checkPin=claim.pin
+   try{
+    val device=claim.await()
+    withContext(Dispatchers.IO){devices.save(device)}
+    selected=device;link="";input=CollabInput.Rooms;pairing=false
+   }finally{if(checkPin==claim.pin)checkPin=""}
+  }
+ }
+ LaunchedEffect(active,pair,input){
+  if(active&&input==CollabInput.Review&&pair!=null&&requesting==null)enroll(pair)
+ }
+ fun openOnMac(pc:BridgePair,id:String?,start:Boolean){
+  request{
+   hub.awaitHeaders()
+   val existing=id?.let{hub.matching(pc.id,it,history)}
+   if(existing!=null&&(existing.history==history||!existing.history&&history)){
+    if(history&&!existing.history)hub.retain(existing)
+    val fresh=hub.directory[pc].catalog?.rooms?.find{it.sessionId==id}
+    if(existing.phase==RemotePhase.Live&&fresh!=null&&existing.writable!=(fresh.access=="control"))existing.disconnect()
+    if(existing.phase!=RemotePhase.Live)hub.ensure(existing.chat.id,retry=start,allowResume=start)
+    enter(existing)
+    return@request
+   }
+   val room=if(start)hub.directory.launch(pc,id).sessionId else requireNotNull(id)
+   val raw=hub.directory.resolve(pc,room)
+   currentCoroutineContext().ensureActive()
+   if(devices.all.none{it.id==pc.id})throw BridgeFailure("denied")
+   link=raw
+   joining=hub.create(raw,expectedSession=room)?:throw BridgeFailure("invalid")
+  }
+ }
  DisposableEffect(Unit){
   onDispose{vm.reconnectFrom=null;cancelJoin()}
  }
@@ -205,9 +240,9 @@ private data class CollabPage(
     if(scan&&vm.panel==owner&&shown==page){
      scan=false
      val code=value.trim()
-     if(CollabLink.parse(code)==null&&BridgePair.parse(code)==null)
+     if(CollabLink.parse(code)==null&&BridgeInvite.parse(code)==null)
       vm.toast(bi("Нужен QR-код OMP или Bivak Bridge","Expected an OMP or Bivak Bridge QR code"))
-     else{link=code;input=CollabInput.Review}
+     else{failure="";link=code;input=CollabInput.Review}
     }
    }
    return@SectionContent
@@ -240,7 +275,11 @@ private data class CollabPage(
        SettingGroup{
         devices.all.forEachIndexed{i,pc->
          if(i>0)Rule()
-         Item(R.drawable.ic_monitor_smartphone,pc.name,if(pc.retired)bi("Адрес устарел","Address changed") else pc.host){
+         Item(R.drawable.ic_monitor_smartphone,pc.name,when{
+          previous.any{it.computer==pc.id&&it.phase==RemotePhase.Live}->bi("На связи","Connected")
+          hub.directory[pc].error.isNotEmpty()->bi("Нет связи","Offline")
+          else->hub.directory[pc].catalog?.project?.takeIf{it.isNotBlank()}?:bi("Открыть диалоги","Browse chats")
+         }){
           selected=pc;navigate(CollabInput.Rooms)
          }
         }
@@ -249,7 +288,7 @@ private data class CollabPage(
       }
       SettingGroup{
        Item(R.drawable.ic_monitor_smartphone,bi("Привязать компьютер","Pair computer"),
-        bi("Все доступные диалоги через Bivak Bridge","All shared chats via Bivak Bridge")){
+        bi("Новые и сохранённые диалоги OMP","New and saved OMP chats")){
         pairing=true;navigate(CollabInput.Scan)
        }
        Rule()
@@ -258,35 +297,32 @@ private data class CollabPage(
         pairing=false;navigate(CollabInput.Scan)
        }
       }
-      if(previous.isNotEmpty()){
+      val other=previous.filter{it.computer==null}
+      if(other.isNotEmpty()){
        Section(bi("Диалоги Collab","Collab chats"))
        SettingGroup{
-        previous.forEachIndexed{i,s->
+        other.forEachIndexed{i,s->
          if(i!=0)Rule()
          key(s.chat.id){RemoteRow(s,{enter(s)}){SessionActions(s,{inspecting=s},{remove=s})}}
         }
        }
       }
-      Section(bi("Настройки","Preferences"))
-      SettingGroup{
-       Item(R.drawable.ic_messages_square,bi("Показывать в чатах","Show in chats"),arrow=false,toggle=hub.showInChat){hub.toggle()}
-       Rule()
-       HistoryChoice(history){history=!history;vm.prefs.edit().putBoolean("collab.keep",history).apply()}
+      if(computers){
+       Section(bi("Настройки","Preferences"))
+       SettingGroup{
+        Item(R.drawable.ic_messages_square,bi("Показывать в чатах","Show in chats"),arrow=false,toggle=hub.showInChat){hub.toggle()}
+        Rule()
+        HistoryChoice(history){history=!history;vm.prefs.edit().putBoolean("collab.keep",history).apply()}
+       }
+       Text(bi("История новых диалогов шифруется на телефоне. После отключения её можно открыть для чтения.",
+        "New chat history is encrypted on this phone and stays readable after you disconnect."),
+        Modifier.padding(start=5.dp,end=5.dp,top=8.dp),color=Muted,fontSize=13.sp,lineHeight=18.sp)
       }
-      Text(bi("История новых диалогов шифруется на телефоне. После отключения её можно открыть для чтения.",
-       "New chat history is encrypted on this phone and stays readable after you disconnect."),
-       Modifier.padding(start=5.dp,end=5.dp,top=8.dp),color=Muted,fontSize=13.sp,lineHeight=18.sp)
      }
     }else if(shown.input==CollabInput.Rooms){
      shown.device?.let{pc->
-      ComputerRooms(vm,pc,prior,requesting!=null,history,{history=!history},{navigate(origin)},::pairAgain){room->
-       request{
-        val raw=BridgeClient.link(pc,room)
-        currentCoroutineContext().ensureActive()
-        link=raw
-        joining=hub.create(raw,expectedSession=room.sessionId)?:throw BridgeFailure("invalid")
-       }
-      }
+      ComputerRooms(vm,pc,prior,requesting!=null,history,{history=!history},{navigate(origin)},::pairAgain,
+       start={id->openOnMac(pc,id,true)}){room->openOnMac(pc,room.sessionId,false)}
      }
     }else{
      val initial=shown.input==CollabInput.Scan
@@ -303,12 +339,12 @@ private data class CollabPage(
      })
      if(initial){
       if(shown.pairing){
-       BridgeHint(bi("В папке Bivak Bridge выполните обе команды по очереди. Оставьте терминал открытым и отсканируйте код.",
-        "In the Bivak Bridge folder, run these commands in order. Leave the terminal open and scan the code."))
-       Group{
-        TerminalCommand("./bivak-bridge pair --relay https://relay.bivak.workers.dev",bi("Создать QR-код","Generate QR code"))
-        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=LineColor)
-        TerminalCommand("./bivak-bridge run",bi("Запустить Bridge","Start Bridge"))
+       BridgeHint(bi("Откройте Bivak Bridge в строке меню Mac. Выберите «Добавить телефон» и отсканируйте код.",
+        "Open Bivak Bridge in the Mac menu bar. Choose Add phone and scan the code."))
+       SettingGroup{
+        Item(R.drawable.ic_scan_text,bi("QR-код действует две минуты","QR code expires in two minutes"),arrow=false){}
+        Rule()
+        Item(R.drawable.ic_shield_check,bi("Подтвердите совпадение цифр на Mac","Confirm the matching digits on your Mac"),arrow=false){}
        }
       }else{
        BridgeHint(bi("Выполните команду в нужном диалоге на компьютере. Ссылка действует, пока открыт доступ.",
@@ -322,31 +358,32 @@ private data class CollabPage(
       Spacer(Modifier.height(18.dp))
       Primary(scanLabel,icon=R.drawable.ic_scan_text){scan=true}
      }else{
-      if(manual){
+      if(manual&&checkPin.isEmpty()){
        Spacer(Modifier.height(14.dp))
        Field(link,bi("Ссылка или код","Link or code"),password=true){link=it.trim().take(4096);failure=""}
       }
-      if(link.isNotBlank()&&pair?.retired!=true){
+      if(link.isNotBlank()&&pair==null){
        val relay=valid?.let{URI(it.endpoint).rawAuthority}
        Text(when{
-        pair!=null->if(manual)pair.name+"  ·  "+pair.host else pair.host
+        link.startsWith("bivak://pair/")->bi("Создайте новый код в Bivak Bridge на Mac","Generate a new code in Bivak Bridge on your Mac")
         valid==null->bi("Проверьте ссылку или код","Check the link or code")
         valid.writable->"$relay  ·  "+bi("Управление","Control")
         else->"$relay  ·  "+bi("Только чтение","Read only")
        },Modifier.padding(vertical=12.dp).semantics{liveRegion=LiveRegionMode.Polite},textAlign=TextAlign.Center,
-        fontSize=14.sp,lineHeight=19.sp,color=if(valid==null&&pair==null)Alarm else Ink)
+        fontSize=14.sp,lineHeight=19.sp,color=if(valid==null)Alarm else Ink)
       }
-      if(pair?.retired==true){
-       Spacer(Modifier.height(14.dp))
-       ConnectionCard(pair.host,"retired",action=::pairAgain)
-      }else if(pair!=null){
-       BridgeHint(bi("Сохранить ключ на телефоне и запросить список открытых диалогов на этом компьютере?",
-        "Save the key on this phone and request the list of shared chats from this computer?"))
-       Primary(bi("Привязать","Pair"),enabled=requesting==null&&!vm.importing){
-        request{
-         withContext(Dispatchers.IO){devices.save(pair)}
-         selected=pair;link="";input=CollabInput.Rooms
-        }
+      if(pair!=null){
+       if(manual&&checkPin.isBlank())Text(pair.name+"  ·  "+pair.host,Modifier.padding(vertical=12.dp),color=Ink,fontSize=14.sp)
+       if(checkPin.isNotBlank()){
+        Text(checkPin.take(3)+" "+checkPin.takeLast(3),Modifier.padding(vertical=22.dp).semantics{liveRegion=LiveRegionMode.Polite},
+         fontSize=36.sp,fontFamily=Mono,fontWeight=Medium,color=Sky)
+        BridgeHint(bi("Сверьте эти цифры с кодом на Mac. Если они совпадают, подтвердите привязку в Bivak Bridge.",
+         "Compare these digits with the code on your Mac. Confirm in Bivak Bridge only if they match."))
+        TextButton(onClick={cancelJoin();navigate(CollabInput.Scan)}){Text(bi("Отменить","Cancel"),color=Muted)}
+       }else if(requesting==null){
+        BridgeHint(bi("Проверьте код подтверждения на обоих устройствах.","Check the confirmation code on both devices."))
+        if(failure.isEmpty())Primary(bi("Привязать","Pair")){enroll(pair)}
+        else Primary(scanLabel,icon=R.drawable.ic_scan_text){navigate(CollabInput.Scan);scan=true}
        }
       }else if(valid!=null){
        SettingGroup{
@@ -361,7 +398,7 @@ private data class CollabPage(
        }
       }
      }
-     if(!manual||pair?.retired!=true)TextButton(onClick=touch{
+     if(checkPin.isEmpty()&&requesting==null)TextButton(onClick=touch{
       if(manual)scan=true else navigate(CollabInput.Manual)
      },modifier=Modifier.heightIn(min=48.dp)){
       Glyph(if(manual)R.drawable.ic_scan_text else R.drawable.ic_keyboard,Sky,17)
@@ -422,19 +459,29 @@ private data class CollabPage(
    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
     Glyph(if(ended)R.drawable.ic_archive else R.drawable.ic_monitor_smartphone,Sky,18)
     Column(Modifier.weight(1f)){
-     Text(if(session.archived)bi("В истории · только чтение","History · read only") else session.label,color=Ink,fontSize=14.sp)
+     Text(if(session.archived&&pc==null)bi("В истории · только чтение","History · read only") else session.label,color=Ink,fontSize=14.sp)
      Text(listOfNotNull(pc?.name,session.model.ifBlank{null},if(ended)stamp else null).joinToString(" · ").ifBlank{session.chat.pretty},
       color=Muted,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
-    if(!ended)Round(R.drawable.ic_ellipsis,bi("Компьютеры","Computers"),Color.Transparent,Muted){vm.panel=PocketPanel.Computers}
+    if(pc!=null&&session.phase==RemotePhase.Live){
+     Round(R.drawable.ic_refresh_cw,bi("Обновить права","Refresh permissions"),Color.Transparent,Muted){
+      session.disconnect()
+      vm.collab.ensure(session.chat.id,retry=true)
+     }
+    }else if(!ended)Round(R.drawable.ic_ellipsis,bi("Компьютеры","Computers"),Color.Transparent,Muted){vm.panel=PocketPanel.Computers}
    }
-   if(ended)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+   if(pc!=null&&ended){
+    val asleep=session.problem=="asleep"
+    if(session.problem.isNotEmpty()&&!asleep)Text(bridgeError(session.problem),Modifier.padding(top=6.dp),color=Muted,fontSize=13.sp,lineHeight=18.sp)
+    TextButton({vm.collab.ensure(session.chat.id,retry=true,allowResume=true)}){
+     Text(if(asleep)bi("Продолжить на Mac","Resume on Mac") else bi("Подключиться снова","Reconnect"),color=Sky)
+    }
+   }else if(ended)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
     if(session.hasLink)TextButton({
      if(!session.reconnect())vm.collab.ensure(session.chat.id,retry=true)
     }){Text(bi("Повторить","Retry"),color=Sky)}
     TextButton({vm.reconnectFrom=session.chat.id;vm.panel=PocketPanel.Collab}){
-     Text(if(pc!=null)bi("Открыть на компьютере","Browse computer")
-      else if(session.hasLink)bi("Новая ссылка","New link") else bi("Подключиться снова","Reconnect"),color=Sky)
+     Text(if(session.hasLink)bi("Новая ссылка","New link") else bi("Подключиться снова","Reconnect"),color=Sky)
     }
    }
   }
