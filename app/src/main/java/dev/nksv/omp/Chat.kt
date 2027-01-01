@@ -90,7 +90,7 @@ import kotlin.math.*
    val parent=vm.active.projectId
    if(vm.fromProject&&parent!=null)Round(R.drawable.ic_arrow_left,bi("Назад в проект","Back to project")){vm.openProject(parent,focusInput=false)}
    else Round(R.drawable.ic_panel_left,bi("Меню","Menu"),onTap=drawer)
-   RunningChats(vm,Modifier.weight(1f).enterTurn(turn))
+   HeaderContext(vm,Modifier.weight(1f).enterTurn(turn))
    Row(Modifier.pane(Surface2,24),verticalAlignment=Alignment.CenterVertically){
     Round(R.drawable.ic_square_pen,bi("Новый чат","New chat"),Color.Transparent,Sky){vm.newChat()}
     Spacer(Modifier.size(1.dp,22.dp).background(LineColor))
@@ -270,6 +270,7 @@ import kotlin.math.*
  val chat=vm.active
  val close={vm.sheet=PocketSheet.None}
  ActionBubble(bi("Действия чата","Chat actions"),end=true,close=close,visible=vm.sheet==PocketSheet.Menu){
+  if(vm.busy)BubbleAction(R.drawable.ic_activity,bi("Активные задачи","Active tasks")){vm.sheet=PocketSheet.Runs}
   if(!chat.remote)BubbleAction(R.drawable.ic_folder_open,bi("Файлы проекта","Project files")){close();vm.panel=PocketPanel.Files}
   if(chat.lines.isNotEmpty()){
    BubbleAction(R.drawable.ic_search,bi("Найти в чате","Search chat")){close();vm.filtering=true}

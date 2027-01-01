@@ -426,7 +426,12 @@ class ScreensTest {
   vm.attachments=listOf(Attachment("text.md"))
   val draft=vm.active
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
-  ui.onNodeWithContentDescription("Активные задачи").performClick()
+  fun openTasks(){
+   ui.onNodeWithContentDescription("Активные задачи").assertDoesNotExist()
+   ui.onNodeWithContentDescription("Действия чата").performClick()
+   ui.onNodeWithText("Активные задачи").performClick()
+  }
+  openTasks()
   ui.onNodeWithText("Лимит активных задач",substring=true).assertDoesNotExist()
   ui.onNodeWithText("Без ограничений").performClick()
   ui.runOnIdle{check(vm.unlimitedRuns&&nextSlot(vm.runs.values)==4)}
@@ -438,7 +443,7 @@ class ScreensTest {
    check(vm.pending===other)
    vm.remove(tasks[0]);check(tasks[0] in vm.chats)
   }
-  ui.onNodeWithContentDescription("Активные задачи").performClick()
+  openTasks()
   ui.onNodeWithContentDescription("Остановить задачу 3").performClick()
   ui.runOnIdle{
    check(vm.runs.getValue(tasks[2].id).stopping&&vm.runs.values.count{it.stopping}==1)
@@ -456,21 +461,25 @@ class ScreensTest {
   vm.toggle("thinking",true)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
   val feed=ui.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Строка текста",substring=true)))
-  val status=ui.onNodeWithContentDescription("Активные задачи")
-  val header=status.getUnclippedBoundsInRoot()
+  val meter=ui.onNodeWithContentDescription("Заполнение контекста")
+  val header=meter.assertIsDisplayed().getUnclippedBoundsInRoot()
+  fun checkHeader(){
+   ui.onNodeWithContentDescription("Активные задачи").assertDoesNotExist()
+   check(header==meter.assertIsDisplayed().getUnclippedBoundsInRoot())
+  }
+  checkHeader()
   ui.runOnIdle{
    run.progress="Пишу ответ"
    vm.active=vm.active.withReply(initial.copy(body=initial.body+"Поступил текст\n".repeat(8),thoughts=listOf(Thought("Открываю файлы",0))))
   }
-  status.assertTextContains("Пишу ответ").assertIsDisplayed()
+  checkHeader()
   val text=ui.onNodeWithText("Поступил текст",substring=true)
   check(text.getUnclippedBoundsInRoot().bottom<feed.getUnclippedBoundsInRoot().bottom)
   ui.runOnIdle{
    vm.updateDraft("Следующий вопрос\nс продолжением")
    run.progress="Рассуждаю"
   }
-  status.assertTextContains("Рассуждаю")
-  check(header==status.getUnclippedBoundsInRoot())
+  checkHeader()
   ui.runOnIdle{vm.updateDraft("")}
   feed.performTouchInput{swipeDown()}
   val end=ui.onNodeWithContentDescription("В конец")
@@ -493,7 +502,7 @@ class ScreensTest {
   val steps=listOf(Step("a","todo","{\"op\":\"init\"}","План","done",plan=plan),Step("b","read","{\"path\":\"app/build.gradle\"}","versionName \"0.1.3\"","done"))
   val line=Line("agent","Сверил версию в конфигурации.",steps=steps,thoughts=listOf(Thought("Проверю версию и файлы проекта.",0),Thought("В папке приложения есть файл сборки.",1),Thought("Сверяю номер версии.",2)))
   ui.runOnIdle{vm.active=vm.active.withReply(line)}
-  status.assertIsDisplayed()
+  checkHeader()
   ui.onNodeWithText("Прочитать конфигурацию").assertDoesNotExist()
   ui.onNodeWithContentDescription("Ход решения").performClick()
   ui.onNodeWithText("Прочитать конфигурацию").assertIsDisplayed()

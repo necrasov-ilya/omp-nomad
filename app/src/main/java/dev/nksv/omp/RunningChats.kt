@@ -20,41 +20,24 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-@Composable internal fun RunningChats(vm:Pocket,modifier:Modifier){
- val run=vm.activeRun
+@Composable internal fun HeaderContext(vm:Pocket,modifier:Modifier){
  val usage=vm.active.lines.lastOrNull()?.usage
- val waiting=vm.runs.values.any{it.pending!=null}
  val density=LocalDensity.current
- Row(modifier.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
-  Box(Modifier.weight(1f).padding(end=4.dp),contentAlignment=Alignment.Center){
-   if(vm.busy){
-    val label=run?.label?:if(waiting)bi("Нужен ответ","Input needed") else bi("Задачи","Tasks")
-    Row(Modifier.widthIn(max=218.dp).fillMaxWidth().pane(Surface2,24)
-     .clickable(role=Role.Button,onClick=touch{vm.sheet=PocketSheet.Runs})
-     .semantics{contentDescription=bi("Активные задачи","Active tasks");stateDescription="$label, ${vm.runs.size}"}
-     .heightIn(min=48.dp).padding(horizontal=10.dp),
-     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-     if(waiting)Dot(Alarm,7)
-     Text(label,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,color=Ink,fontSize=13.sp,fontWeight=Medium)
-     if(vm.runs.size>1)Text(vm.runs.size.toString(),color=Muted,fontSize=12.sp,maxLines=1)
-     Glyph(R.drawable.ic_chevron_down,Muted,14)
-    }
-   }
-  }
-  if(run==null&&usage==null)return@Row
+ Box(modifier.padding(end=6.dp),contentAlignment=Alignment.CenterEnd){
+  if(vm.activeRun==null&&usage==null)return@Box
   var tip by remember(vm.active.id,vm.sheet,vm.busy){mutableStateOf(false)}
   Box{
    ContextMeter(usage,Modifier.size(48.dp).pane(Surface2,24)){tip=!tip}
-  if(tip){
-   LaunchedEffect(Unit){delay(4000);tip=false}
-   val message=remember(usage){
-    if(usage==null)bi("OMP пока не сообщил размер контекста","Context size not available yet")
-    else String.format(Locale.ROOT,bi("%,d из %,d токенов","%,d of %,d tokens"),usage.tokens,usage.contextWindow).replace(',',' ')
-   }
-   Popup(Alignment.TopCenter,IntOffset(0,with(density){55.dp.roundToPx()}),onDismissRequest={tip=false}){
-    Text(message,Modifier.widthIn(max=286.dp).shadow(6.dp,rounded(14)).background(Panel).padding(horizontal=14.dp,vertical=10.dp),
-     color=Ink,fontSize=14.sp,lineHeight=20.sp,fontWeight=Medium)
-   }
+   if(tip){
+    LaunchedEffect(Unit){delay(4000);tip=false}
+    val message=remember(usage){
+     if(usage==null)bi("OMP пока не сообщил размер контекста","Context size not available yet")
+     else String.format(Locale.ROOT,bi("%,d из %,d токенов","%,d of %,d tokens"),usage.tokens,usage.contextWindow).replace(',',' ')
+    }
+    Popup(Alignment.TopCenter,IntOffset(0,with(density){55.dp.roundToPx()}),onDismissRequest={tip=false}){
+     Text(message,Modifier.widthIn(max=286.dp).shadow(6.dp,rounded(14)).background(Panel).padding(horizontal=14.dp,vertical=10.dp),
+      color=Ink,fontSize=14.sp,lineHeight=20.sp,fontWeight=Medium)
+    }
    }
   }
  }
