@@ -9,7 +9,7 @@ import androidx.compose.runtime.setValue
 internal class BridgeDevices(private val read:(String)->String,private val write:(String,String)->Unit){
  constructor(vm:Pocket):this(vm.vault::read,vm.vault::write)
 
- private val key="bridge.devices.v1"
+ private val key="bridge.devices.v2"
  private fun load()=read(key).lineSequence().filter{it.isNotEmpty()}.map{
   BridgePair.parse(it)?:throw BridgeFailure("storage")
  }.distinctBy{it.id}.toList()

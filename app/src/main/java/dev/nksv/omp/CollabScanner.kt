@@ -71,7 +71,8 @@ import kotlin.math.abs
  val deliver by rememberUpdatedState<(String)->Unit>{text->
   if(currentPage){
    val code=text.trim()
-   if(BridgePair.parse(code)!=null||CollabLink.parse(code)!=null)result(code)
+   if(BridgeInvite.parse(code)!=null||CollabLink.parse(code)!=null)result(code)
+   else if(code.startsWith("bivak://pair/"))warning=bi("Обновите Bridge и создайте новый QR-код на Mac","Update Bridge and create a new QR code on your Mac")
    else warning=bi("Нужен QR-код OMP или Bivak Bridge","Use an OMP or Bivak Bridge QR code")
   }
  }

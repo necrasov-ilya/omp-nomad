@@ -22,14 +22,14 @@ private const val maxAnswer=96*1024
 private val random=SecureRandom()
 private val instanceId=Regex("[a-z0-9][a-z0-9-]{7,63}")
 private val modes=setOf("view","control")
-private fun encoded(bytes:ByteArray)=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-private fun decoded(value:String):ByteArray{
+internal fun encoded(bytes:ByteArray)=Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+internal fun decoded(value:String):ByteArray{
  val bytes=Base64.getUrlDecoder().decode(value)
  require(encoded(bytes)==value)
  return bytes
 }
 private fun digest(bytes:ByteArray)=encoded(MessageDigest.getInstance("SHA-256").digest(bytes))
-private fun String.label(limit:Int):String{
+internal fun String.label(limit:Int):String{
  require(codePointCount(0,length)<=limit&&none{it.isISOControl()||it in '\u202a'..'\u202e'||it in '\u2066'..'\u2069'})
  return this
 }
@@ -42,6 +42,7 @@ internal class BridgePair private constructor(val host:String,val name:String,pr
  val retired=host.substringBefore(':').trimEnd('.').equals("bivak-relay.evart2006.workers.dev",ignoreCase=true)
  val id=digest("bivak:device:1:$host:".toByteArray()+raw)
  private val key=SecretKeySpec(raw,"AES")
+ internal fun secret()=key.encoded.copyOf()
  internal fun forVault()=code
  internal fun request()=Request.Builder().url("wss://$host/v1/phone")
   .header("Authorization","Bearer "+digest(key.encoded)).build()
@@ -67,6 +68,10 @@ internal class BridgePair private constructor(val host:String,val name:String,pr
  }
 
  companion object{
+  fun local(host:String,name:String,key:ByteArray):BridgePair{
+   val data=json("v" to 1,"url" to "https://$host","name" to name,"key" to encoded(key))
+   return requireNotNull(parse(prefix+encoded(data.toString().toByteArray())))
+  }
   fun parse(raw:String):BridgePair?{
    if(raw.length !in 1..458||!raw.startsWith(prefix))return null
    return try{
@@ -175,7 +180,7 @@ internal object BridgeClient {
    }
    val answer=pair.open(nonce,text)
    if(answer.has("error"))throw BridgeFailure(when(val code=answer.string("error")){
-    "stale","denied","offline","busy"->code
+    "stale","denied","offline","busy","expired","unavailable","occupied"->code
     else->"invalid"
    })
    read(answer)

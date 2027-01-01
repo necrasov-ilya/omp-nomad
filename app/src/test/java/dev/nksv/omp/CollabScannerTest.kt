@@ -42,17 +42,14 @@ class CollabScannerTest {
   }
  }
 
- @Test fun desktopPairingWithTerminalSeamsAndOldFinderPatterns(){
+ @Test fun desktopPairingWithTerminalSeams(){
   val decoder=QrCodeDecoder()
-  for(version in listOf(10,14))for(legacy in listOf(false,true))for(rotated in listOf(false,true)){
-   val payload="bivak://pair/v1#"+"x".repeat(if(version==10)164 else 256)
+  for(version in listOf(10,14))for(rotated in listOf(false,true)){
+   val payload="bivak://pair/v2#"+"x".repeat(if(version==10)164 else 256)
    val cells=Encoder.encode(payload,ErrorCorrectionLevel.L,mapOf(
     EncodeHintType.QR_VERSION to version,EncodeHintType.QR_MASK_PATTERN to 0
    )).matrix
    val n=cells.width
-   if(legacy)for((l,t) in listOf(0 to 0,0 to n-7,n-7 to 0)){
-    for(y in 0..6)for(x in 0..6)cells.set(l+x,t+y,x in 1..5&&y in 1..5)
-   }
    // Mimic Terminal.app: one character is two modules high, with visible
    // gutters between lines and columns. Keep the code off centre.
    val w=1376
@@ -69,14 +66,14 @@ class CollabScannerTest {
     frame[row*w+col]=if(dark&&!gap)58 else 237.toByte()
    }
    check(decoder.camera(ByteBuffer.wrap(frame),w,h,w,1)==payload){
-    "version=$version legacy=$legacy rotated=$rotated"
+    "version=$version rotated=$rotated"
    }
   }
  }
 
  @Test fun readTiltedTerminalAcrossLiveCameraFrames(){
   val dec=QrCodeDecoder()
-  val payload="bivak://pair/v1#"+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("""{"v":1,"url":"https://relay.example.workers.dev","key":"abcdefghijklmnopqrstuvwxyz1234567890ABCDEFG","name":"MacBook"}""".toByteArray())
+  val payload="bivak://pair/v2#"+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("""{"v":1,"url":"https://relay.example.workers.dev","key":"abcdefghijklmnopqrstuvwxyz1234567890ABCDEFG","name":"MacBook"}""".toByteArray())
   val cells=Encoder.encode(payload,ErrorCorrectionLevel.L,mapOf(EncodeHintType.QR_VERSION to 10,EncodeHintType.QR_MASK_PATTERN to 0)).matrix
   val n=cells.width
   // Project a terminal with a seam every two rows, antialias the glyphs
