@@ -129,7 +129,9 @@ import kotlin.math.*
      else if(!s.active)Glyph(R.drawable.ic_hard_drive,Sky,17)
      else CircularProgressIndicator(modifier=Modifier.size(14.dp),strokeWidth=1.6.dp,color=Sky)
      Spacer(Modifier.width(9.dp))
-     Text(s.label.ifBlank{bi("Скачать среду OMP","Download OMP runtime")},Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     val caption=listOf(s.label.ifBlank{bi("Скачать среду OMP","Download OMP runtime")},s.transferLabel(compact=true))
+      .filter{it.isNotBlank()}.joinToString(" · ")
+     Text(caption,Modifier.weight(1f),color=Muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
      if(s.percent>0)Text(s.percent.toString()+" %",color=Sky,fontSize=13.sp)
      Glyph(R.drawable.ic_chevron_right,Quiet,15)
     }

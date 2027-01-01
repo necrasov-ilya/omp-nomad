@@ -194,6 +194,17 @@ class IntroductionTest {
   save("RuntimeEN",dialog=true)
   ui.onNodeWithText(issue.ru).assertDoesNotExist()
  }
+ @Test fun transferShowsThroughputAndRemainingTime(){
+  val state=Setup("OMP",34,part=InstallPart.Omp,bytesDone=125_000_000L,bytesTotal=356_000_000L,bytesPerSecond=4_000_000)
+  ready(state)
+  vm.intro.move(Stage.Voice,"✓  На телефоне")
+  start()
+  ui.onNodeWithText("125 / 356 МБ · 4,0 МБ/с · ≈ 58 с").assertIsDisplayed()
+  check(state.copy(bytesPerSecond=0).transferLabel()=="125 / 356 МБ")
+  check(state.copy(bytesDone=state.bytesTotal).transferLabel().isEmpty())
+  ui.runOnIdle{Language.select(vm,2)}
+  ui.onNodeWithText("125 / 356 MB · 4.0 MB/s · ≈ 58 s").assertIsDisplayed()
+ }
  @Test fun storageAndCollabAreAccessibleWithoutInstallingAlpine(){
   vm.intro.move(Stage.Finished)
   vm.tab=Tabs.Settings

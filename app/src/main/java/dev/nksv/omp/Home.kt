@@ -105,8 +105,8 @@ import kotlin.math.*
    EffortHost(vm,Modifier.fillMaxSize().windowInsetsPadding(bounds).then(pageSemantics)){
     PocketScaffold(vm,!expanded&&vm.panel==PocketPanel.None,open){panel,tab,project,settled->
     when{
-     panel==PocketPanel.Storage->StoragePanel(vm)
      panel==PocketPanel.Collab->CollabPanel(vm)
+     panel==PocketPanel.Storage->StoragePanel(vm)
      panel==PocketPanel.Appearance->AppearancePanel(vm)
      panel==PocketPanel.Agent->AgentSettings(vm)
      panel==PocketPanel.Files->FilesPage(vm,importer)
@@ -174,7 +174,7 @@ private fun environmentLabel(vm:Pocket):String{
   u.busy&&u.percent>=0->bi("Обновление среды OMP","Updating OMP")+" · ${u.percent}%"
   u.busy->bi("Проверка обновлений OMP","Checking for OMP updates")
   vm.engine.packagesBusy->bi("Настройка инструментов","Configuring tools")
-  s.error.isNotBlank()->bi("Требуется восстановление OMP","OMP needs repair")
+  s.error.isNotBlank()->bi("Установка OMP приостановлена","OMP installation paused")
   s.active&&s.percent in 1..86->bi("Загрузка среды OMP","Downloading OMP")+" · ${s.percent}%"
   s.active->bi("Подготовка среды OMP","Setting up OMP")
   !s.ready->bi("Среда OMP не установлена","OMP is not installed")
@@ -345,9 +345,12 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
   Column(Modifier.verticalScroll(rememberScrollState())){
    Row(Modifier.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
     Dot(if(s.ready)Mint else if(s.error.isEmpty())Sky else Alarm,9)
-    Text(if(s.active)s.label else environmentLabel(vm),color=Ink,fontSize=17.sp,fontWeight=Medium)
+    Text(if(s.active)"${s.label} · ${s.percent}%" else environmentLabel(vm),color=Ink,fontSize=17.sp,fontWeight=Medium)
    }
-   if(s.active)LinearProgressIndicator(progress={s.percent/100f},modifier=Modifier.fillMaxWidth())
+   if(s.active){
+    LinearProgressIndicator(progress={s.percent/100f},modifier=Modifier.fillMaxWidth(),color=Sky,trackColor=Surface2)
+    if(s.transferring)Text(s.transferLabel(),Modifier.padding(top=9.dp),color=Muted,fontSize=13.sp,lineHeight=19.sp)
+   }
    if(s.error.isNotBlank())SelectionContainer{Text(s.error,color=Alarm,fontSize=13.sp,lineHeight=18.sp)}
    Section(bi("Компоненты","Components"))
    val alpine="Alpine ${image.first?:BuildConfig.ALPINE_VERSION}"
@@ -355,7 +358,7 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
     fontSize=14.sp,lineHeight=22.sp,fontFamily=Mono,color=Ink)
    Spacer(Modifier.height(14.dp))
    val size=image.second?.let{stringResource(R.string.nav_runtime_size,android.text.format.Formatter.formatShortFileSize(vm.ctx,it))}
-   Text(size?:bi("Первый запуск требует подключения к интернету.","The first installation requires internet access."),color=Muted,fontSize=14.sp,lineHeight=20.sp)
+   if(size!=null||!s.active&&s.error.isBlank())Text(size?:bi("Первый запуск требует подключения к интернету.","The first installation requires internet access."),color=Muted,fontSize=14.sp,lineHeight=20.sp)
    Spacer(Modifier.height(20.dp))
    if(s.ready)UpdateControls(vm)
    var reset by remember{mutableStateOf(false)}

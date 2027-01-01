@@ -7,6 +7,7 @@ import java.net.URI
 import java.net.ProtocolException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
@@ -113,7 +114,7 @@ internal class RuntimeDownloads(
   }finally{c.disconnect()}
  }
 
- private fun fetch(source:URL,dest:File,max:Long,expected:Long?,progress:(Int)->Unit,resume:Boolean=true){
+ private fun fetch(source:URL,dest:File,max:Long,expected:Long?,progress:(Int)->Unit,resume:Boolean=true,packedProgress:((OmpTransferProgress)->Unit)?=null){
   check(!Files.isSymbolicLink(dest.toPath()))
   if(dest.length()>max)check(dest.delete())
   var url=source
@@ -153,15 +154,27 @@ internal class RuntimeDownloads(
     }
     c.inputStream.use{input->
      FileOutputStream(dest,offset>0).use{out->
+      val started=System.nanoTime()
       var count=offset
+      var sampleAt=started
+      var sampleBytes=offset
       var last=-1
       val block=ByteArray(131072)
       while(true){
        val n=input.read(block)
        if(n<0)break
        count+=n
+       val elapsed=System.nanoTime()-started
+       if(expected==null&&elapsed>8_000_000_000L&&(count-offset)*1_000_000_000L/elapsed<192*1024)
+        throw java.net.SocketTimeoutException("Slow compressed mirror")
        if(count>total)throw ProtocolException("Unexpected file size")
        out.write(block,0,n)
+       val now=System.nanoTime()
+       if(packedProgress!=null&&(now-sampleAt>=300_000_000L||count==total)){
+        val speed=if(count==total)0 else (count-sampleBytes)*1_000_000_000L/(now-sampleAt)
+        packedProgress(OmpTransferProgress(count,total,speed))
+        sampleAt=now;sampleBytes=count
+       }
        val pct=(count*100/total).toInt()
        if(pct!=last){last=pct;progress(pct)}
       }
@@ -210,20 +223,26 @@ internal class RuntimeDownloads(
   verified(listOf({URL("https://dl-cdn.alpinelinux.org/$path")},{URL("https://mirror.yandex.ru/$path")}),archive,pin,progress)
  }
 
- fun omp(downloads:File,target:File,arch:GuestArch,pin:RuntimePin,assetId:Long,mirror:String?,progress:(Int)->Unit){
+ fun omp(downloads:File,target:File,arch:GuestArch,pin:RuntimePin,assetId:Long,mirror:String?,progress:(OmpTransferProgress)->Unit){
   val raw=File(downloads,pin.digest)
-  if(mirror!=null&&!raw.exists()&&packed(downloads,target,mirror,pin,progress))return
+  val percent={value:Int->progress(OmpTransferProgress(value*pin.size/100,pin.size,0))}
+  if(mirror!=null&&!raw.exists()&&downloads.list()?.none{it.startsWith(pin.digest+".part-")}==true&&
+     packed(downloads,target,mirror,pin,progress))return
   val sources=buildList<()->URL>{
    add{URL("https://github.com/${BuildConfig.OMP_REPO}/releases/download/v$BUNDLED_OMP/${arch.asset}")}
    if(assetId>0)add{URL("https://$GITHUB_API/repos/${BuildConfig.OMP_REPO}/releases/assets/$assetId")}
    add{stencil(arch,pin)}
   }
-  verified(sources,raw,pin,progress)
+  if(pin.size>2*1024*1024){
+   OmpTransfer().install(raw,target,pin,sources,progress)
+   return
+  }
+  verified(sources,raw,pin,percent)
   // Same filesystem, avoid an extra 370 MB during staging.
-  Files.move(raw.toPath(),target.toPath())
+  Files.move(raw.toPath(),target.toPath(),ATOMIC_MOVE)
  }
 
- private fun packed(downloads:File,target:File,mirror:String,pin:RuntimePin,progress:(Int)->Unit):Boolean{
+ private fun packed(downloads:File,target:File,mirror:String,pin:RuntimePin,progress:(OmpTransferProgress)->Unit):Boolean{
   val gzip=File(downloads,pin.digest+".gz")
   val complete=File(downloads,pin.digest+".size")
   check(!Files.isSymbolicLink(gzip.toPath())&&!Files.isSymbolicLink(complete.toPath()))
@@ -232,7 +251,7 @@ internal class RuntimeDownloads(
     complete.readText().toLongOrNull() else null
    if(saved==null||!gzip.isFile||saved!=gzip.length()){
     complete.delete()
-    fetch(URL(mirror),gzip,pin.size,null,progress)
+    fetch(URL(mirror),gzip,pin.size,null,{},packedProgress=progress)
     check(complete.createNewFile())
     complete.writeText(gzip.length().toString())
    }
@@ -242,10 +261,14 @@ internal class RuntimeDownloads(
    return false
   }
   if(downloads.usableSpace>=pin.size+96L*1024*1024){
+   val temp=File(downloads,pin.digest+".unpacking")
+   Files.deleteIfExists(temp.toPath())
    try{
-    gzip.inputStream().use{unpackOmp(it,target,pin)}
+    gzip.inputStream().use{unpackOmp(it,temp,pin)}
+    Files.move(temp.toPath(),target.toPath(),ATOMIC_MOVE)
     return true
    }catch(_:IOException){}catch(_:IllegalStateException){}
+   finally{temp.delete()}
   }
   gzip.delete();complete.delete()
   return false
@@ -334,15 +357,15 @@ internal fun PocketRuntime.downloadBase(stage:File,show:(Setup)->Unit,installBas
  http.alpine(archive,arch,alpine){show(Setup("Alpine",it/25,part=InstallPart.Alpine))}
  archive.inputStream().use{extractAlpine(it,stage)}
  for(path in listOf("dev","proc","sys","work","tmp","root","home/pocket","usr/local/bin"))File(stage,path).mkdirs()
- show(Setup(bi("Установка инструментов","Installing tools"),5,part=InstallPart.Packages))
+ show(Setup(step=UiText("Установка инструментов","Installing tools"),percent=5,part=InstallPart.Packages))
  installBase()
- show(Setup("OMP",10,part=InstallPart.Omp))
+ show(Setup("OMP",10,part=InstallPart.Omp,bytesTotal=omp.size))
  val target=File(stage,"usr/local/bin/omp")
  val mirror=runtimeMirror(pins.optString("mirror"),arch,BuildConfig.VERSION_NAME,BuildConfig.DEBUG)
  val asset=pins.getJSONObject("omp").optJSONObject("assets")?.optLong(arch.abi)?:0L
- http.omp(downloads,target,arch,omp,asset,mirror){pct->
-  val label=if(pct==100)bi("Проверка OMP","Checking OMP") else "OMP"
-  show(Setup(label,10+pct*76/100,part=InstallPart.Omp))
+ http.omp(downloads,target,arch,omp,asset,mirror){transfer->
+  show(Setup("OMP",10+(transfer.done*76/transfer.total).toInt(),part=InstallPart.Omp,
+   bytesDone=transfer.done,bytesTotal=transfer.total,bytesPerSecond=transfer.speed))
  }
  check(target.setExecutable(true,true))
 }

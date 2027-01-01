@@ -290,7 +290,7 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
      val setup=vm.setup
      if(!setup.ready){
       InstallStatus(if(setup.active)setup.label+" · "+setup.percent+"%" else setup.error.ifBlank{bi("Установка приостановлена","Installation paused")},
-       setup.active,motion,enabled){vm.prepare()}
+       setup.active,motion,enabled,setup.transferLabel()){vm.prepare()}
      }else if(vm.engine.packagesBusy||vm.engine.packageError.isNotBlank()){
       val active=vm.engine.packagesBusy
       InstallStatus(if(active)bi("Устанавливаю инструменты…","Installing tools…") else vm.engine.packageError,active,motion,enabled){
@@ -339,11 +339,14 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  }
 }
 
-@Composable private fun InstallStatus(text:String,active:Boolean,motion:Boolean,enabled:Boolean,retry:()->Unit){
+@Composable private fun InstallStatus(text:String,active:Boolean,motion:Boolean,enabled:Boolean,details:String="",retry:()->Unit){
  Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,
   horizontalArrangement=Arrangement.spacedBy(8.dp)){
   if(active)PreparationMark(motion) else Glyph(R.drawable.ic_circle_alert,Muted,17)
-  Text(text,Modifier.weight(1f),color=Muted,fontSize=13.sp,lineHeight=18.sp)
+  Column(Modifier.weight(1f)){
+   Text(text,color=if(details.isBlank())Muted else Ink,fontSize=13.sp,lineHeight=18.sp)
+   if(details.isNotBlank())Text(details,color=Muted,fontSize=12.sp,lineHeight=17.sp)
+  }
   if(!active)TextButton(onClick=retry,enabled=enabled,contentPadding=PaddingValues(horizontal=4.dp)){Text(bi("Повторить","Retry"),fontSize=14.sp)}
  }
 }
