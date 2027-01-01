@@ -60,11 +60,7 @@ internal fun tickPeriod(growth:Int)=when{
   if(!eligible||!view.isShown||!view.hasWindowFocus())return@LaunchedEffect
   if(running&&growth>0&&now-last>=tickPeriod(growth)){
    last=now
-   view.performHapticFeedback(when(vm.feedback){
-    1->if(Build.VERSION.SDK_INT>=34)H.SEGMENT_FREQUENT_TICK else H.TEXT_HANDLE_MOVE
-    2->H.CLOCK_TICK
-    else->H.VIRTUAL_KEY
-   })
+   view.replyTick(vm.feedback)
   }else if(!running&&started){
    started=false
    view.performHapticFeedback(H.TEXT_HANDLE_MOVE)
@@ -72,4 +68,15 @@ internal fun tickPeriod(growth:Int)=when{
    if(view.isShown&&view.hasWindowFocus())view.performHapticFeedback(H.TEXT_HANDLE_MOVE)
   }
  }
+}
+
+
+internal fun View.replyTick(level:Int){
+ val effect=when(level){
+  1->if(Build.VERSION.SDK_INT>=34)H.SEGMENT_FREQUENT_TICK else H.TEXT_HANDLE_MOVE
+  2->H.CLOCK_TICK
+  3->H.VIRTUAL_KEY
+  else->return
+ }
+ performHapticFeedback(effect)
 }

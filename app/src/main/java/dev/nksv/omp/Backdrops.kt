@@ -44,6 +44,10 @@ internal enum class Backdrop(val labelRu:String){
  })
 }
 
+// Dense monospace glyphs cover more of the canvas than a single line of light.
+// Ease down the quiet end; preserve a visible difference between all three stops.
+internal fun asciiOpacity(strength:Float)=(strength*(.08f+.065f*strength)).coerceIn(0f,1f)
+
 private const val TURN=6.2831855f
 
 private class BackdropDrawing(size:Size,density:Float,private val a:Color,private val b:Color,
@@ -292,7 +296,7 @@ private class BackdropDrawing(size:Size,density:Float,private val a:Color,privat
   val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.SUBPIXEL_TEXT_FLAG).apply{
    typeface=android.graphics.Typeface.MONOSPACE
    textSize=max(d/30.5f,max(w,h)/86f)
-   color=ink(a,.36f).toArgb()
+   color=a.copy(alpha=asciiOpacity(strength)).toArgb()
   }
   // The actual monospace advance varies with the Android vendor and text size.
   // Centre the grid and overscan both edges by at least two cells on every device.

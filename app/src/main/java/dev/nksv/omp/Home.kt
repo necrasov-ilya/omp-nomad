@@ -143,6 +143,7 @@ import kotlin.math.*
   PocketSheet.ForgetMemory->Confirm(bi("Очистить память OMP?","Clear OMP memory?"),bi("Сохранённые в Mnemopi записи этой папки будут удалены. Сообщения и контекст в существующих чатах останутся.","This removes Mnemopi entries for this folder. Existing messages and context stay intact."),bi("Очистить","Clear"),{vm.sheet=PocketSheet.None}){vm.clearMemory()}
   PocketSheet.Connection->CompositionLocalProvider(LocalCompactUi provides false){ConnectionSheet(vm)}
   PocketSheet.Language->LanguageSheet(vm)
+  PocketSheet.ResponseHaptics->ResponseHapticsSheet(vm)
   PocketSheet.Runtime->RuntimeSheet(vm)
   PocketSheet.Add,PocketSheet.Menu->Unit // Positioned at the initiating button.
   PocketSheet.Voice,PocketSheet.Dictate->VoiceSheet(vm,systemVoice)
@@ -272,11 +273,8 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
      vm.liveWords=!vm.liveWords
      vm.prefs.edit().putBoolean("liveWords",vm.liveWords).apply()
     }},
-    Setting("Вибрация ответа haptics"){Item(R.drawable.ic_vibrate,bi("Вибрация ответа","Response haptics"),
-     extra=listOf(bi("Нет","Off"),bi("Тихая","Soft"),bi("Средняя","Medium"),bi("Сильная","Strong"))[vm.feedback]){
-     vm.feedback=(vm.feedback+1)%4
-     vm.prefs.edit().putInt("answerTouch",vm.feedback).apply()
-    }},
+    Setting(bi("Вибрация ответа","Response haptics")){Item(R.drawable.ic_vibrate,bi("Вибрация ответа","Response haptics"),
+     extra=responseLevels()[vm.feedback]){vm.sheet=PocketSheet.ResponseHaptics}},
     Setting(bi("Расход токенов","Token usage")){Item(R.drawable.ic_activity,bi("Расход токенов","Token usage"),toggle=vm.showStats){vm.toggle("stats",!vm.showStats)}}
    ),
    listOf(
@@ -332,6 +330,33 @@ internal fun settingMatches(keywords:String,query:String):Boolean{
 @Composable private fun LanguageSheet(vm:Pocket){
  Sheet(vm,bi("Язык","Language")){
   ChoiceBar(Language.labels,Language.index){Language.select(vm,it)}
+ }
+}
+
+private fun responseLevels()=listOf(bi("Нет","Off"),bi("Тихая","Soft"),bi("Средняя","Medium"),bi("Сильная","Strong"))
+
+@Composable private fun ResponseHapticsSheet(vm:Pocket){
+ Sheet(vm,bi("Вибрация ответа","Response haptics")){
+  val view=LocalView.current
+  var sample by remember{mutableIntStateOf(0)}
+  LaunchedEffect(sample,vm.tactile){
+   if(sample==0||!vm.tactile||vm.feedback==0)return@LaunchedEffect
+   repeat(3){
+    if(!view.isShown||!view.hasWindowFocus())return@LaunchedEffect
+    view.replyTick(vm.feedback)
+    delay(tickPeriod(16))
+   }
+  }
+  // Suppress the generic selection tick so the preview matches a real reply.
+  CompositionLocalProvider(LocalTouch provides false){
+   ChoiceBar(responseLevels(),vm.feedback){level->
+    vm.feedback=level
+    vm.prefs.edit().putInt("answerTouch",level).apply()
+    sample++
+   }
+  }
+  if(!vm.tactile)Text(bi("Включите «Виброотклик», чтобы почувствовать вибрацию ответа.",
+   "Turn on Haptics to feel response feedback."),Modifier.padding(top=10.dp),color=Muted,fontSize=14.sp)
  }
 }
 
