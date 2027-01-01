@@ -132,7 +132,19 @@ private fun typography(family:FontFamily):Typography{
  )
 }
 
-@Composable fun PocketTheme(appearance:Appearance?=null,content:@Composable ()->Unit){
+// First run is always on black. Keep sheet surfaces, links and text in the
+// same palette even when the user has selected a light application theme.
+@Composable internal fun IntroTheme(content:@Composable ()->Unit){
+ val pack=DefaultLook.pack.swatch(true)
+ val colors=remember(pack){palette(pack,true,DefaultLook).copy(
+  background=Color.Black,onBackground=Color.White,surface=Color(0xFF151519),
+  onSurface=Color.White,onSurfaceVariant=Color(0xFFBEBEC8),primary=Color(0xFFFF94AF),onPrimary=Color.Black)}
+ CompositionLocalProvider(LocalLink provides colors.primary,LocalContentColor provides colors.onSurface){
+  MaterialTheme(colorScheme=colors,content=content)
+ }
+}
+
+@Composable fun PocketTheme(appearance:Appearance?=null,darkBars:Boolean=false,content:@Composable ()->Unit){
  val saved=appearance?.look?:DefaultLook
  val duration=rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor?:1f
  val look=remember(saved,duration){saved.effective(duration>0f)}
@@ -158,8 +170,8 @@ private fun typography(family:FontFamily):Typography{
  LocalActivity.current?.window?.let{window->
   SideEffect{
    WindowCompat.getInsetsController(window,window.decorView).apply{
-    isAppearanceLightStatusBars=!dark
-    isAppearanceLightNavigationBars=!dark
+    isAppearanceLightStatusBars=!dark&&!darkBars
+    isAppearanceLightNavigationBars=!dark&&!darkBars
    }
   }
  }

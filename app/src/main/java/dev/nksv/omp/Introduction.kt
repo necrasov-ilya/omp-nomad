@@ -53,7 +53,7 @@ internal class Introduction(private val prefs:SharedPreferences){
  val config=LocalConfiguration.current
  val context=remember(Language.english,config){Language.localized(base)}
  CompositionLocalProvider(LocalContext provides context,LocalConfiguration provides context.resources.configuration){
-  PocketTheme(vm.appearance){
+  PocketTheme(vm.appearance,darkBars=vm.intro.stage!=Stage.Finished){
    val intro=vm.intro
    val elapsed=remember{Animatable(0f)}
    val motion=LocalMotion.current
@@ -85,9 +85,7 @@ internal class Introduction(private val prefs:SharedPreferences){
       ripple?.effect(size,(ms-2200f)/500f) else null
     }){Root(vm)}
     if(!done){
-     val dark=MaterialTheme.colorScheme.copy(background=Color.Black,onBackground=Color.White,
-      surface=Color(0xFF151519),onSurface=Color.White,onSurfaceVariant=Color(0xFFBEBEC8),primary=Color(0xFFFF94AF),onPrimary=Color.Black)
-     MaterialTheme(colorScheme=dark){
+     IntroTheme{
       if(!launching||elapsed.value<.21f)Box(Modifier.fillMaxSize().graphicsLayer{
        alpha=if(!launching)1f else if(motion)(1f-elapsed.value*5.5f).coerceAtLeast(0f) else 1f-elapsed.value
       }){IntroConversation(vm,!launching){launching=true}}
@@ -142,7 +140,6 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  val notify=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
   advance(Stage.Launch,if(granted)bi("Уведомления включены","Notifications on") else bi("Без уведомлений","Notifications off"))
  }
- val next=bi("Дальше","Continue")
  val version=BuildConfig.VERSION_NAME.substringBefore('-')
  val downloadSize=if(BuildConfig.DEBUG||'-' in BuildConfig.VERSION_NAME)"360–400" else "190–400"
  val scenes=linkedMapOf(
@@ -158,14 +155,7 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
   ).map{(profile,label)->Choice(label){vm.selectToolProfile(profile);advance(Stage.Providers,label)}}),
   Stage.Providers to Scene(bi("Давайте подключим первого провайдера.","Let’s connect a model provider."),listOf(
    Choice(bi("Добавить","Add")){modal="providers"},Choice(later){advance(Stage.Search,later)})),
-  Stage.Search to Scene(bi("Где искать информацию?","How should I search the web?"),buildList{
-   add(Choice("Exa MCP"){vm.chooseSearch(SearchChoice(SearchService.Exa));advance(Stage.Agent,"Exa MCP")})
-   vm.searchAccounts.forEach{account->
-    add(Choice(account.title){vm.chooseSearch(SearchChoice(SearchService.ModelAccount,source=account.source));advance(Stage.Agent,account.title)})
-   }
-   add(Choice(bi("Другой сервис","Other service")){vm.sheet=PocketSheet.Search;modal="search"})
-   add(Choice(later){advance(Stage.Agent,later)})
-  }),
+  Stage.Search to Scene(bi("Где искать информацию?","How should I search the web?"),emptyList()),
   Stage.Agent to Scene(bi("Включить команды, JavaScript и субагентов для графиков и параллельной работы? На это может уйти больше токенов.",
    "Enable commands, JavaScript and subagents for charts and parallel tasks? This can use more tokens."),listOf(
    Choice(bi("Включить","Enable")){vm.toggle("editing",true);vm.toggle("advanced",true);advance(Stage.Voice,bi("Команды, JavaScript и субагенты","Commands, JavaScript and subagents"))},
@@ -202,7 +192,7 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
  LaunchedEffect(step,visible){
   if(!visible)flow.move(scenes.keys.dropWhile{it!=step}.drop(1).firstOrNull{scenes.getValue(it).available()}?:Stage.Launch,flow.transcript)
  }
- if(modal.isNotEmpty()){
+ if(modal=="remote"||modal=="providers"){
   fun close(){modal="";vm.sheet=PocketSheet.None}
   BackHandler{close()}
   Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()){
@@ -214,20 +204,25 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
      else advance(Stage.Voice,"Collab",true)
     })
     "providers"->Providers(vm,{close();advance(Stage.Search,vm.accounts.joinToString{vendor(it).name}.ifBlank{later})},true)
-    "search"->Column(Modifier.padding(24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
-     Text(bi("Поиск в интернете","Web search"),fontSize=22.sp,fontWeight=Medium)
-     TextButton(onClick={vm.sheet=PocketSheet.Search}){Text(vm.searchSummary)}
-     TextButton(onClick={close();advance(Stage.Agent,vm.searchSummary)}){Text(next)}
-    }
    }
    when(vm.sheet){
     PocketSheet.Connection->ConnectionSheet(vm)
     PocketSheet.Models->Models(vm)
-    PocketSheet.Search->SearchSheet(vm)
     else->Unit
    }
   }
   return
+ }
+ // Keep the conversation mounted behind the picker. Dismissing a sheet
+ // only returns to the question; an explicit choice records one answer.
+ fun selectedSearch(){
+  val title=if(vm.search==SearchChoice(SearchService.Exa))"Exa MCP" else vm.searchSummary
+  advance(Stage.Agent,title)
+ }
+ if(step==Stage.Search)when(vm.sheet){
+  PocketSheet.Search->SearchSheet(vm,::selectedSearch)
+  PocketSheet.Connection->ConnectionSheet(vm)
+  else->Unit
  }
  val start=step==Stage.Device
  var shown by remember(step,prompt){mutableIntStateOf(if(motion)0 else prompt.length)}
@@ -275,7 +270,9 @@ private data class Scene(val text:String,val choices:List<Choice>,val available:
        "Development includes Python and Node.js. Advanced adds compilers and FFmpeg."),
        Modifier.padding(top=6.dp),color=Muted,fontSize=14.sp,lineHeight=19.sp)
       if(step==Stage.Voice&&voiceError.isNotBlank())Text(voiceError,Modifier.padding(top=8.dp),color=Alarm,fontSize=14.sp,lineHeight=19.sp)
-      if(step==Stage.Launch&&!flow.remote&&vm.setup.error.isNotBlank()){
+      if(step==Stage.Search){
+       IntroSearchOptions(vm,enabled,::selectedSearch){advance(Stage.Agent,later)}
+      }else if(step==Stage.Launch&&!flow.remote&&vm.setup.error.isNotBlank()){
        IntroChoices(listOf(
         Choice(bi("Продолжить без среды","Continue without installing")){
          vm.prefs.edit().putBoolean("runtime.postponed",true).apply()

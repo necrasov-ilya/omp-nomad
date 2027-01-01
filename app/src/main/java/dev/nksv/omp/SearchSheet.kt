@@ -57,7 +57,34 @@ import androidx.compose.ui.unit.*
  }
 }
 
-@Composable private fun SearchAccounts(vm:Pocket){
+@Composable internal fun IntroSearchOptions(vm:Pocket,enabled:Boolean,onSelected:()->Unit,later:()->Unit){
+ fun select(choice:SearchChoice){
+  if(!enabled)return
+  vm.chooseSearch(choice)
+  onSelected()
+ }
+ Column(Modifier.fillMaxWidth().padding(top=14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+  SettingGroup{
+   val exa=SearchChoice(SearchService.Exa)
+   SearchRow("Exa MCP",vm.search==exa,hint=bi("Без ключа","No API key"),icon={SearchLogo(exa.service)}){select(exa)}
+   // API routes require a cost confirmation. Only linked subscriptions
+   // are shortcuts; all providers remain available in the full picker.
+   for(account in vm.searchAccounts.filter{it.plan}){
+    Rule()
+    val choice=SearchChoice(SearchService.ModelAccount,source=account.source)
+    SearchRow(account.title,vm.search==choice,hint=bi("Подключён","Connected"),
+     icon={Brand(vendor(account.source),20)}){select(choice)}
+   }
+   Rule()
+   SearchRow(bi("Другой сервис","Other service"),false,opens=true,icon={Glyph(R.drawable.ic_globe,Muted,20)}){
+    if(enabled)vm.sheet=PocketSheet.Search
+   }
+  }
+  Primary(bi("Позже","Later"),enabled,background=Color.Transparent,fg=Muted,onTap=later)
+ }
+}
+
+@Composable private fun SearchAccounts(vm:Pocket,choose:(SearchChoice)->Unit){
  val accounts=vm.searchAccounts
  val chat=vendor("oauth-openai-codex")
  val connect=chat.id !in vm.accounts&&vm.current?.source !in loginBySource
@@ -70,7 +97,7 @@ import androidx.compose.ui.unit.*
    val selected=vm.search==choice
    val hint=if(account.plan||account.title.endsWith(" API"))"" else "API"
    SearchRow(account.title,selected,hint=hint,icon={Brand(vendor(account.source),20)}){
-    if(account.plan||selected)vm.chooseSearch(choice) else confirm=account
+    if(account.plan||selected)choose(choice) else confirm=account
    }
   }
   if(connect){
@@ -81,31 +108,35 @@ import androidx.compose.ui.unit.*
  confirm?.takeIf{it in accounts}?.let{account->
   Confirm(bi("Искать через ${account.title}?","Search with ${account.title}?"),bi("Провайдер может списывать деньги за поиск во всех чатах.","Your provider may charge for searches across all chats."),bi("Использовать","Use"),{confirm=null}){
    confirm=null
-   vm.chooseSearch(SearchChoice(SearchService.ModelAccount,source=account.source))
+   choose(SearchChoice(SearchService.ModelAccount,source=account.source))
   }
  }
 }
 
-@Composable internal fun SearchSheet(vm:Pocket){
+@Composable internal fun SearchSheet(vm:Pocket,onSelected:()->Unit={}){
+ fun choose(choice:SearchChoice){
+  vm.chooseSearch(choice)
+  onSelected()
+ }
  var editor by remember{mutableStateOf<SearchService?>(null)}
  var saving by remember{mutableStateOf(false)}
  val scroll=rememberScrollState()
  val service=editor
  Sheet(vm,service?.title?:bi("Поиск в интернете","Web search"),close={if(!saving)vm.sheet=PocketSheet.None}){
   if(service!=null){
-   SearchEditor(vm,service,saving,{saving=it}){editor=null}
+   SearchEditor(vm,service,saving,{saving=it},onSelected){editor=null}
    return@Sheet
   }
   Column(Modifier.verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(14.dp+RowGap)){
    val selected=vm.search.service
    SettingGroup(Surface2){
     val off=SearchService.Off
-    SearchRow(off.title,selected==off,icon={SearchLogo(off)}){vm.chooseSearch(SearchChoice())}
+    SearchRow(off.title,selected==off,icon={SearchLogo(off)}){choose(SearchChoice())}
     Rule()
     val auto=SearchChoice(SearchService.Auto)
-    SearchRow(auto.service.title,selected==auto.service,icon={SearchLogo(auto.service)}){vm.chooseSearch(auto)}
+    SearchRow(auto.service.title,selected==auto.service,icon={SearchLogo(auto.service)}){choose(auto)}
    }
-   SearchAccounts(vm)
+   SearchAccounts(vm,::choose)
    SettingGroup(Surface2){
     SearchService.entries.filter{it.keyless||it.env!=null}.forEachIndexed{i,engine->
      if(i>0)Rule()
@@ -116,7 +147,7 @@ import androidx.compose.ui.unit.*
       else->""
      }
      SearchRow(engine.title,active,engine.env!=null,hint,{SearchLogo(engine)}){
-      if(engine.env==null)vm.chooseSearch(SearchChoice(engine)) else editor=engine
+      if(engine.env==null)choose(SearchChoice(engine)) else editor=engine
      }
     }
    }
@@ -124,7 +155,7 @@ import androidx.compose.ui.unit.*
  }
 }
 
-@Composable private fun SearchEditor(vm:Pocket,service:SearchService,saving:Boolean,setSaving:(Boolean)->Unit,back:()->Unit){
+@Composable private fun SearchEditor(vm:Pocket,service:SearchService,saving:Boolean,setSaving:(Boolean)->Unit,onSelected:()->Unit,back:()->Unit){
  val focus=LocalFocusManager.current
  val previous=vm.search.takeIf{it.service==service}
  val saved=remember{vm.vault.has(service.vaultId)}
@@ -137,12 +168,12 @@ import androidx.compose.ui.unit.*
   focus.clearFocus()
   val choice=SearchChoice(service,keyed,keyed&&full)
   if(!forget&&(!keyed||secret.isBlank()&&saved)){
-   vm.chooseSearch(choice);return
+   vm.chooseSearch(choice);onSelected();return
   }
   setSaving(true)
   vm.saveSearchKey(service,if(forget)"" else secret.trim(),if(forget)null else choice){
    setSaving(false)
-   if(it!=null)error=it else if(forget)back()
+   if(it!=null)error=it else if(forget)back() else onSelected()
   }
  }
  Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=6.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
