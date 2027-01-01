@@ -47,9 +47,9 @@ internal fun loadNanoProIds(catalog:List<Model>):Set<String>{
    connection.inputStream.use(::readNanoProIds)
   }finally{connection.disconnect()}
  }catch(_:Exception){
-  error("Не удалось загрузить список NanoGPT Pro. Проверьте соединение и повторите попытку.")
+  error(bi("Не удалось загрузить список NanoGPT Pro. Проверьте соединение и повторите попытку.","Could not load NanoGPT Pro models. Check the connection and try again."))
  }
  return catalog.asSequence().filter{it.source=="nanogpt"&&it.id in ids}.map{it.id}.toSet().also{
-  check(it.isNotEmpty()){"В списке Pro нет доступных моделей OMP. Попробуйте обновить список позже."}
+  check(it.isNotEmpty()){bi("В списке Pro нет доступных моделей OMP. Попробуйте обновить список позже.","No compatible OMP models on this plan. Refresh later.")}
  }
 }

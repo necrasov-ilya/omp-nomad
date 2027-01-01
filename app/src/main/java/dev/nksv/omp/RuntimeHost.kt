@@ -20,6 +20,11 @@ internal class RuntimeHost(
  private val workers=RuntimeWorkers(vm.engine)
  private val disk=Dispatchers.IO.limitedParallelism(1)
  private val checkpoints=RuntimeCheckpoints(vm.ctx)
+ // Cleanup is run once by the worker process, never by a recreated UI.
+ private val orphanCleanup=scope.launch(disk){
+  java.io.File(vm.ctx.noBackupFilesDir,"runtime/instances").listFiles().orEmpty()
+   .filter{it.name.startsWith("turn-")}.forEach(::erase)
+ }
  private var client:RuntimeLink?=null
  private val messenger=Messenger(Handler(Looper.getMainLooper()){message->
   val remote=message.obj as? ParcelFileDescriptor?:return@Handler true
@@ -49,9 +54,8 @@ internal class RuntimeHost(
   val limit=vm.ctx.runtimeCapacity(unlimited)
   if(limit<=1)trim()
   while(queue.isNotEmpty()){
-   val next=queue.first()
-   if(!next.run.stopping&&count>=limit)break
-   queue.removeFirst()
+   val next=if(count>=limit)queue.firstOrNull{it.run.stopping}?:break else queue.first()
+   queue.remove(next)
    count++
    next.run.queued=false
    scope.launch{next.perform()}
@@ -66,6 +70,7 @@ internal class RuntimeHost(
   val task=sessions[token]
   when(frame.getString("type")){
    "visibility"->{
+    Language.english=frame.getBoolean("english")
     vm.visible=frame.getBoolean("visible");vm.notificationRevision=frame.getInt("revision")
     if(vm.visible)sessions.values.forEach{it.publish(sync=true)}
     changed()
@@ -143,7 +148,7 @@ internal class RuntimeHost(
    if(run.pending?.optString("id")!=frame.optString("id"))return
    run.advance();publish(sync=true)
    scope.launch(Dispatchers.IO){
-    runCatching{run.pipe.write(frame.getJSONObject("reply"))}.onFailure{run.stopPipe()}
+    runCatching{run.pipe.write(frame.getJSONObject("reply"))}.onFailure{run.pipe.cancel()}
    }
   }
   fun submit(input:Input){
@@ -161,7 +166,6 @@ internal class RuntimeHost(
     }
    }
   }
-  private fun LiveRun.stopPipe(){pipe.cancel()}
 
   suspend fun perform(){
    val thinking=data.getBoolean("thinking")
@@ -169,6 +173,7 @@ internal class RuntimeHost(
    val keys=config.keys.values
    var err=""
    try{
+    orphanCleanup.join()
     if(run.stopping)return
     run.progress=bi("Запускаю","Starting")
     publish()

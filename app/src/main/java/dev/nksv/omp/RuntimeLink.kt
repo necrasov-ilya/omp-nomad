@@ -76,7 +76,9 @@ internal class RuntimeCheckpoints(ctx:Context){
   try{stream.write(frame.toString().toByteArray());file.finishWrite(stream)}
   catch(e:Exception){file.failWrite(stream);throw e}
  }
- fun read()=dir.listFiles().orEmpty().filter{it.extension=="json"}.mapNotNull{file->
+ // AtomicFile.openRead() may remove an in-progress .new transaction.
+ // Exclude all live writers before opening their files.
+ fun read(active:Set<String>)=dir.listFiles().orEmpty().filter{it.extension=="json"&&it.nameWithoutExtension !in active}.mapNotNull{file->
   runCatching{JSONObject(String(record(file.nameWithoutExtension).readFully()))}.getOrNull()
  }
  fun remove(token:String)=record(token).delete()
@@ -99,6 +101,14 @@ internal class RuntimeClient(private val vm:Pocket):ServiceConnection{
  private var ready=false
  private var generation=0L
  private var retry:Job?=null
+ private var release:Job?=null
+ fun whenIdle(){
+  release?.cancel()
+  release=vm.scope.launch{
+   delay(60_000)
+   if(bound&&!vm.busy)lost(retryConnection=false)
+  }
+ }
  private var pending=CompletableDeferred<Boolean>()
  private val checkpoints=RuntimeCheckpoints(ctx)
  var exitReason:String? by androidx.compose.runtime.mutableStateOf(null)
@@ -107,7 +117,7 @@ internal class RuntimeClient(private val vm:Pocket):ServiceConnection{
   bound=runCatching{ctx.bindService(intent,this,Context.BIND_AUTO_CREATE)}.getOrDefault(false)
   if(!bound)lost()
  }
- private fun lost(){
+ private fun lost(retryConnection:Boolean=true){
   val last=link
   link=null;ready=false
   generation++
@@ -117,6 +127,7 @@ internal class RuntimeClient(private val vm:Pocket):ServiceConnection{
   if(bound)runCatching{ctx.unbindService(this)}
   bound=false
   retry?.cancel()
+  if(!retryConnection)return
   retry=vm.scope.launch{
    delay(750)
    if(!bound&&(vm.visible||vm.runs.values.any{it.runtimeOwned}))bind()
@@ -138,7 +149,7 @@ internal class RuntimeClient(private val vm:Pocket):ServiceConnection{
   }.onFailure{lost()}
  }
  fun visibility(){
-  link?.send(json("type" to "visibility","visible" to vm.visible,"revision" to vm.notificationRevision))
+  link?.send(json("type" to "visibility","visible" to vm.visible,"revision" to vm.notificationRevision,"english" to Language.english))
   if(vm.visible&&!bound&&vm.runs.values.any{it.runtimeOwned})bind()
  }
  fun mode(){link?.send(json("type" to "mode","unlimited" to vm.unlimitedRuns))}
@@ -165,14 +176,17 @@ internal class RuntimeClient(private val vm:Pocket):ServiceConnection{
     ready=true
     val running=frame.getJSONArray("tokens").texts().toSet()
     val missing=vm.runs.values.filter{it.runtimeOwned&&it.dispatched&&it.token !in running}
+    val epoch=generation
     vm.scope.launch{
-     val stale=withContext(Dispatchers.IO){checkpoints.read().filter{it.optString("token") !in running}}
+     val stale=withContext(Dispatchers.IO){checkpoints.read(running)}
+     if(epoch!=generation)return@launch
      stale.forEach{
       if(!it.optBoolean("finished"))it.put("interrupted",true)
       update(it)
      }
      missing.filter{vm.runs[it.id]===it}.forEach{vm.interruptedRuntime(it)}
      pending.complete(true)
+     if(running.isEmpty()&&!vm.busy)whenIdle()
      if(missing.isNotEmpty()||stale.any{it.optBoolean("interrupted")})exitReason=withContext(Dispatchers.IO){lastExit()}
     }
    }
@@ -211,7 +225,11 @@ internal class RuntimeClient(private val vm:Pocket):ServiceConnection{
    return
   }
   val rows=frame.getJSONArray("rows").objects{Line.read(it,live)}
-  val current=chat.applyRuntimeTail(frame.getString("origin"),rows,live)?:return
+  val current=chat.applyRuntimeTail(frame.getString("origin"),rows,live)
+  if(current==null){
+   if(!live)vm.scope.launch(Dispatchers.IO){checkpoints.remove(token)}
+   return
+  }
   val run=existing?:LiveRun(current,frame.getInt("slot"),frame.getJSONArray("model").readModels().first(),token).also{
    attach(it);it.dispatched=true
    vm.runs[id]=it

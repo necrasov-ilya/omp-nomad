@@ -35,13 +35,9 @@ internal fun JSONArray.readFiles()=objects{Attachment(it.optString("name"),it.op
 internal fun requestBody(text:String,files:List<Attachment>)=
  (listOf(text)+files.map{"⌁ "+it.name}).filter{it.isNotBlank()}.joinToString("\n")
 
-// New messages keep explicit file metadata for replay. Read the marker suffix only in legacy chats.
+// A marker in prose must never turn into a file read during replay.
 internal fun Line.requestParts():Pair<String,List<Attachment>>{
- val files=attachments?:body.lines().takeLastWhile{it.startsWith("⌁ ")&&validAttachmentName(it.drop(2))}
-  .takeLast(AttachmentLimit).map{
-   val name=it.drop(2)
-   Attachment(name,name.substringAfterLast('.', "").lowercase() in imageExtensions)
-  }
+ val files=attachments.orEmpty()
  if(files.isEmpty())return body to emptyList()
  val suffix=requestBody("",files)
  return (if(body==suffix)"" else body.removeSuffix("\n"+suffix)) to files
@@ -87,7 +83,20 @@ val connectionVendors=vendors+loginRoutes.map{route->
  v.copy(id=route.id,title=if(v.name==route.title)"${route.title} · OAuth" else route.title,env="",sub="OAuth")
 }
 fun vendor(id:String)=connectionVendors.firstOrNull{it.id==id}?:customVendor
-val levels get()=linkedMapOf("inherit" to bi("Авто","Auto"),"off" to bi("Выкл.","Off"),"minimal" to bi("Минимум","Minimal"),"low" to bi("Низкий","Low"),"medium" to bi("Средний","Medium"),"high" to bi("Высокий","High"),"xhigh" to bi("Очень высокий","Extra high"),"max" to bi("Максимум","Maximum"),"persistent" to bi("Постоянный","Persistent"))
+private val levelNames=listOf(
+ "inherit" to ("Авто" to "Auto"),
+ "off" to ("Выкл." to "Off"),
+ "minimal" to ("Минимум" to "Minimal"),
+ "low" to ("Низкий" to "Low"),
+ "medium" to ("Средний" to "Medium"),
+ "high" to ("Высокий" to "High"),
+ "xhigh" to ("Очень высокий" to "Extra high"),
+ "max" to ("Максимум" to "Maximum"),
+ "persistent" to ("Постоянный" to "Persistent")
+)
+private val levelsRu=levelNames.associate{it.first to it.second.first}
+private val levelsEn=levelNames.associate{it.first to it.second.second}
+val levels get()=if(Language.english)levelsEn else levelsRu
 data class Model(val source:String,val id:String,val name:String,val context:Int=0,val thinking:List<String> = emptyList(),val vision:Boolean=false){
  val key="$source/$id"
  val runtimeKey get()="${loginBySource[source]?.providerId?:source}/$id"

@@ -49,6 +49,7 @@ class RuntimeUpdates internal constructor(private val install:(OmpRelease,(Int)-
      if(latest.newerThan(current))offer=latest
      else message=bi("Для OMP $current нет обновлений.","OMP $current is up to date.")
     }else{
+     vm.runtime.drop()
      withContext(Dispatchers.IO){install(release){percent=it}}
      reset(release.version)
      message=bi("OMP обновлён до версии $version.","OMP updated to $version.")

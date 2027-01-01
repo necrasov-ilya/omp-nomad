@@ -85,8 +85,9 @@ private fun fetchRuntime(address:String,dest:File,max:Long,expected:Long?,progre
     if(expected==null)throw MissingMirror()
     error("${url.host} · HTTP $status")
    }
-   val (offset,total)=downloadRange(status,connection.getHeaderField("Content-Range"),
-    start,connection.contentLengthLong,max)
+   val contentLength=connection.contentLengthLong
+   val bytes=if(contentLength<0&&status==200&&expected!=null)expected else contentLength
+   val (offset,total)=downloadRange(status,connection.getHeaderField("Content-Range"),start,bytes,max)
    check(expected==null||expected==total)
    check(dest.parentFile!!.usableSpace>=total-offset+64L*1024*1024){
     bi("Недостаточно места для загрузки","Not enough space to download")
@@ -182,7 +183,7 @@ internal fun extractAlpine(source:InputStream,dir:File){
  for((link,to) in links)Files.createSymbolicLink(link.toPath(),File(to).toPath())
 }
 
-internal fun PocketRuntime.downloadBase(stage:File,show:(Setup)->Unit){
+internal fun PocketRuntime.downloadBase(stage:File,show:(Setup)->Unit,installBase:()->Unit){
  val pins=ctx.assets.open("runtime.json").bufferedReader().use{JSONObject(it.readText())}
  fun pin(name:String)=pins.getJSONObject(name).run{
   RuntimePin(getJSONObject("bytes").getLong(arch.abi),getJSONObject("sha256").getString(arch.abi))
@@ -204,19 +205,31 @@ internal fun PocketRuntime.downloadBase(stage:File,show:(Setup)->Unit){
  verified(mini,archive,alpine){show(Setup("Alpine",it/25))}
  archive.inputStream().use{extractAlpine(it,stage)}
  for(path in listOf("dev","proc","sys","work","tmp","root","home/pocket","usr/local/bin"))File(stage,path).mkdirs()
+ // Install mandatory signed packages before the large OMP transfer. If a
+ // repository is offline the next attempt only has to repeat a small step.
+ show(Setup(bi("Установка инструментов","Installing tools"),5))
+ installBase()
  val target=File(stage,"usr/local/bin/omp")
  val mirror="https://github.com/${pins.getString("mirror")}/releases/download/v${BuildConfig.VERSION_NAME}/${arch.asset}.gz"
  val upstream="https://github.com/${BuildConfig.OMP_REPO}/releases/download/v$BUNDLED_OMP/${arch.asset}"
- val update={pct:Int->show(Setup("OMP",4+pct*82/100))}
+ val update={pct:Int->show(Setup("OMP",10+pct*76/100))}
+ val complete=File(downloads,omp.digest+".size")
  val packed=if(raw.exists())false else try{
-  fetchRuntime(mirror,gzip,omp.size,null,update)
+  val saved=if(Files.isRegularFile(complete.toPath(),NOFOLLOW_LINKS)&&complete.length() in 1..16L)
+   complete.readText().toLongOrNull() else null
+  if(saved==null||!Files.isRegularFile(gzip.toPath(),NOFOLLOW_LINKS)||saved!=gzip.length()){
+   fetchRuntime(mirror,gzip,omp.size,null,update)
+   complete.delete()
+   check(complete.createNewFile())
+   complete.writeText(gzip.length().toString())
+  }
   true
  }catch(_:MissingMirror){false}
  catch(e:IOException){if(gzip.length()==0L)false else throw e}
  if(packed){
   check(stage.usableSpace>=omp.size+96L*1024*1024){bi("Недостаточно места для распаковки","Not enough space to unpack")}
   show(Setup(bi("Проверка OMP","Checking OMP"),87))
-  try{gzip.inputStream().use{unpackOmp(it,target,omp)}}catch(e:Exception){gzip.delete();throw e}
+  try{gzip.inputStream().use{unpackOmp(it,target,omp)}}catch(e:Exception){gzip.delete();complete.delete();throw e}
  }else{
   verified(upstream,raw,omp,update)
   // Same filesystem, avoid an extra 370 MB during staging.

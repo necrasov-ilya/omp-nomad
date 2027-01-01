@@ -76,9 +76,10 @@ class PocketRuntime(val ctx:Context){
   erase(stage)
   check(stage.mkdirs()){bi("Не удалось подготовить каталог Linux","Could not prepare the Linux folder")}
   try {
-   downloadBase(stage,show)
-   show(Setup(bi("Установка инструментов","Installing tools"),89))
-   apk(stage,basePackages,true)
+   downloadBase(stage,show){
+    apk(stage,basePackages,true)
+    File(stage,".base-packages").writeText(packageSizes(stage).keys.joinToString("\n"))
+   }
    packageError=""
    val extras=toolProfile(ctx.getSharedPreferences("prefs",Context.MODE_PRIVATE).getString("tool.profile",null).orEmpty())
    if(extras.isNotEmpty()){
@@ -296,7 +297,7 @@ internal fun Connection.providerConfig():JSONObject?=when(vendor.id){
  else->null
 }
 
-// One OpenAI-compatible endpoint can serve several model IDs. Old profiles keep the 0.1.5 defaults.
+// One OpenAI-compatible endpoint can serve several model IDs.
 data class ServerLimits(val contextWindow:Int=CustomContextWindow,val maxTokens:Int=8_192){
  init{require(maxTokens in 1 until contextWindow)}
  internal fun models(ids:List<String>)=JSONArray(ids.map{json("id" to it,"name" to it,
@@ -422,6 +423,7 @@ class Pipe {
   val logs=worker.logs
   val errReader=worker.errReader
   var released=false
+  var fenceTimer:Thread?=null
   val started=AtomicBoolean(false)
   val timer=thread(isDaemon=true){try{Thread.sleep(150000); if(!started.get())p.destroyForcibly()}catch(_:InterruptedException){}}
   try {
@@ -506,6 +508,9 @@ class Pipe {
      }
      if(finished&&reuse&&!compact&&!slashCompact&&!localAck&&primaryReturned&&error.isBlank()&&!stopped.get()){
       draining=true
+      fenceTimer=thread(isDaemon=true){
+       try{Thread.sleep(5000);p.destroyForcibly()}catch(_:InterruptedException){}
+      }
       write(json("type" to "get_state","id" to barrier))
       continue
      }
@@ -525,7 +530,7 @@ class Pipe {
    }
   } finally{
    endInput()
-   timer.interrupt();output=null
+   timer.interrupt();fenceTimer?.interrupt();output=null
    synchronized(this){accepting=false;outstanding.clear()}
    if(!released&&p.isAlive)p.destroyForcibly().waitFor()
    process=null

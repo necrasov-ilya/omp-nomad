@@ -108,7 +108,9 @@ internal fun PocketRuntime.inventory(projects:List<Project>,chats:List<ThreadDat
  fun add(group:StorageGroup,n:Long){sizes[group]=sizes.getValue(group)+n}
  val runtimeSize=storageSize(root)
  val packageSize=packageSizes(root)
- val extras=installedTools.flatMap{it.names}.toSet()
+ val base=File(root,".base-packages")
+ val extras=if(safeProjectEntry(root,base)&&base.length() in 1..65536L)
+  packageSize.keys-base.readLines().toSet() else installedTools.flatMap{it.names}.toSet()
  val tools=packageSize.filterKeys{it in extras}.values.sum().coerceAtMost(runtimeSize)
  add(StorageGroup.Tools,tools)
  add(StorageGroup.System,runtimeSize-tools)
@@ -132,7 +134,7 @@ internal fun PocketRuntime.inventory(projects:List<Project>,chats:List<ThreadDat
   }
   add(bucket,n)
   totalByWorkspace[owner]=(totalByWorkspace[owner]?:0L)+n
-  if(files.size<250||files.peek().bytes<n){
+  if(files.size<250||files.element().bytes<n){
    files.add(StorageRow(relative,n,owner))
    if(files.size>250)files.remove()
   }

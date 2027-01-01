@@ -35,6 +35,7 @@ internal fun Pocket.changeTools(selection:Set<ToolSet>,add:Boolean){
  if(!setup.ready||busy||oauth.busy||engine.updates.busy||engine.packagesBusy)return
  val changes=if(add)selection-engine.installedTools else selection.intersect(engine.installedTools)
  if(changes.isEmpty())return
+ runtime.drop()
  engine.packageError=""
  engine.packagesBusy=true
  scope.launch{

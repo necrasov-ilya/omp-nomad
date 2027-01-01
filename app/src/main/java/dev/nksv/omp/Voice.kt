@@ -32,7 +32,7 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
   owner = null
   if (result.resultCode == Activity.RESULT_OK && chat != null) {
    val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-   if (text.isNullOrBlank()) vm.toast(vm.ctx.getString(R.string.voice_no_speech))
+   if (text.isNullOrBlank()) vm.toast(Language.localized(vm.ctx).getString(R.string.voice_no_speech))
    else vm.acceptSystemVoice(chat, text)
   }
  }
@@ -44,7 +44,7 @@ private enum class VoiceStage { Checking, Ready, Downloading, Removing }
    vm.sheet = PocketSheet.None
   } catch (_: RuntimeException) {
    owner = null
-   vm.toast(vm.ctx.getString(R.string.voice_no_service))
+   vm.toast(Language.localized(vm.ctx).getString(R.string.voice_no_service))
   }
  }
 }

@@ -7,7 +7,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 /** Reserve Android's low-memory watermark before budgeting guest processes.
  * Always admit the first job: low-RAM phones should not wait in an empty queue. */
