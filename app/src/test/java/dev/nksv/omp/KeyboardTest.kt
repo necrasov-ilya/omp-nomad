@@ -20,14 +20,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w392dp-h860dp-port-420dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w392dp-h860dp-port-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class KeyboardTest {
  @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
  @Test fun portrait()=cycle()
- @Test @Config(qualifiers="w860dp-h392dp-land-420dpi") fun landscape()=cycle()
+ @Test @Config(qualifiers="ru-rRU-w860dp-h392dp-land-420dpi") fun landscape()=cycle()
 
  private fun cycle(){
   val vm=Pocket(ui.activity)

@@ -19,7 +19,7 @@ import org.robolectric.annotation.LooperMode
 import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35], qualifiers="w392dp-h860dp-420dpi")
+@Config(sdk=[35], qualifiers="ru-rRU-w392dp-h860dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ConversationTest{
@@ -34,7 +34,7 @@ class ConversationTest{
     Conversation(vm,Modifier.height(580.dp),rememberNewTurn(vm)){Spacer(Modifier.height(86.dp))}
    }
   }
-  val pill=ui.onNodeWithText("Ход решения")
+  val pill=ui.onNodeWithContentDescription("Ход решения")
   val start=pill.getUnclippedBoundsInRoot().top
   pill.performClick()
   ui.waitForIdle()

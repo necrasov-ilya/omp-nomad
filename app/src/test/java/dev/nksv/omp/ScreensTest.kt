@@ -19,7 +19,7 @@ import org.robolectric.annotation.LooperMode
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35], qualifiers="w392dp-h860dp-420dpi")
+@Config(sdk=[35], qualifiers="ru-rRU-w392dp-h860dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ScreensTest {
@@ -145,12 +145,12 @@ class ScreensTest {
   ui.onNodeWithText("Линза").performScrollTo().performClick().assertIsSelected()
  }
 
- @Test fun legacyAppearanceAndReset(){
+ @Test fun removedOptionsUseDefaultsAndReset(){
   val prefs=ui.activity.getSharedPreferences("previousAppearance",0)
   prefs.edit().putString("appearance.accent","ORANGE").putString("appearance.finish","TONAL")
    .putBoolean("appearance.reduceMotion",true).putInt("appearance.scale",130).apply()
   val a=Appearance(prefs)
-  check(a.look.motion==Motion.OFF&&a.look.finish==Finish.SOFT&&a.look.accent==Accent.ORANGE&&a.look.scale==130)
+  check(a.look.motion==Motion.FULL&&a.look.finish==Finish.SOLID&&a.look.accent==Accent.ORANGE&&a.look.scale==130)
   prefs.edit().putString("appearance.pack","PAPER").putString("appearance.corners","MEDIUM")
    .putString("appearance.spacing","TIGHT").apply()
   for(retired in listOf("LINEN","PRISM","BRUTAL","PAPER","SIGNAL","NACRE")){
@@ -174,7 +174,7 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Назад").performClick()
   ui.onNodeWithContentDescription("Настройки").performClick()
   ui.onNodeWithContentDescription("Настройки").assertIsSelected()
-  ui.onNodeWithText("Среда OMP").assertIsDisplayed()
+  ui.onNodeWithText("Среда OMP",substring=true).assertIsDisplayed()
   ui.onNodeWithContentDescription("Поиск в настройках").performClick()
   ui.onNode(hasSetTextAction()).performTextInput("лицензии")
   ui.onNodeWithText("О приложении").assertIsDisplayed()
@@ -353,7 +353,7 @@ class ScreensTest {
   val b=a.copy(source="oauth-anthropic")
   val extra=Model("openai","astra","Astra")
   val vm=Pocket(ui.activity)
-  vm.prefs.edit().putStringSet("fav",setOf(a.key,b.key)).apply()
+  vm.prefs.edit().putString("modelPins",org.json.JSONArray(listOf(a.key,b.key)).toString()).apply()
   val next=Pocket(ui.activity)
   check(next.favourites==listOf(a.key,b.key))
   next.swapPins(a,b)
@@ -413,7 +413,7 @@ class ScreensTest {
   ui.onNodeWithContentDescription("Выбрать модель").performClick()
   ui.onNodeWithText("Готово").assertIsDisplayed()
  }
- @Test fun switchThreeChatsPreservesDraftRequestAndLimit(){
+ @Test fun switchThreeChatsPreservesDraftRequestAndSupportsAnotherTask(){
   val vm=Pocket(ui.activity)
   val tasks=(1..3).map{n->ThreadData(title="Проект $n",lines=listOf(Line("user","Проверить папку"),Line("agent")),running=true)}
   vm.chats=tasks
@@ -426,8 +426,10 @@ class ScreensTest {
   vm.attachments=listOf(Attachment("text.md"))
   val draft=vm.active
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
-  ui.onNodeWithContentDescription("Отправить").performClick()
-  ui.onNodeWithText("Лимит активных задач",substring=true).assertIsDisplayed()
+  ui.onNodeWithContentDescription("Активные задачи").performClick()
+  ui.onNodeWithText("Лимит активных задач",substring=true).assertDoesNotExist()
+  ui.onNodeWithText("Без ограничений").performClick()
+  ui.runOnIdle{check(vm.unlimitedRuns&&nextSlot(vm.runs.values)==4)}
   save("Tasks",true)
   ui.onNode(hasText("Проект 2") and hasText("Нужен ответ")).performClick()
   ui.onNodeWithText("Ответить позже").performClick()
@@ -493,7 +495,7 @@ class ScreensTest {
   ui.runOnIdle{vm.active=vm.active.withReply(line)}
   status.assertIsDisplayed()
   ui.onNodeWithText("Прочитать конфигурацию").assertDoesNotExist()
-  ui.onNodeWithText("Ход решения").performClick()
+  ui.onNodeWithContentDescription("Ход решения").performClick()
   ui.onNodeWithText("Прочитать конфигурацию").assertIsDisplayed()
   save("Progress")
   ui.runOnIdle{vm.pickedLine=line;vm.sheet=PocketSheet.Steps}
@@ -523,7 +525,8 @@ class ScreensTest {
   ui.onNodeWithText("700 из 32 768 токенов").assertIsDisplayed()
   ui.runOnIdle{vm.runs.clear();vm.open(first)}
   ui.onNodeWithText("ECONNRESET").assertIsDisplayed()
-  ui.onNodeWithText("Контекст 19%").assertIsDisplayed()
+  ui.onNodeWithText("Контекст 19%").assertDoesNotExist()
+  meter.assertIsDisplayed()
   // Tap the outer inset that used to sit outside the clickable node.
   meter.performTouchInput{click(center.copy(x=2f))}
   ui.onNodeWithText("12 480 из 65 536 токенов").assertIsDisplayed()
@@ -537,32 +540,39 @@ class ScreensTest {
   vm.active=ThreadData(lines=listOf(row))
   vm.toggle("thinking",true)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
-  val header=ui.onNodeWithText("Ход решения")
-  header.assertTextContains("24 с")
+  val header=ui.onNodeWithContentDescription("Ход решения")
+  header.assertTextContains("Работал 24 с")
   ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
   save("ThoughtPill")
   header.performClick()
   ui.onNodeWithContentDescription("Открыть полный журнал").assertIsDisplayed()
+  ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
+  ui.onAllNodesWithText("Thinking").assertCountEquals(3)
+  ui.onAllNodesWithText("Thinking")[0].performClick()
+  ui.onNodeWithText("Ищу исходник").assertIsDisplayed()
+  ui.onNodeWithText("Обновляю пример").assertDoesNotExist()
+  ui.onAllNodesWithText("Thinking")[1].performClick()
+  ui.onAllNodesWithText("Thinking")[2].performClick()
   save("ThoughtCanvas")
-  val order=listOf("Ищу исходник","Чтение  one.kt","Сейчас добавлю пример.","Обновляю пример","Запись  two.kt","Проверяю итог")
+  val order=listOf("Ищу исходник","Прочитал one.kt","Сейчас добавлю пример.","Обновляю пример","Создал two.kt","Проверяю итог")
   val positions=order.map{ui.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top}
   check(positions.zipWithNext().all{(a,b)->a<b})
   header.performClick()
   order.forEach{ui.onNodeWithText(it).assertDoesNotExist()}
   header.performClick()
-  ui.onNodeWithText("Запись  two.kt").performClick()
+  ui.onNodeWithText("Создал two.kt").performClick()
   ui.onNodeWithText("Файл сохранён").assertIsDisplayed()
   ui.onNodeWithContentDescription("Закрыть").performClick()
   ui.runOnIdle{vm.toggle("thinking",false)}
   ui.onNodeWithText("Ищу исходник").assertDoesNotExist()
   ui.onNodeWithText("Сейчас добавлю пример.").assertIsDisplayed()
-  ui.onNodeWithText("Запись  two.kt").assertIsDisplayed()
+  ui.onNodeWithText("Создал two.kt").assertIsDisplayed()
   header.performClick()
   ui.runOnIdle{
    vm.toggle("steps",true)
    vm.active=vm.active.copy(lines=listOf(row.copy(took=0)))
   }
-  header.assertTextEquals("Ход решения")
+  header.assertTextEquals("Журнал работы")
   ui.onNodeWithContentDescription("Открыть полный журнал").performClick()
   ui.runOnIdle{check(vm.sheet==PocketSheet.Steps&&vm.journalStep==-1)}
  }
@@ -681,7 +691,8 @@ class ScreensTest {
   vm.saveProject("Клиент для Android","code","blue")
   vm.saveProject("Путеводитель по Уралу","globe","green")
   val atlas=vm.projects.first()
-  vm.toggleProjectPin(vm.projects[1].id)
+  vm.toggleProjectPin(atlas.id)
+  vm.toggleProjectPin(vm.projects.last().id)
   vm.chats=listOf(
    "Маршрут на выходные" to "Успеем вернуться до заката?",
    "Верхняя Пышма" to "Добавь в маршрут музей техники",
@@ -846,7 +857,7 @@ class ScreensTest {
   ui.onNodeWithText("Отклонить").assertIsDisplayed()
   ui.runOnIdle{vm.runs.clear()}
   ui.onNodeWithContentDescription("Меню").performClick()
-  ui.onNode(hasTextExactly("Атлас") and hasClickAction()).assertIsDisplayed()
+  ui.onNode(hasTextExactly("Атлас") and hasClickAction()).assertDoesNotExist()
   ui.onNodeWithText("Здесь появятся ваши чаты").assertDoesNotExist()
  }
  @Test fun dictationAndFilesStayAvailableWithAnUnsentMessage(){
@@ -889,7 +900,7 @@ class ScreensTest {
   send.assertIsDisplayed()
  }
 
- @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ @Test @Config(qualifiers="ru-rRU-w320dp-h568dp-320dpi")
  fun compactComposerKeepsSeparateModelAndReasoningControls(){
   val vm=Pocket(ui.activity)
   val m=Model("openai","test","Тестовая модель с очень длинным названием",thinking=listOf("low","high"))
@@ -959,7 +970,7 @@ class ScreensTest {
   ui.runOnIdle{check(vm.draft=="Короткий текст"&&vm.attachments==files.drop(1))}
  }
 
- @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ @Test @Config(qualifiers="ru-rRU-w320dp-h568dp-320dpi")
  fun meterShowsQuietAndLoudSamplesEvenWithEffectsOff(){
   val vm=setupComposer()
   vm.appearance.update{copy(theme=ThemeMode.SAVER)}
@@ -1006,7 +1017,7 @@ class ScreensTest {
    return 3
   }
  }
- @Test @Config(qualifiers="w320dp-h568dp-320dpi")
+ @Test @Config(qualifiers="ru-rRU-w320dp-h568dp-320dpi")
  fun compactVoiceKeepsCancelLeftAndStopAndSendRightThroughFinalDecode(){
   val vm=setupComposer()
   vm.appearance.update{copy(scale=maxScale,theme=ThemeMode.SAVER)}

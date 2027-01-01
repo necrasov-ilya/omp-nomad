@@ -45,7 +45,7 @@ class NavigationLogicTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w320dp-h568dp-320dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w320dp-h568dp-320dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class NavigationTest {
@@ -74,7 +74,7 @@ class NavigationTest {
   ui.onNodeWithText("Голосовой ввод").assertIsDisplayed()
  }
 
- @Config(qualifiers="w600dp-h800dp-320dpi")
+ @Config(qualifiers="ru-rRU-w600dp-h800dp-320dpi")
  @Test fun drawerSectionsStayInOneColumnOnWideScreens(){
   val vm=Pocket(ui.activity)
   ui.setContent{PocketTheme(vm.appearance){Root(vm)}}
@@ -92,7 +92,7 @@ class NavigationTest {
   ui.onNodeWithContentDescription("Проекты").assertIsSelected()
  }
 
- @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Config(qualifiers="ru-rRU-w640dp-h320dp-land-320dpi")
  @Test fun lastDrawerSectionIsReachableAboveNewChatInLandscape(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(scale=maxScale,motion=Motion.OFF)}
@@ -116,11 +116,12 @@ class NavigationTest {
   ui.runOnIdle{check(vm.active.projectId==null)}
  }
 
- @Test @Config(qualifiers="w392dp-h860dp-port-320dpi")
+ @Test @Config(qualifiers="ru-rRU-w392dp-h860dp-port-320dpi")
  fun projectChatsAreReachableOnlyInsideTheirProject(){
   val vm=Pocket(ui.activity)
   vm.appearance.update{copy(motion=Motion.OFF)}
   vm.saveProject("работа")
+  vm.toggleProjectPin(vm.projects.single().id)
   val project=vm.projects.single()
   vm.projectPage=null
   vm.tab=Tabs.Chat
@@ -159,7 +160,7 @@ class NavigationTest {
   ui.onNodeWithText("Название чата").assertIsDisplayed()
  }
 
- @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Config(qualifiers="ru-rRU-w640dp-h320dp-land-320dpi")
  @Test fun landscapeSearchKeepsResultsAndDraftAccessible(){
   val vm=Pocket(ui.activity)
   vm.active=ThreadData(lines=listOf(Line("user","План на завтра")))
@@ -175,7 +176,7 @@ class NavigationTest {
   ui.runOnIdle{check(vm.attachments.single().name=="text.md")}
  }
 
- @Config(qualifiers="w640dp-h320dp-land-320dpi")
+ @Config(qualifiers="ru-rRU-w640dp-h320dp-land-320dpi")
  @Test fun firstProjectIsReachableInLandscapeAndDuplicateIsExplained(){
   val vm=Pocket(ui.activity)
   vm.tab=Tabs.Projects

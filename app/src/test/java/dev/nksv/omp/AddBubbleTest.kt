@@ -20,7 +20,7 @@ import org.robolectric.annotation.LooperMode
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w392dp-h860dp-port-420dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w392dp-h860dp-port-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class AddBubbleTest {
@@ -29,7 +29,7 @@ class AddBubbleTest {
  @Test fun chatMenuStaysInFocusedWindow()=cycle(false)
  @Test fun projectMenuStaysInFocusedWindow()=cycle(true)
  @Test fun expandedDraftKeepsFocus()=cycle(false,expanded=true)
- @Test @Config(qualifiers="w860dp-h392dp-land-420dpi") fun shortLandscape()=cycle(false)
+ @Test @Config(qualifiers="ru-rRU-w860dp-h392dp-land-420dpi") fun shortLandscape()=cycle(false)
 
  private fun cycle(project:Boolean,expanded:Boolean=false){
   val vm=Pocket(ui.activity)

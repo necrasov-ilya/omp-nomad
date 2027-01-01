@@ -19,7 +19,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w392dp-h860dp-port-480dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w392dp-h860dp-port-480dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ThinkingMotionTest {
@@ -44,7 +44,7 @@ class ThinkingMotionTest {
    }
   }
   ui.mainClock.advanceTimeBy(180L)
-  val header=ui.onNodeWithText("Ход решения").assertIsDisplayed()
+  val header=ui.onNodeWithContentDescription("Ход решения").assertIsDisplayed()
   fun snapshot():Bitmap{
    ui.waitForIdle()
    val box=header.fetchSemanticsNode().boundsInWindow

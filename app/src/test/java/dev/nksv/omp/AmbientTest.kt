@@ -34,7 +34,7 @@ import org.robolectric.annotation.LooperMode
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w392dp-h860dp-port-320dpi")
+@Config(sdk=[35],qualifiers="ru-rRU-w392dp-h860dp-port-320dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class AmbientTest {
